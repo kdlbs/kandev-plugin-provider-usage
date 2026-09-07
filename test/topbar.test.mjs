@@ -301,6 +301,47 @@ test("saving releases a slow usage read before the host restarts and ignores its
   app.unmount();
 });
 
+test("Providers shown filters providers together with each section's Show usage switch", async () => {
+  const app = mount("plugin-settings");
+  const config = { disabled_providers: "cursor", codexbar_providers: "claude,cursor", unrelated: "keep" };
+  const report = { ...snapshot, detected_providers: ["claude", "codex", "cursor"].map(provider => ({ provider, via: "cli" })) };
+  let tree = await loadSettings(app, report, config);
+  const picker = () => settingsInput(tree, "shown_providers");
+  const summary = () => text(nodes(picker(), n => n.type === "summary"));
+  const box = id => nodes(picker(), n => n.props.value === id)[0];
+  const toggle = (id, checked) => { box(id).props.onChange({ target: { checked } }); tree = app.render(); };
+  assert.equal(summary(), "Claude");
+  assert.deepEqual(["claude", "codex", "cursor"].map(id => box(id).props.checked), [true, false, false]);
+
+  toggle("claude", false);
+  assert.equal(summary(), "None", "clearing every provider is a valid choice");
+  const section = nodes(tree, n => n.props["data-provider-settings"] === "claude")[0];
+  assert.equal(nodes(section, n => n.props.type === "checkbox")[0].props.checked, false, "the section switch follows");
+  toggle("codex", true);
+  toggle("cursor", true);
+  assert.equal(summary(), "Codex / OpenAI, Cursor");
+
+  saveSettings(tree).props.onClick();
+  app.requests.at(-1).resolve({ config }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config,
+    { disabled_providers: "claude", codexbar_providers: "claude,cursor,codex", unrelated: "keep" });
+  app.unmount();
+});
+
+test("omp usage is off by default and asks for a path only when on", async () => {
+  const app = mount("plugin-settings");
+  let tree = await loadSettings(app, snapshot);
+  assert.equal(settingsInput(tree, "omp_usage_enabled").props.value, "off");
+  assert.equal(settingsInput(tree, "omp_usage_command"), undefined);
+  settingsInput(tree, "omp_usage_enabled").props.onChange({ target: { value: "on" } });
+  tree = app.render();
+  assert.ok(settingsInput(tree, "omp_usage_command"));
+  saveSettings(tree).props.onClick();
+  app.requests.at(-1).resolve({ config: {} }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { omp_usage_enabled: "on" });
+  app.unmount();
+});
+
 test("a failed CLI update clears an interrupted usage check and allows retry", async () => {
   const app = mount("plugin-settings");
   await loadSettings(app, { ...snapshot, codexbar: { installed: true, source: "download" } });

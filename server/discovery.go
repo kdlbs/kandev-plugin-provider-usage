@@ -239,6 +239,11 @@ func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersRepor
 			found[provider.Provider] = "usage"
 		}
 	}
+	for _, id := range report.ompDetected {
+		if found[id] == "" {
+			found[id] = "usage"
+		}
+	}
 	return sortedDetectedProviders(found)
 }
 

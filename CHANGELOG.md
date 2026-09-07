@@ -11,6 +11,8 @@
 
 ### Added
 
+- Read usage for the accounts signed in to the omp CLI, including several accounts for one provider. This option is off by default.
+- Choose which providers to show from one dropdown in Shared settings.
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
 
 ## [0.22.0] - 2026-12-17

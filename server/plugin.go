@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -272,6 +273,16 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 					report.Unavailable = failures
 				}
 			}
+			// Likewise keep usage that only omp supplied when omp itself failed.
+			if report.OmpUsage != nil && !report.OmpUsage.Installed {
+				for id, usage := range prior {
+					if usage.Source != sourceOmp || present[id] ||
+						slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == id }) {
+						continue
+					}
+					report.Unavailable = append(report.Unavailable, ProviderError{Provider: id, Kind: "provider_unavailable", Message: "omp usage failed: " + report.OmpUsage.Error})
+				}
+			}
 			for _, unavailable := range report.Unavailable {
 				// A switch can leave the old account at its limit.
 				if unavailable.Provider == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
@@ -526,8 +537,10 @@ type AllProvidersReport struct {
 	DetectedProviders []detectedProvider `json:"detected_providers"`
 	GeneratedAt       string             `json:"generated_at"`
 	Codexbar          InstallStatus      `json:"codexbar"`
-	WarnThreshold     float64            `json:"warn_threshold"`
-	HighThreshold     float64            `json:"high_threshold"`
+	// OmpUsage is the omp source's status, absent while the source is off.
+	OmpUsage      *InstallStatus `json:"omp_usage,omitempty"`
+	WarnThreshold float64        `json:"warn_threshold"`
+	HighThreshold float64        `json:"high_threshold"`
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
 	StatusBarMode      string   `json:"status_bar_mode"`
@@ -541,6 +554,8 @@ type AllProvidersReport struct {
 	// A failed saved-team check must not resurrect an unverified Cursor value
 	// from an earlier poll. Ordinary provider failures may retain their cache.
 	cursorVerificationFailed bool
+	// Providers omp has usage for, including ones the allowlist leaves out.
+	ompDetected []string
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }
@@ -549,12 +564,13 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	type providerWithBalance struct {
 		*ProviderUsage
 		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
+		Accounts              []string `json:"accounts,omitempty"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.ompAccounts}
 	}
 	report := struct {
 		*AllProvidersReport
@@ -678,7 +694,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
 	}
+	waitForOmp := p.startOmp(ctx, cfg)
 	defer func() {
+		report.mergeOmp(cfg, waitForOmp())
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {

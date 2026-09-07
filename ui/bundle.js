@@ -441,14 +441,22 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   );
 }
 
+function accountName(usage, account) {
+  return (usage.accounts || [])[account - 1] || "Account " + account;
+}
+
 function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
   if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p, warn, high, translation);
   var paceFor = [p.pace_primary, p.pace_secondary];
-  if (p.provider !== "cursor") {
+  var hasAccounts = windows.some(function (w) { return w.account; });
+  if (p.provider !== "cursor" || hasAccounts) {
     return windows.map(function (w, i) {
-      var pace = p.provider === "codex" ? w.pace : i < 2 ? paceFor[i] : null;
-      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace)));
+      var pace = w.pace || (p.provider !== "codex" && i < 2 ? paceFor[i] : null);
+      var startsAccount = w.account && (!i || windows[i - 1].account !== w.account);
+      return h("div", { key: i },
+        startsAccount ? h("div", { "data-usage-account": w.account, style: { fontSize: "11px", color: "var(--muted-foreground)", marginBottom: "6px", overflowWrap: "anywhere" } }, accountName(p, w.account)) : null,
+        cleanWindow(h, w, warn, high, paceText(pace)));
     });
   }
   // Missing plan-specific metrics are distinct from a reported 0% usage.
@@ -1010,10 +1018,10 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
 }
 
 // ---- the panel body (tabs + selected provider) ----------------------------
-// codexbarProblem condenses a failed codexbar install into one explanatory line
-// for the hover panel: the backend's hint when it produced one (it names the
-// fix), else the raw error. "" when codexbar is fine.
-function codexbarProblem(st) {
+// installProblem condenses a failed usage source into one explanatory line for
+// the hover panel: the backend's hint when it produced one (it names the fix),
+// else the raw error. "" when the source is fine.
+function installProblem(st) {
   if (!st || st.installed !== false) return "";
   return st.hint || st.error || "";
 }
@@ -1037,9 +1045,12 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     providers = providers.concat([{ provider: "opencodego", detail: d.opencode_accounts.pending ? "Checking quota…" : "Quota unavailable. Refresh to retry." }]);
   }
   if (!providers.length) {
-    var broken = d.codexbar && d.codexbar.installed === false;
+    var broken = [["codexbar", d.codexbar], ["omp usage", d.omp_usage]].find(function (source) {
+      return source[1] && source[1].installed === false;
+    });
+    var problem = broken && installProblem(broken[1]);
     var msg = broken
-      ? "codexbar isn't available — see Settings → Plugins → Provider Usage."
+      ? broken[0] + " isn't available — see Settings → Plugins → Provider Usage."
       : "No provider usage yet. Sign in to an agent CLI (Claude, Codex, …) on this machine.";
     return wrap(
       h(
@@ -1048,11 +1059,11 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
         h("div", { style: { fontSize: "12px", opacity: 0.75, lineHeight: 1.4 } }, msg),
         // The same reason the Settings card shows, so a hover explains itself
         // without a trip to Settings.
-        broken && codexbarProblem(d.codexbar)
+        problem
           ? h(
               "div",
               { style: { fontSize: "11px", opacity: 0.6, lineHeight: 1.4 } },
-              codexbarProblem(d.codexbar),
+              problem,
             )
           : null,
       ),
@@ -1443,7 +1454,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
       ),
       quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
-      usage.provider === "codex" && detail.window && paceText(detail.window.pace)
+      detail.window && paceText(detail.window.pace)
         ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, paceText(detail.window.pace)) : null,
       resetCreditsPanel(h, usage),
       copilotCreditsPanel(h, usage, warn, high),
@@ -1732,6 +1743,31 @@ function codexbarRow(h, st) {
   });
 }
 
+// ompRow: the omp source's health and which providers it supplied. The backend
+// omits the status while the source is off, and so does this row.
+function ompRow(h, d) {
+  var st = d.omp_usage;
+  if (!st) return null;
+  if (!st.installed) {
+    return statusRow(h, {
+      ok: false,
+      title: "omp usage",
+      detail: [sourceText(st) + (st.command ? " · " + st.command : ""), st.error],
+      hint: st.hint,
+      badge: st.stage === "resolve" ? "missing" : "not working",
+    });
+  }
+  var supplied = (d.providers || []).filter(function (p) { return p.source === "omp"; })
+    .map(function (p) { return providerLabel(p.provider); });
+  return statusRow(h, {
+    ok: true,
+    title: "omp usage",
+    detail: [(st.version ? "v" + st.version + " · " : "") + sourceText(st), st.command,
+      supplied.length ? "providers: " + supplied.join(", ") : "no accounts with usage"],
+    badge: "working",
+  });
+}
+
 // refreshGlyph: a circular-arrows icon for the header re-check affordance.
 function refreshGlyph(h) {
   return h(
@@ -1814,6 +1850,7 @@ function settingsStatusBody(host, state, reload, update, updateState) {
       updateState.error ? h("div", { role: "alert", style: { fontSize: "12px", color: COLOR.high } },
         "Couldn't update CodexBar: " + updateState.error) : null,
       updateState.message ? h("div", { role: "status", style: { fontSize: "12px" } }, updateState.message) : null,
+      ompRow(h, d),
     );
   }
   return h("div", null, header, body);
@@ -1940,6 +1977,8 @@ var SETTINGS_FIELDS = {
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
   display_threshold_high: { label: "High usage at (%)", type: "number", min: 0, max: 100, default: 90 },
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
+  omp_usage_enabled: { label: "omp usage", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Also read usage for the accounts signed in to the omp CLI on the machine running Kandev. Its limits replace CodexBar's for the same provider." },
+  omp_usage_command: { label: "omp CLI path", hint: "Leave empty to use the omp command on PATH." },
 };
 var PROVIDER_SETTING_FIELDS = {
   opencodego: ["opencodego_login"],
@@ -2028,8 +2067,42 @@ function settingsProviders(data) {
   return Object.keys(found).sort(function (a, b) { return providerLabel(a).localeCompare(providerLabel(b)); }).map(function (id) { return found[id]; });
 }
 
-function statusProvidersField(host, key, value, change, disabled, providers) {
+// pickerField is a dropdown of checkboxes. options are [value, label, checked].
+function pickerField(host, key, label, summary, options, toggle, disabled, hint) {
   var h = host.jsx, id = "provider-setting-" + key;
+  return h("div", { key: key, style: { minWidth: 0 } },
+    h("div", { id: id + "-label", style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, label),
+    h("details", { id: id },
+      h("summary", { className: "provider-settings-control provider-settings-picker-summary", "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
+        onClick: function (event) { if (disabled) event.preventDefault(); },
+      }, h("span", { id: id + "-summary", title: summary }, summary)),
+      h("fieldset", { className: "provider-settings-picker-options", disabled: disabled, "aria-labelledby": id + "-label" },
+        options.map(function (option) {
+          return h("label", { key: option[0], style: { display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", overflowWrap: "anywhere" } },
+            h("input", { type: "checkbox", value: option[0], checked: option[2],
+              onChange: function (event) { toggle(option[0], event.target.checked); },
+            }), option[1]);
+        }),
+        h("p", { style: { margin: "4px 0 0", fontSize: "12px", color: "var(--muted-foreground)" } }, hint)),
+    ),
+  );
+}
+
+// shownProvidersField filters every provider from one place. It edits the same
+// draft values as the Show usage switch in each provider's section.
+function shownProvidersField(host, value, change, disabled, providers) {
+  var options = providers.map(function (provider) {
+    return [provider.provider, providerLabel(provider.provider), value("enabled:" + provider.provider)];
+  });
+  var shown = options.filter(function (option) { return option[2]; });
+  var summary = shown.length === options.length ? "All providers"
+    : shown.map(function (option) { return option[1]; }).join(", ") || "None";
+  return pickerField(host, "shown_providers", "Providers shown", summary, options, function (id, checked) {
+    change("enabled:" + id, checked);
+  }, disabled, "Clear a provider to pause it and hide its usage everywhere.");
+}
+
+function statusProvidersField(host, key, value, change, disabled, providers) {
   var selected = settingsList(value).filter(function (item, i, list) { return list.indexOf(item) === i; });
   if (!selected.length) selected = ["current"];
   var options = [["current", "Selected provider"], ["all", "All providers"]];
@@ -2040,26 +2113,13 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   var summary = all ? "All providers" : selected.map(function (provider) {
     return provider === "current" ? "Selected provider" : providerLabel(provider);
   }).join(", ");
-  return h("div", { key: key, style: { minWidth: 0 } },
-    h("div", { id: id + "-label", style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, "Status bar providers"),
-    h("details", { id: id },
-      h("summary", { className: "provider-settings-control provider-settings-picker-summary", "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
-        onClick: function (event) { if (disabled) event.preventDefault(); },
-      }, h("span", { id: id + "-summary", title: summary }, summary)),
-      h("fieldset", { className: "provider-settings-picker-options", disabled: disabled, "aria-labelledby": id + "-label" },
-        options.map(function (option) {
-          return h("label", { key: option[0], style: { display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", overflowWrap: "anywhere" } },
-            h("input", { type: "checkbox", value: option[0], checked: all ? option[0] === "all" : selected.indexOf(option[0]) >= 0,
-              onChange: function (event) {
-                var next = all ? [] : selected.filter(function (provider) { return provider !== option[0]; });
-                if (event.target.checked) next = option[0] === "all" ? ["all"] : next.concat(option[0]);
-                change(key, next.join(","));
-              },
-            }), option[1]);
-        }),
-        h("p", { style: { margin: "4px 0 0", fontSize: "12px", color: "var(--muted-foreground)" } }, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.")),
-    ),
-  );
+  return pickerField(host, key, "Status bar providers", summary, options.map(function (option) {
+    return [option[0], option[1], all ? option[0] === "all" : selected.indexOf(option[0]) >= 0];
+  }), function (id, checked) {
+    var next = all ? [] : selected.filter(function (provider) { return provider !== id; });
+    if (checked) next = id === "all" ? ["all"] : next.concat(id);
+    change(key, next.join(","));
+  }, disabled, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.");
 }
 
 function configurationField(host, key, value, change, disabled, providers) {
@@ -2093,7 +2153,7 @@ function settingsFoundVia(via) {
 }
 
 function settingsSource(source) {
-  return { oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
+  return { omp: "omp usage", oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
 }
 
 function settingsUpdated(at) {
@@ -2563,7 +2623,9 @@ function makeSettingsStatus(host) {
         }),
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+          h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
+            field("omp_usage_enabled"), value("omp_usage_enabled") === "on" ? field("omp_usage_command") : null,
+            field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),

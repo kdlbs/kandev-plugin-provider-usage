@@ -33,7 +33,8 @@ function statusMeterHelpers(now) {
       " saveTopBarProviderPreference: typeof saveTopBarProviderPreference === 'function' ? saveTopBarProviderPreference : null," +
       " topBarSelectedProvider: typeof topBarSelectedProvider === 'function' ? topBarSelectedProvider : null," +
       " codexbarRow: typeof codexbarRow === 'function' ? codexbarRow : null," +
-      " codexbarProblem: typeof codexbarProblem === 'function' ? codexbarProblem : null," +
+      " installProblem: installProblem," +
+      " ompRow: ompRow," +
       " translations: TRANSLATIONS" +
       " };",
     sandbox,
@@ -779,13 +780,49 @@ test("settings status card separates a broken binary from a missing one", () => 
   assert.doesNotMatch(workingText, /missing|not working/);
 });
 
-test("hover panel repeats the codexbar failure reason", () => {
-  const { codexbarProblem } = statusMeterHelpers();
+test("hover panel repeats a failed source's reason", () => {
+  const { installProblem } = statusMeterHelpers();
 
-  assert.equal(codexbarProblem({ installed: true, version: "0.45.2" }), "");
-  assert.equal(codexbarProblem(null), "");
-  assert.equal(codexbarProblem({ installed: false, error: "raw", hint: "do this" }), "do this");
-  assert.equal(codexbarProblem({ installed: false, error: "raw" }), "raw", "falls back to the raw error");
+  assert.equal(installProblem({ installed: true, version: "0.45.2" }), "");
+  assert.equal(installProblem(null), "");
+  assert.equal(installProblem({ installed: false, error: "raw", hint: "do this" }), "do this");
+  assert.equal(installProblem({ installed: false, error: "raw" }), "raw", "falls back to the raw error");
+});
+
+test("omp status row appears only while the source is on and names what it supplied", () => {
+  const { ompRow } = statusMeterHelpers();
+
+  assert.equal(ompRow(element, { providers: [] }), null);
+  const working = renderedText(ompRow(element, {
+    omp_usage: { installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" },
+    providers: [{ provider: "claude", source: "omp" }, { provider: "cursor", source: "web" }],
+  }));
+  assert.match(working, /v19\.8\.11 · source: PATH/);
+  assert.match(working, /providers: Claude/);
+  assert.doesNotMatch(working, /Cursor/);
+  const failed = renderedText(ompRow(element, {
+    omp_usage: { installed: false, stage: "fetch", source: "path", error: "exit status 1", hint: "Run `omp usage`" },
+  }));
+  assert.match(failed, /not working/);
+  assert.match(failed, /exit status 1/);
+  assert.match(failed, /Run `omp usage`/);
+});
+
+test("several accounts share a provider panel under their own names", () => {
+  const { providerPanel } = statusMeterHelpers();
+  const windows = [
+    { account: 1, label: "5-hour", utilization_pct: 90, pace: { summary: "40% in deficit | Expected 50% used" } },
+    { account: 1, label: "weekly", utilization_pct: 20 },
+    { account: 2, label: "5-hour", utilization_pct: 10 },
+  ];
+  const headings = (usage) => everyElement(providerPanel({ jsx: element, ui: { Button: "button" } }, usage, 75, 90),
+    (node) => node.props && node.props["data-usage-account"]).map(renderedText).map((s) => s.trim());
+
+  assert.deepEqual(headings({ provider: "claude", windows, accounts: ["a@example.com", ""] }), ["a@example.com", "Account 2"]);
+  assert.deepEqual(headings({ provider: "cursor", windows }), ["Account 1", "Account 2"]);
+  assert.deepEqual(headings({ provider: "claude", windows: [{ label: "5-hour", utilization_pct: 1 }] }), []);
+  const text = renderedText(providerPanel({ jsx: element, ui: { Button: "button" } }, { provider: "claude", windows }, 75, 90));
+  assert.match(text, /40% in deficit/, "a window's own pace is shown for every provider");
 });
 
 test("repeated initialize/destroy removes shared styles without duplicating them", () => {

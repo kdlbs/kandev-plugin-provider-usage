@@ -6,7 +6,7 @@ utilization** for your agent providers — how much of each rate-limit window
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
 Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
-plus Augment's own Analytics API.
+plus Augment's own Analytics API and, when enabled, the omp CLI's `omp usage`.
 
 ## Screenshots
 
@@ -154,6 +154,9 @@ the UI Refresh action when a fresh provider read is needed.
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
+- **omp usage (opt-in)**: turn on **Shared settings → omp usage** to also read
+  the accounts signed in to the [omp](https://github.com/can1357/oh-my-pi) CLI on the machine running Kandev.
+  See [omp usage](#omp-usage).
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can
@@ -256,7 +259,11 @@ does not pass the `workspace_id` provider extra to the adapter. Configure these
 for the same Windows user and environment that runs Kandev. Setup details for
 upstream CodexBar are in its [Devin provider guide](https://github.com/steipete/CodexBar/blob/v0.83.0/docs/devin.md).
 
-**Shared settings** holds the refresh interval and status-bar presentation.
+**Shared settings → Providers shown** is a dropdown that filters every detected
+provider from one place. Clearing a provider has the same effect as turning off
+its **Show usage** switch: it is paused for all users and leaves every panel.
+
+**Shared settings** also holds the refresh interval and status-bar presentation.
 Expand **Status bar providers** to choose the saved provider, several named
 providers, or all providers. An empty setting follows the saved provider.
 Existing selections remain editable even when a provider is not detected.
@@ -280,7 +287,9 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
 | `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
-| `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
+| `disabled_providers`        | Paused provider IDs, managed by **Providers shown** and each section's Show usage switch. Their usage stays out of every panel. |
+| `omp_usage_enabled`         | `off` (default) or `on`. Also read usage with `omp usage --json`. |
+| `omp_usage_command`         | Explicit omp path. Empty = `omp` on PATH. The plugin never downloads omp. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
@@ -307,6 +316,30 @@ could be resolved (download blocked, unsupported platform, checksum mismatch),
 `not working` when one was found but wouldn't run. Both show the raw error plus
 the next step to take. The same reason also appears in the hover panel, so a
 blank pill explains itself without a trip to Settings.
+
+### omp usage
+
+With `omp_usage_enabled` set to `on`, each refresh runs `omp usage --json`
+alongside CodexBar. It works without CodexBar, and a failure of either source
+leaves the other's readings in place.
+
+- omp's quota windows and plan replace CodexBar's for the same provider. Details
+  only CodexBar reports, such as Codex reset credits and credit balance, stay on
+  the card unless CodexBar reports a different account from omp.
+- When omp has several accounts for one provider, they share its card. Each
+  account's windows appear under its name, and the top bar shows the highest
+  usage among them. The MCP tool calls them "Account 1", "Account 2" and so on,
+  never by name, and reports exhausted quota only when every account is
+  exhausted.
+- A provider that omp reports without any usage reading leaves the existing card
+  unchanged.
+- Cursor keeps its own integration and selected team. omp supplies Cursor usage
+  only when that integration has none. A **Login source** other than Automatic
+  keeps OpenCode on the selected login, and Augment always uses its Analytics API.
+- `codexbar_providers` and **Providers shown** also apply to omp.
+
+**Shared settings → Advanced** shows the omp version, command and the providers
+it supplied, or why it could not run.
 
 ### Switching OpenCode Go accounts
 
@@ -519,7 +552,8 @@ It does not assume that the account summary or RPC accepts a team query paramete
   for the selected Cursor team, and the validation/secret-masking schema.
 - `server/` — Go backend half (`pluginsdk.Plugin`), spawned by kandev over the
   gRPC plugin contract. Runs a background poller that shells out to codexbar
-  and supplements it with Cursor's dashboard and Augment's Analytics API.
+  and supplements it with Cursor's dashboard, Augment's Analytics API and,
+  when enabled, `omp usage`.
   Usage webhooks share the cached snapshot; discovery scans local connections
   without waiting for that poll.
 - `ui/bundle.js` — hand-written, no-build ES module using the shared host React

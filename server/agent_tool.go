@@ -94,6 +94,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
 	var earliest time.Time
+	accounts, exhausted := map[int]bool{}, map[int]bool{}
 	for i, w := range u.Windows {
 		windowState := "available"
 		if stale {
@@ -101,8 +102,9 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		} else if w.UtilizationPct >= 100 && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
+		accounts[w.Account] = true
 		if !stale && w.UtilizationPct >= 100 && !w.Scoped && u.Provider != "augment" {
-			state = "quota_exhausted"
+			exhausted[w.Account] = true
 			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
 				earliest = w.ResetAt
 			}
@@ -114,7 +116,11 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			warnings = append(warnings, "Augment display budget reached; provider quota is unverified.")
 		}
 		percent := boundedPercent(w.UtilizationPct)
-		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": w.Label, "window_seconds": nil, "scoped": w.Scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
+		name := w.Label
+		if w.Account > 0 {
+			name = fmt.Sprintf("Account %d · %s", w.Account, name)
+		}
+		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": name, "window_seconds": nil, "scoped": w.Scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
 		if w.WindowSeconds != nil && *w.WindowSeconds >= 0 {
 			window["window_seconds"] = *w.WindowSeconds
 		}
@@ -122,6 +128,13 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			window["reset_at"] = w.ResetAt.UTC().Format(time.RFC3339)
 		}
 		windows = append(windows, window)
+	}
+	// One account at its limit leaves the provider usable through the others.
+	if len(exhausted) > 0 && len(exhausted) == len(accounts) {
+		state = "quota_exhausted"
+	} else if len(exhausted) > 0 {
+		earliest = time.Time{}
+		warnings = append(warnings, "One or more accounts have exhausted their quota.")
 	}
 	if stale {
 		state = "telemetry_stale"

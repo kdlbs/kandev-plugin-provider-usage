@@ -30,6 +30,9 @@ type UtilizationWindow struct {
 	// Keep Codex pace with its window: omitted primary/secondary slots are
 	// removed from Windows, so array indices cannot identify their pace sides.
 	Pace *Pace `json:"pace,omitempty"`
+	// Account is the 1-based account this window belongs to when a provider
+	// reports several accounts, else 0.
+	Account int `json:"account,omitempty"`
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
 	// source windows have been removed from the display slice.
 	sourceSlot *int
@@ -76,9 +79,14 @@ type ProviderUsage struct {
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
 	// Published only by the authenticated providers webhook.
 	codexCreditBalance *float64
-	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
+	// Private account identity for verifying Cursor details, matching cached
+	// Antigravity usage, and combining codexbar details with omp usage.
 	accountID    string
 	accountEmail string
+	ompEmails    []string
+	// Account names in Account order. Published only by the authenticated
+	// providers webhook.
+	ompAccounts []string
 }
 
 type UsageSpend struct {
@@ -300,13 +308,11 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 			pu.CopilotCredits = &CopilotCredits{}
 		}
 	}
-	if e.Provider == "cursor" || e.Provider == "antigravity" {
-		pu.accountEmail = e.Usage.AccountEmail
-		if e.Usage.Identity != nil {
-			pu.accountID = e.Usage.Identity.AccountID
-			if e.Usage.Identity.AccountEmail != "" {
-				pu.accountEmail = e.Usage.Identity.AccountEmail
-			}
+	pu.accountEmail = e.Usage.AccountEmail
+	if e.Usage.Identity != nil {
+		pu.accountID = e.Usage.Identity.AccountID
+		if e.Usage.Identity.AccountEmail != "" {
+			pu.accountEmail = e.Usage.Identity.AccountEmail
 		}
 	}
 	if e.Provider == "cursor" {
