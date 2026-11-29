@@ -56,6 +56,11 @@ const cursor = report.providers?.find(
   (provider) => provider.provider === "cursor",
 );
 assert.equal(cursor?.windows?.[0]?.utilization_pct, 61.25);
+const antigravity = report.providers?.find((provider) => provider.provider === "antigravity");
+assert.deepEqual(
+  antigravity?.antigravity_quota_groups?.map(({ label, limits }) => [label, ...limits.map(limit => limit.label)]),
+  [["Gemini", "Weekly", "5-hour"], ["Claude + GPT", "Weekly", "5-hour"]],
+);
 for (const key of ["discovery", "session", "overview"])
   await request(path + "/webhooks/" + key);
 await request(path + "/webhooks/cursor-team", "GET", null, 405);
@@ -94,9 +99,11 @@ try {
   await expect(trigger).toHaveCount(1);
   await expect(trigger).toBeVisible();
   await trigger.focus();
-  await expect(
-    page.locator("[data-provider-usage-panel]").first(),
-  ).toBeVisible();
+  const panel = page.locator("[data-provider-usage-panel]").first();
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Antigravity", exact: true }).click();
+  await expect(panel.getByRole("meter", { name: "Gemini Weekly remaining" })).toHaveAttribute("aria-valuetext", "48.15% left");
+  await expect(panel.getByText("Both limits available", { exact: true })).toBeVisible();
   browserChecks.push("desktop installed main top bar and provider panel");
   await page.screenshot({ path: pathModule.join(output, "desktop-panel.png") });
   await request(path + "/disable", "POST");

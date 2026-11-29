@@ -43,12 +43,20 @@ try {
       {provider:"codex",plan:"Pro",windows:[{label:"5-hour",utilization_pct:17}]},
       {provider:"copilot",plan:"Business",windows:[],copilot_credits:{used:3313,allowance:25000,allowance_source:"settings",reset_at:reset}},
       {provider:"cursor",plan:"Cursor Team",windows:[{label:"Total Usage",utilization_pct:4.3}]},
-      {provider:"antigravity",plan:"Google AI Pro",windows:[{label:"Gemini models",utilization_pct:25}]},
+      {provider:"antigravity",plan:"Google AI Pro",windows:[],antigravity_quota_groups:[
+        {label:"Gemini",models:["Gemini 4 Neon","Gemini 4 Carbon","Gemini 4 Hydrogen"],limits:[
+          {label:"Weekly",utilization_pct:51.85,reset_at:reset},
+          {label:"5-hour",utilization_pct:40.7,reset_at:new Date(Date.now()+3*3600000).toISOString()},
+        ]},
+        {label:"Claude + GPT",limits:[
+          {label:"Weekly",utilization_pct:0},{label:"5-hour",utilization_pct:0},
+        ]},
+      ]},
       {provider:"claude",windows:[{label:"5-hour",utilization_pct:30}]},
       {provider:"augment",windows:[],detail:"1,234 credits this month"},
     ].map(p => ({...p,fetched_at:now}));
     const data = {providers,detected_providers:providers.map(p=>({provider:p.provider,via:"cli"})),
-      generated_at:now,codexbar:{installed:true,version:"0.83.0"},pill_providers:["copilot"],
+      generated_at:now,codexbar:{installed:true,version:"0.83.0"},status_bar_providers:["copilot"],
       status_bar_mode:"both",warn_threshold:75,high_threshold:90};
     await context.route("https://fixture.invalid/**", async route => {
       const endpoint = new URL(route.request().url()).pathname.slice(1).split("?")[0];
@@ -96,6 +104,20 @@ try {
     await expect(tabs.getByRole("button", {name:"Antigravity",exact:true})).toHaveAttribute("aria-pressed", "true");
     assert.ok(await tabs.getByRole("button", {name:"Antigravity",exact:true}).locator("svg").count());
     assert.equal(await tabs.getByRole("button", {name:"Gemini",exact:true}).count(), 0);
+    const gemini = page.locator('[data-antigravity-quota-group="Gemini"]');
+    await expect(gemini.getByRole("meter", {name:"Gemini Weekly remaining"})).toHaveAttribute("aria-valuetext", "48.15% left");
+    await expect(gemini.getByText("59.3% left", {exact:true})).toBeVisible();
+    await expect(gemini.getByText("Gemini 4 Neon", {exact:true})).toBeHidden();
+    const models = gemini.getByText("Models included", {exact:true});
+    if (phone) assert.ok((await models.boundingBox()).height >= 44);
+    await page.screenshot({path:path.join(output,phone?"phone-antigravity.png":"desktop-antigravity.png"),fullPage:true});
+    if (phone) await models.tap(); else await models.press("Enter");
+    await expect(gemini.getByText("Gemini 4 Neon", {exact:true})).toBeVisible();
+    const partner = page.locator('[data-antigravity-quota-group="Claude + GPT"]');
+    await expect(partner.getByText("Both limits available", {exact:true})).toBeVisible();
+    const partnerSummary = partner.locator(":scope > summary");
+    if (phone) await partnerSummary.tap(); else await partnerSummary.press("Enter");
+    await expect(partner.getByText("100% left", {exact:true})).toHaveCount(2);
     const copilotTab = tabs.getByRole("button", {name:"GitHub Copilot",exact:true});
     if (phone) await copilotTab.tap(); else await copilotTab.click();
     await page.getByText("3,313 / 25,000 AI credits", {exact:true}).waitFor();
@@ -107,35 +129,30 @@ try {
     data.providers = [["claude",100], ["codex",6], ["augment",20], ["opencodego",100]].map(([provider, utilization_pct]) => ({
       provider, fetched_at:now, windows:[{label:"5-hour", utilization_pct}],
     }));
-    for (const showPercentage of [true, false]) {
-      data.tab_percentage = showPercentage;
-      await page.getByRole("button", {name:"Refresh",exact:true}).click();
-      await expect(tabs.getByRole("button", {name:"OpenCode",exact:true})).toHaveText(showPercentage ? "100%" : "OpenCode");
-      if (!phone) await tabs.hover();
-      const fourTabs = await tabs.evaluate(node => ({
-        width:node.clientWidth, contentWidth:node.scrollWidth, scrollLeft:node.scrollLeft,
-        mask:getComputedStyle(node).maskImage, starts:Array.from(node.children, button => button.offsetTop),
-      }));
-      assert.equal(fourTabs.contentWidth, fourTabs.width, "four provider tabs fit without scrolling");
-      assert.equal(fourTabs.scrollLeft, 0);
-      assert.equal(fourTabs.mask, "none", "four provider tabs have no edge fade");
-      if (showPercentage) assert.equal(new Set(fourTabs.starts).size, 1, "four percentage tabs fit in one row");
-      await expect(tabs).toHaveAttribute("data-overflow-start", "false");
-      await expect(tabs).toHaveAttribute("data-overflow-end", "false");
-    }
+    await page.getByRole("button", {name:"Refresh",exact:true}).click();
+    await expect(tabs.getByRole("button", {name:"OpenCode",exact:true})).toHaveText("OpenCode");
+    if (!phone) await tabs.hover();
+    const fourTabs = await tabs.evaluate(node => ({
+      width:node.clientWidth, contentWidth:node.scrollWidth, scrollLeft:node.scrollLeft,
+      mask:getComputedStyle(node).maskImage,
+    }));
+    assert.equal(fourTabs.contentWidth, fourTabs.width, "four provider tabs fit without scrolling");
+    assert.equal(fourTabs.scrollLeft, 0);
+    assert.equal(fourTabs.mask, "none", "four provider tabs have no edge fade");
+    await expect(tabs).toHaveAttribute("data-overflow-start", "false");
+    await expect(tabs).toHaveAttribute("data-overflow-end", "false");
     data.providers = providers;
 
     await page.evaluate(() => window.renderView("plugin-settings"));
     await page.locator('#provider-usage-settings[data-ready="true"]').waitFor();
     const refreshInterval = page.getByLabel("Refresh every (minutes)", {exact:true});
-    const tabLabels = page.getByLabel("Provider tab labels", {exact:true});
     const statusBar = page.getByLabel("Status bar", {exact:true});
     const statusProviders = page.locator("#provider-setting-display_pill_providers");
     const providersSummary = statusProviders.locator(":scope > summary");
-    const heights = await Promise.all([refreshInterval, tabLabels, statusBar, statusProviders]
+    const heights = await Promise.all([refreshInterval, statusBar, statusProviders]
       .map(async control => (await control.boundingBox()).height));
-    assert.deepEqual(heights, [44,44,44,44], "closed shared settings controls share a 44px height");
-    for (const trigger of [tabLabels, statusBar, providersSummary]) {
+    assert.deepEqual(heights, [44,44,44], "closed shared settings controls share a 44px height");
+    for (const trigger of [statusBar, providersSummary]) {
       const styles = await trigger.evaluate(node => {
         const style = getComputedStyle(node);
         const nativeSelect = node.matches("select");
@@ -151,10 +168,10 @@ try {
     if (phone) await providersSummary.tap(); else await providersSummary.press("Space");
     await expect(statusProviders).toHaveAttribute("open", "");
     await statusProviders.getByRole("checkbox", {name:"Codex / OpenAI",exact:true}).check();
-    await expect(providersSummary).toHaveText("Current session, Codex / OpenAI");
+    await expect(providersSummary).toHaveText("Selected provider, Codex / OpenAI");
     await page.getByRole("button", {name:"Discard changes",exact:true}).click();
     await expect(statusBar).toHaveValue("both");
-    await expect(providersSummary).toHaveText("Current session");
+    await expect(providersSummary).toHaveText("Selected provider");
     if (phone) await providersSummary.tap(); else await providersSummary.press("Space");
     const copilot = page.locator('[data-provider-settings="copilot"]');
     await copilot.locator(":scope > summary").click();
@@ -177,7 +194,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "tab selection","four provider tabs fit without scrolling","Antigravity branding","exact Copilot credits","allowance setting",
+        "tab selection","four provider tabs fit without scrolling","Antigravity quota groups and disclosures","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();

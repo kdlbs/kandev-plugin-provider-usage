@@ -34,15 +34,14 @@ These settings captures show version 0.8.2 installed in an isolated Kandev
 instance, using synthetic accounts and usage. See the
 [screenshot gallery and verification notes](docs/screenshots/README.md).
 
-A pill in the shared page-wide top bar (`main-top-bar` slot) and session top
-bar (`chat-top-bar` slot) shows the selected provider as an icon + %:
+A button in the shared top bar (`main-top-bar` slot) and the chat top bar
+(`chat-top-bar` slot) shows the selected provider. An earlier layout appears below.
 
 ![Top-bar pill](https://raw.githubusercontent.com/kdlbs/kandev-plugin-provider-usage/0cbed6cfb38b0e642a26158392b71f44170e686d/topbar-pill.png)
 
-Hover it to open a panel that cycles through every provider. Click a tab to
-select it; the pill updates immediately and that selection persists
-across app/browser restarts. If it is unavailable, the panel falls back to the
-current session's provider, then the first available provider.
+Hover over the button to open the usage panel. Select a provider by name.
+The browser saves your selection. If that provider is unavailable, the panel
+shows the first available provider.
 
 ![Provider panel — Claude](https://raw.githubusercontent.com/kdlbs/kandev-plugin-provider-usage/0cbed6cfb38b0e642a26158392b71f44170e686d/panel-claude.png)
 
@@ -77,27 +76,17 @@ the UI Refresh action when a fresh provider read is needed.
   Local discovery loads independently of remote usage, so slow providers do
   not block configuration. Pause each provider with **Show usage**, select a
   named Cursor team, or configure Augment in its own section.
-- **Shared and session top bars (default)**: the same widget in `main-top-bar`
-  (Home/Kanban, Tasks, and Threads) and the existing `chat-top-bar` plugin slot
-  (kandev ≥ [#1827](https://github.com/kdlbs/kandev/pull/1827)) — a pill for
-  your selected provider (icon + %), each real brand mark rendered monochrome.
-  Hosts that expose `host.ui.Action` render its icon and percentage in the
-  host-owned toolbar control; older hosts keep the existing `host.ui.Button`
-  pill. Both paths use the same selected provider and click behavior.
-  Hover to open a panel that cycles through every provider; click to switch,
-  and the selected tab is remembered locally.
-  The shared bar has no task or active session: it reads the same account-wide
-  snapshots and uses the saved provider, then the first available provider.
-  In a session, the current provider remains the fallback before the first
-  available one. On phones, open the listing menu and tap the pill to expand
-  usage inline; provider tabs and Refresh have 44 px minimum touch targets.
+- Both top bars show the saved provider and its account-wide usage. The button
+  shows the provider icon. When a quota reaches the warning threshold, the
+  button names the limit. Hosts with `host.ui.Action` use that control. Older
+  hosts use `host.ui.Button`.
+- On a phone, open the listing menu. Tap the provider button to expand usage.
+  Provider tabs and **Refresh** have touch targets of at least 44 px.
 - **Global status display (opt-in)**: `display_status_bar_mode` chooses `off`
   (default), `percentage`, `meter`, or `both`. The contribution in
-  `app-status-bar-right` renders the selected compact presentation plus reset
-  context; hover opens the same full provider panel as the session top-bar
-  pill. It adapts to the host's 24 px desktop/tablet bar and its phone Status
-  drawer. It is global provider/account usage only; session IDs only help
-  resolve `current`.
+  `app-status-bar-right` shows usage in the 24 px status bar and phone Status
+  drawer. It follows the saved provider by default. Settings can specify
+  several providers or all providers. Hover over the bar to open the usage panel.
 - The Action migration covers the single selected-provider top-bar trigger.
   The optional status bar stays a read-only multi-provider strip with reset
   details and a phone drawer. The trigger continues to open the existing
@@ -139,7 +128,10 @@ the UI Refresh action when a fresh provider read is needed.
 - **Antigravity** replaces Gemini in the default provider list. Local discovery
   detects `agy`, Antigravity ACP, and the desktop app. Usage comes from CodexBar's
   Antigravity provider, with automatic selection of the signed-in CLI source.
-  Antigravity sessions use Antigravity quotas, including sessions that run Claude models.
+  The panel groups limits under Gemini and Claude + GPT. Each group shows its
+  reported weekly and five-hour limits as remaining quota. Older sources can
+  report one shared balance for a group. **Models included** lists the names
+  that CodexBar supplies.
   Explicit Gemini provider settings remain available for enterprise and API-key accounts.
 - **Devin** shows its daily and weekly account quotas. Devin sessions use Devin's
   quota even when the session runs a Claude, GPT, or Fusion model. The default
@@ -262,8 +254,8 @@ for the same Windows user and environment that runs Kandev. Setup details for
 upstream CodexBar are in its [Devin provider guide](https://github.com/steipete/CodexBar/blob/v0.83.0/docs/devin.md).
 
 **Shared settings** holds the refresh interval and status-bar presentation.
-Expand **Status bar providers** to select several named providers, the current
-session, or all providers. With none selected, the current session is used.
+Expand **Status bar providers** to choose the saved provider, several named
+providers, or all providers. An empty setting follows the saved provider.
 Existing selections remain editable even when a provider is not detected.
 Its **Advanced** disclosure contains usage color thresholds, the CLI path and
 CodexBar maintenance. **Save settings** applies edited fields while preserving
@@ -285,7 +277,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
-| `display_pill_providers`    | Providers included in the optional global status display, comma-separated. Tokens: `current`, `all`, or explicit ids. Empty = current session's provider only. The top-bar pills instead follow the locally remembered tab selection. |
+| `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |
