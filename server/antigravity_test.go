@@ -86,3 +86,88 @@ func TestAntigravityQuotaGroupsCollapseLegacyVariants(t *testing.T) {
 	require.Equal(t, []string{"Gemini 4 Argon", "Gemini 4 Neon"}, report.Groups[0].Models)
 	require.Equal(t, []string{"Claude Opus 5.5", "GPT-OSS 120B"}, report.Groups[1].Models)
 }
+
+func TestAntigravityQuotaGroupsWindowsLegacy(t *testing.T) {
+	tests := []struct {
+		name  string
+		usage string
+		want  []*antigravityQuotaGroup
+	}{
+		{
+			name: "named balances identify the groups",
+			usage: `{
+			  "primary":{"used_percent":62,"reset_description":"2026-12-01T01:00:00Z"},
+			  "secondary":{"used_percent":16.25,"reset_description":"2026-12-01T02:00:00Z"},
+			  "model_specific":{"used_percent":37.5,"reset_description":"2026-12-01T03:00:00Z"},
+			  "extra_rate_windows":[
+			    {"id":"model-claude-sonnet-5-5","title":"Claude Sonnet 5.5","usage_known":true,
+			      "window":{"used_percent":62,"reset_description":"2026-12-01T01:00:00Z"}},
+			    {"id":"model-gemini-3-1-pro","title":"Gemini 3.1 Pro","usage_known":true,
+			      "window":{"used_percent":16.25,"reset_description":"2026-12-01T02:00:00Z"}},
+			    {"id":"model-gemini-3-8-flash","title":"Gemini 3.8 Flash","usage_known":true,
+			      "window":{"used_percent":37.5,"reset_description":"2026-12-01T03:00:00Z"}}
+			  ]}`,
+			want: []*antigravityQuotaGroup{
+				{
+					Label:  "Gemini",
+					Models: []string{"Gemini 3.1 Pro", "Gemini 3.8 Flash"},
+					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 37.5, ResetDescription: "2026-12-01T03:00:00Z"}},
+				},
+				{
+					Label:  "Claude + GPT",
+					Models: []string{"Claude Sonnet 5.5"},
+					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+				},
+			},
+		},
+		{
+			name: "secondary supplies Gemini when the named row is deduplicated",
+			usage: `{
+			  "primary":{"used_percent":62,"reset_description":"2026-12-01T01:00:00Z"},
+			  "secondary":{"used_percent":62,"reset_description":"2026-12-01T01:00:00Z"},
+			  "extra_rate_windows":[
+			    {"id":"model-claude-sonnet-5-5","title":"Claude Sonnet 5.5","usage_known":true,
+			      "window":{"used_percent":62,"reset_description":"2026-12-01T01:00:00Z"}}
+			  ]}`,
+			want: []*antigravityQuotaGroup{
+				{
+					Label:  "Gemini",
+					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+				},
+				{
+					Label:  "Claude + GPT",
+					Models: []string{"Claude Sonnet 5.5"},
+					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+				},
+			},
+		},
+		{
+			name: "missing usage retains reset context",
+			usage: `{
+			  "primary":{"used_percent":0,"reset_description":"2026-12-01T01:00:00Z"},
+			  "extra_rate_windows":[
+			    {"id":"model-claude-sonnet-5-5","title":"Claude Sonnet 5.5","usage_known":false,
+			      "window":{"used_percent":0,"reset_description":"2026-12-01T01:00:00Z"}}
+			  ]}`,
+			want: []*antigravityQuotaGroup{
+				{
+					Label:  "Claude + GPT",
+					Models: []string{"Claude Sonnet 5.5"},
+					Limits: []UtilizationWindow{{Label: "Reported limit", UsageUnknown: true, ResetDescription: "2026-12-01T01:00:00Z"}},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `[{"provider":"antigravity","usage":` + tc.usage + `}]`
+			entries, err := parseCodexbarUsage([]byte(raw))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			usage := entries[0].toProviderUsage(time.Unix(0, 0))
+			require.NotNil(t, usage)
+			require.Equal(t, tc.want, usage.AntigravityQuotaGroups)
+		})
+	}
+}
