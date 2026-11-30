@@ -236,11 +236,6 @@ function fmtPct(n) {
   return (v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1)) + "%";
 }
 
-function antigravityRemaining(pct) {
-  var left = 100 - Math.max(0, Math.min(100, pct));
-  return (left > 0 && left < 0.01 ? "<0.01" : Number(left.toFixed(2))) + "% left";
-}
-
 // fmtReset renders a compact relative countdown from reset_at (fallback: the
 // provider's own reset string, de-run-together).
 function fmtReset(w) {
@@ -300,14 +295,12 @@ function statusMeterDetail(usage, skipExpired) {
     for (var j = 0; j < windows.length; j++) consider(windows[j], true);
   }
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
-  var showRemaining = Boolean(usage && usage.provider === "antigravity");
   var used = fmtPct(pct);
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
-    showRemaining: showRemaining,
-    percentageText: showRemaining ? antigravityRemaining(pct) : used,
+    percentageText: used,
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -401,18 +394,18 @@ function providerWindows(h, p, warn, high) {
 }
 
 function antigravityLimit(h, group, limit, index, warn, high) {
-  var unknown = limit.usage_unknown;
+  var unknown = limit.usage_unknown || !Number.isFinite(limit.utilization_pct);
   var pct = Math.max(0, Math.min(100, limit.utilization_pct));
   var reset = fmtReset(limit);
-  var value = unknown ? "Not reported" : antigravityRemaining(pct);
+  var value = unknown ? "Not reported" : fmtPct(pct) + " used";
   return h("div", { key: index, style: { display: "grid", gap: "3px", fontSize: "11px" } },
     h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" } },
       h("span", null, limit.label),
       h("strong", { style: { fontVariantNumeric: "tabular-nums" } }, value)),
-    unknown ? null : h("div", { role: "meter", "aria-label": group + " " + limit.label + " remaining",
-      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": 100 - pct, "aria-valuetext": value,
+    unknown ? null : h("div", { role: "meter", "aria-label": group + " " + limit.label + " usage",
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-valuetext": value,
       style: { height: "3px", borderRadius: "9999px", background: COLOR.track, overflow: "hidden" } },
-      h("div", { style: { height: "100%", width: (100 - pct) + "%", background: tierColor(pct, warn, high) } })),
+      h("div", { style: { height: "100%", width: pct + "%", background: tierColor(pct, warn, high) } })),
     reset && reset.toLowerCase() !== "quota available"
       ? h("span", { style: { color: "var(--muted-foreground)" } }, reset) : null,
   );
@@ -763,7 +756,7 @@ function updateTabOverflow(node) {
   node.setAttribute("data-overflow-end", String(node.scrollWidth - node.clientWidth - node.scrollLeft > 1));
 }
 
-function tabStrip(host, providers, selectedProvider, onSelect) {
+function tabStrip(host, providers, selectedProvider, onSelect, showPercentage) {
   var h = host.jsx;
   var active = providers.findIndex(function (provider) { return provider.provider === selectedProvider; });
   return h(
@@ -792,14 +785,21 @@ function tabStrip(host, providers, selectedProvider, onSelect) {
     },
     providers.map(function (p, i) {
       var isActive = i === active;
+      var label = providerLabel(p.provider);
+      var text = providerShort(p.provider);
+      if (showPercentage) {
+        var detail = statusMeterDetail(p, true);
+        text = detail.window ? detail.percentageText : "—";
+        label += " · " + (detail.window ? detail.used : "Usage unavailable");
+      }
       return h(
         "button",
         {
           key: p.provider,
           type: "button",
-          title: providerLabel(p.provider),
+          title: label,
           "aria-pressed": isActive,
-          "aria-label": providerLabel(p.provider),
+          "aria-label": label,
           onClick: function () { onSelect(p.provider); },
           style: {
             display: "inline-flex",
@@ -818,7 +818,7 @@ function tabStrip(host, providers, selectedProvider, onSelect) {
           },
         },
         providerIcon(h, p.provider, 13),
-        h("span", { style: { opacity: isActive ? 1 : 0.62 } }, providerShort(p.provider)),
+        h("span", { style: { opacity: isActive ? 1 : 0.62 } }, text),
       );
     }),
   );
@@ -876,7 +876,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider) : null,
+      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage) : null,
       providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation),
     ),
   );
@@ -987,12 +987,12 @@ function makeTopBarStatus(host) {
     var detail = statusMeterDetail(selected, true);
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
     var actionText = detail.window ? detail.percentageText : undefined;
-    if (warning) actionText += " · " + warning.text;
     var actionIcon = selected
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
     if (actionText) actionLabel += " · " + actionText;
+    if (warning) actionLabel += " · " + warning.text;
     var trigger;
 
     if (typeof ui.Action === "function") {
@@ -1090,8 +1090,8 @@ function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
   if (detail.window) {
-    bits.push(detail.label + " · " + (detail.showRemaining ? antigravityRemaining(detail.pct) : detail.used));
-    if (!detail.showRemaining) bits.push(detail.remaining);
+    bits.push(detail.label + " · " + detail.used);
+    bits.push(detail.remaining);
     if (detail.reset) bits.push(detail.reset);
   }
   return bits.join(" · ");
@@ -1108,7 +1108,7 @@ function statusMeterTrack(h, detail, warn, high) {
     h("span", {
       style: {
         display: "block",
-        width: (detail.showRemaining ? 100 - detail.pct : detail.pct) + "%",
+        width: detail.pct + "%",
         height: "100%",
         borderRadius: "9999px",
         background: tierColor(detail.pct, warn, high),
@@ -1235,15 +1235,14 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
         detail.window && !quotaGroups
-          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.showRemaining ? antigravityRemaining(detail.pct) : fmtPct(detail.pct))
+          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.percentageText)
           : null,
       ),
       cursorTeamLabel(h, usage),
       quotaGroups ? null : h(
         "div",
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
-        (detail.showRemaining && detail.window ? detail.label + " · " + antigravityRemaining(detail.pct) : usageText) +
-          (detail.reset ? " · " + detail.reset : ""),
+        usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
       quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
@@ -1737,6 +1736,7 @@ var SETTINGS_FIELDS = {
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
+  display_tab_percentage: { label: "Provider tab labels", default: "off", options: [["off", "Provider name"], ["on", "Usage percentage"]] },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -1949,8 +1949,8 @@ function settingsProviderSummary(host, provider, usage, connection, enabled, war
       h("span", { className: "provider-settings-subtitle" }, connection.summary,
         usage && enabled && usage.team_name ? " · " + usage.team_name : null)),
     detail && detail.window ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
-      h("span", null, h("strong", null, detail.showRemaining ? antigravityRemaining(detail.pct) : detail.used), " · " + detail.label),
-      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: (detail.showRemaining ? 100 - detail.pct : detail.pct) + "%", background: tierColor(detail.pct, warn, high) } }))) :
+      h("span", null, h("strong", null, detail.used), " · " + detail.label),
+      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.pct, warn, high) } }))) :
       usage && enabled && usage.detail ? h("span", { className: "provider-settings-preview" }, usage.detail) : null,
   );
 }
@@ -2335,7 +2335,7 @@ function makeSettingsStatus(host) {
         !providers.length ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, discovery.loading ? "Scanning for providers on this machine…" : "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.") : null,
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),

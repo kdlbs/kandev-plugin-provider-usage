@@ -491,7 +491,7 @@ type AllProvidersReport struct {
 	// the warm snapshot so every UI surface applies the same operator choice.
 	StatusBarMode      string   `json:"status_bar_mode"`
 	StatusBarProviders []string `json:"status_bar_providers,omitempty"`
-	TabPercentage      bool     `json:"tab_percentage"` // Legacy overview clients.
+	TabPercentage      bool     `json:"tab_percentage"`
 	// PollMinutes is the background refresh interval, echoed so the UI can show
 	// "auto-refreshes every N min".
 	PollMinutes float64         `json:"poll_minutes"`

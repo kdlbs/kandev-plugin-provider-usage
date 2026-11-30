@@ -230,6 +230,12 @@ config_schema:
       description: >-
         Leave empty to follow the provider selected in the usage panel.
         Use "all" or provider names separated by commas.
+    display_tab_percentage:
+      type: string
+      enum: ["off", "on"]
+      default: "off"
+      title: "Display · Provider tab labels"
+      description: "Show the usage percentage next to each provider icon."
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]
