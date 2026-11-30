@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0] - 2026-11-30
+
+### Changed
+
+- fix: restore provider usage toolbar percentages (#44) (69fd108)
+
+
 ## [0.16.0] - 2026-11-30
 
 ### Changed
