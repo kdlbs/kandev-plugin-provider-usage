@@ -128,9 +128,9 @@ the UI Refresh action when a fresh provider read is needed.
 - **Antigravity** replaces Gemini in the default provider list. Local discovery
   detects `agy`, Antigravity ACP, and the desktop app. Usage comes from CodexBar's
   Antigravity provider, with automatic selection of the signed-in CLI source.
-  The panel groups limits under Gemini and Claude + GPT. Each group shows its
-  reported weekly and five-hour limits as remaining quota. Older sources can
-  report one shared balance for a group. **Models included** lists the names
+  The panel groups limits under Gemini and Claude + GPT. Each group shows the
+  percentage used for each reported weekly and five-hour limit. Older sources
+  can report one shared balance for a group. **Models included** lists the names
   that CodexBar supplies.
   Explicit Gemini provider settings remain available for enterprise and API-key accounts.
 - **Devin** shows its daily and weekly account quotas. Devin sessions use Devin's
