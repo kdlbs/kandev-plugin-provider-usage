@@ -76,10 +76,9 @@ the UI Refresh action when a fresh provider read is needed.
   Local discovery loads independently of remote usage, so slow providers do
   not block configuration. Pause each provider with **Show usage**, select a
   named Cursor team, or configure Augment in its own section.
-- Both top bars show the saved provider's icon and usage percentage when quota
-  data is available. For Antigravity, the percentage shows how much quota is
-  left. When usage reaches the warning threshold, the button also names the
-  limit. Hosts with `host.ui.Action` use that control. Older hosts use
+- Both top bars show the saved provider's icon and percent used when quota
+  data is available. The button changes color at the warning threshold.
+  Hosts with `host.ui.Action` use that control. Older hosts use
   `host.ui.Button`.
 - On a phone, open the listing menu. Tap the provider button to expand usage.
   Provider tabs and **Refresh** have touch targets of at least 44 px.
@@ -279,6 +278,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
+| `display_tab_percentage`    | Under **Shared settings**, set **Provider tab labels** to **Usage percentage** to show icons and percentages. The default is **Provider name**. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |

@@ -102,7 +102,7 @@ try {
   const panel = page.locator("[data-provider-usage-panel]").first();
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Antigravity", exact: true }).click();
-  await expect(panel.getByRole("meter", { name: "Gemini Weekly remaining" })).toHaveAttribute("aria-valuetext", "48.15% left");
+  await expect(panel.getByRole("meter", { name: "Gemini Weekly usage" })).toHaveAttribute("aria-valuetext", "52% used");
   await expect(panel.getByText("Both limits available", { exact: true })).toBeVisible();
   browserChecks.push("desktop installed main top bar and provider panel");
   await page.screenshot({ path: pathModule.join(output, "desktop-panel.png") });

@@ -101,13 +101,16 @@ try {
     await expect(tabs).toHaveAttribute("data-overflow-end", "false");
     const antigravityTab = tabs.getByRole("button", {name:"Antigravity",exact:true});
     if (phone) await antigravityTab.tap(); else await antigravityTab.click();
-    await expect(trigger).toHaveText("48.15% left");
+    await expect(trigger).toHaveText("52%");
     await expect(tabs.getByRole("button", {name:"Antigravity",exact:true})).toHaveAttribute("aria-pressed", "true");
     assert.ok(await tabs.getByRole("button", {name:"Antigravity",exact:true}).locator("svg").count());
     assert.equal(await tabs.getByRole("button", {name:"Gemini",exact:true}).count(), 0);
     const gemini = page.locator('[data-antigravity-quota-group="Gemini"]');
-    await expect(gemini.getByRole("meter", {name:"Gemini Weekly remaining"})).toHaveAttribute("aria-valuetext", "48.15% left");
-    await expect(gemini.getByText("59.3% left", {exact:true})).toBeVisible();
+    const weekly = gemini.getByRole("meter", {name:"Gemini Weekly usage"});
+    await expect(weekly).toHaveAttribute("aria-valuetext", "52% used");
+    await expect(weekly).toHaveAttribute("aria-valuenow", "51.85");
+    assert.equal(await weekly.locator(":scope > div").evaluate(node => node.style.width), "51.85%");
+    await expect(gemini.getByText("41% used", {exact:true})).toBeVisible();
     await expect(gemini.getByText("Gemini 4 Neon", {exact:true})).toBeHidden();
     const models = gemini.getByText("Models included", {exact:true});
     if (phone) assert.ok((await models.boundingBox()).height >= 44);
@@ -118,7 +121,7 @@ try {
     await expect(partner.getByText("Both limits available", {exact:true})).toBeVisible();
     const partnerSummary = partner.locator(":scope > summary");
     if (phone) await partnerSummary.tap(); else await partnerSummary.press("Enter");
-    await expect(partner.getByText("100% left", {exact:true})).toHaveCount(2);
+    await expect(partner.getByText("0% used", {exact:true})).toHaveCount(2);
     const copilotTab = tabs.getByRole("button", {name:"GitHub Copilot",exact:true});
     if (phone) await copilotTab.tap(); else await copilotTab.click();
     await expect(trigger).toHaveText("13%");
@@ -143,6 +146,12 @@ try {
     assert.equal(fourTabs.mask, "none", "four provider tabs have no edge fade");
     await expect(tabs).toHaveAttribute("data-overflow-start", "false");
     await expect(tabs).toHaveAttribute("data-overflow-end", "false");
+    data.tab_percentage = true;
+    await page.getByRole("button", {name:"Refresh",exact:true}).click();
+    const percentTab = tabs.getByRole("button", {name:"OpenCode · 100% used",exact:true});
+    await expect(percentTab).toHaveText("100%");
+    await expect(percentTab.locator("svg")).toBeVisible();
+    data.tab_percentage = false;
     data.providers = providers;
 
     await page.evaluate(() => window.renderView("plugin-settings"));
@@ -151,9 +160,13 @@ try {
     const statusBar = page.getByLabel("Status bar", {exact:true});
     const statusProviders = page.locator("#provider-setting-display_pill_providers");
     const providersSummary = statusProviders.locator(":scope > summary");
-    const heights = await Promise.all([refreshInterval, statusBar, statusProviders]
+    const tabLabels = page.getByLabel("Provider tab labels", {exact:true});
+    await expect(tabLabels).toHaveValue("off");
+    const preview = page.locator('[data-provider-settings="antigravity"] [data-settings-summary-preview]');
+    await expect(preview).toContainText("52% used");
+    const heights = await Promise.all([refreshInterval, tabLabels, statusBar, statusProviders]
       .map(async control => (await control.boundingBox()).height));
-    assert.deepEqual(heights, [44,44,44], "closed shared settings controls share a 44px height");
+    assert.deepEqual(heights, [44,44,44,44], "closed shared settings controls share a 44px height");
     for (const trigger of [statusBar, providersSummary]) {
       const styles = await trigger.evaluate(node => {
         const style = getComputedStyle(node);
@@ -196,7 +209,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","Antigravity quota groups and disclosures","exact Copilot credits","allowance setting",
+        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();

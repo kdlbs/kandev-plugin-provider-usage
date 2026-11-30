@@ -287,6 +287,8 @@ test("configuration save merges edited fields into latest settings and preserves
   assert.equal(settingsInput(tree, "cursor_cookie_header").props.placeholder, "Saved securely");
   settingsInput(tree, "cursor_agent_keychain").props.onChange({ target: { value: "on" } });
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "8" } });
+  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "off");
+  settingsInput(tree, "display_tab_percentage").props.onChange({ target: { value: "on" } });
   saveSettings(app.render()).props.onClick();
   saveSettings(tree).props.onClick();
   assert.equal(app.requests.at(-1).url, "config");
@@ -300,12 +302,13 @@ test("configuration save merges edited fields into latest settings and preserves
   assert.equal(request.init.method, "PATCH");
   assert.equal(request.init.credentials, "include");
   assert.deepEqual(JSON.parse(request.init.body).config, {
-    cursor_cookie_header: "********", cursor_agent_keychain: "on", augment_api_token: "********", codexbar_poll_minutes: 8, display_status_bar_mode: "both", unrelated: "keep",
+    cursor_cookie_header: "********", cursor_agent_keychain: "on", augment_api_token: "********", codexbar_poll_minutes: 8, display_status_bar_mode: "both", display_tab_percentage: "on", unrelated: "keep",
   });
   request.resolve({ updated: true }); await flush();
   tree = app.render();
   assert.equal(saveSettings(tree).props.disabled, true);
   assert.equal(settingsInput(tree, "display_status_bar_mode").props.value, "both");
+  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "on");
   assert.match(text(tree), /Settings saved/);
   app.unmount();
 });
@@ -505,22 +508,24 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
   });
 }
 
-test("provider tabs show names for old and new saved settings", async () => {
+test("provider tabs default to names and show used quota when percentages are enabled", async () => {
   for (const enabled of [false, true]) {
     const app = mount();
     app.render();
     app.requests[0].resolve({ ...snapshot, ...(enabled ? { tab_percentage: true } : {}), providers: [
-      { provider: "claude", windows: [{ utilization_pct: 17 }] },
+      { provider: "antigravity", windows: [], antigravity_quota_groups: [
+        { label: "Gemini", limits: [{ label: "Weekly", utilization_pct: 53.03 }] },
+      ] },
       { provider: "codex", windows: [] },
     ] });
     await flush();
     trigger(app.render()).props.onClick();
     const tabs = nodes(app.render(), n => n.type === "button" && n.props["aria-pressed"] !== undefined);
     assert.equal(tabs.length, 2);
-    assert.equal(text(tabs[0]), "Claude");
-    assert.equal(text(tabs[1]), "Codex");
-    assert.equal(tabs[0].props["aria-label"], "Claude");
-    assert.equal(tabs[1].props["aria-label"], "Codex / OpenAI");
+    assert.equal(text(tabs[0]), enabled ? "53%" : "Antigravity");
+    assert.equal(text(tabs[1]), enabled ? "—" : "Codex");
+    assert.equal(tabs[0].props["aria-label"], enabled ? "Antigravity · 53% used" : "Antigravity");
+    assert.equal(tabs[1].props["aria-label"], enabled ? "Codex / OpenAI · Usage unavailable" : "Codex / OpenAI");
     app.unmount();
   }
 });
@@ -649,7 +654,7 @@ test("older registries without translation support keep the English label fallba
   app.unmount();
 });
 
-test("topbar Action shows the remaining quota alongside its limiting window warning", async () => {
+test("topbar Action shows just the percentage at the warning threshold", async () => {
   const app = mount("main-top-bar", { presentation: "desktop" }, "antigravity");
   app.render();
   app.requests[0].resolve({ providers: [
@@ -664,8 +669,8 @@ test("topbar Action shows the remaining quota alongside its limiting window warn
   ] }); await flush();
   const action = trigger(app.render());
   assert.equal(action.type, app.Action);
-  assert.equal(action.props.text, "9% left · Gemini weekly limit nearly reached");
-  assert.equal(action.props.label, "Provider usage · 9% left · Gemini weekly limit nearly reached");
+  assert.equal(action.props.text, "91%");
+  assert.equal(action.props.label, "Provider usage · 91% · Gemini weekly limit nearly reached");
   assert.equal(action.props.tone, "warning");
   assert.equal(Object.hasOwn(action.props, "style"), false);
   assert.equal(Object.hasOwn(action.props, "className"), false);
