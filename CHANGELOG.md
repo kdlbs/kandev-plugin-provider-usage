@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0] - 2026-11-30
+
+### Changed
+
+- fix: unify provider usage percentages and restore tab labels (#45) (277aba5)
+
+
 ## [0.17.0] - 2026-11-30
 
 ### Changed
