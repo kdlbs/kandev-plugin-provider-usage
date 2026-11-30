@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0] - 2026-11-30
+
+### Changed
+
+- Simplify Antigravity subscription usage (#43) (fbb5d75)
+
+
 ## [0.15.1] - 2026-11-25
 
 ### Changed
