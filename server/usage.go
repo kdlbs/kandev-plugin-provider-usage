@@ -22,8 +22,9 @@ type UtilizationWindow struct {
 	ResetDescription string `json:"reset_description,omitempty"`
 	// Scoped marks a narrow/extra window (e.g. codexbar's "Fable only") so the UI
 	// can exclude it from the at-a-glance peak while still listing it.
-	Scoped bool   `json:"scoped,omitempty"`
-	Detail string `json:"detail,omitempty"` // e.g. included requests or a shared team allowance
+	Scoped       bool   `json:"scoped,omitempty"`
+	Detail       string `json:"detail,omitempty"` // e.g. included requests or a shared team allowance
+	UsageUnknown bool   `json:"usage_unknown,omitempty"`
 	// WindowSeconds retains the source duration for the MCP routing projection.
 	WindowSeconds *int64 `json:"window_seconds,omitempty"`
 	// Keep Codex pace with its window: omitted primary/secondary slots are
@@ -49,11 +50,12 @@ type Pace struct {
 // the native ProviderUsage: adds Source (where codexbar read the data) and the
 // optional Pace summaries.
 type ProviderUsage struct {
-	Provider string              `json:"provider"`       // "claude", "codex", ...
-	Plan     string              `json:"plan,omitempty"` // e.g. "max", "pro", "free"
-	TeamID   string              `json:"team_id,omitempty"`
-	TeamName string              `json:"team_name,omitempty"`
-	Windows  []UtilizationWindow `json:"windows"`
+	Provider               string                   `json:"provider"`       // "claude", "codex", ...
+	Plan                   string                   `json:"plan,omitempty"` // e.g. "max", "pro", "free"
+	TeamID                 string                   `json:"team_id,omitempty"`
+	TeamName               string                   `json:"team_name,omitempty"`
+	Windows                []UtilizationWindow      `json:"windows"`
+	AntigravityQuotaGroups []*antigravityQuotaGroup `json:"antigravity_quota_groups,omitempty"`
 	// Detail is a human headline for providers whose usage isn't a rate-limit
 	// window percentage — e.g. Augment's raw monthly consumption ("959,232
 	// credits this month"). Empty for codexbar providers.
@@ -192,6 +194,7 @@ type cbWindow struct {
 	UsedPercent      float64 `json:"usedPercent"`
 	WindowMinutes    int     `json:"windowMinutes"`
 	usageReported    bool
+	snakeCase        bool
 }
 
 // UnmarshalJSON fills the fields the port spells with underscores. A window the
@@ -226,6 +229,7 @@ func (w *cbWindow) UnmarshalJSON(data []byte) error {
 	var snakePercent *float64
 	if json.Unmarshal(snake.UsedPercent, &snakePercent) == nil && snakePercent != nil {
 		w.usageReported = true
+		w.snakeCase = camel.UsedPercent == nil
 		if w.UsedPercent == 0 {
 			w.UsedPercent = *snakePercent
 		}
@@ -237,9 +241,11 @@ func (w *cbWindow) UnmarshalJSON(data []byte) error {
 }
 
 type cbExtra struct {
-	ID     string    `json:"id"`
-	Title  string    `json:"title"`
-	Window *cbWindow `json:"window"`
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	Window         *cbWindow `json:"window"`
+	UsageKnown     *bool     `json:"usageKnown"`
+	UsageKnownPort *bool     `json:"usage_known"`
 }
 
 type cbPace struct {
@@ -277,6 +283,9 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 	}
 	if e.Provider == "codex" {
 		pu.ResetCredits = e.Usage.resetCredits()
+	}
+	if e.Provider == "antigravity" {
+		pu.AntigravityQuotaGroups = e.Usage.antigravityQuotaGroups()
 	}
 	if e.Provider == "copilot" {
 		pu.CopilotCredits = copilotCredits(e.Usage.Details, pu.Windows)

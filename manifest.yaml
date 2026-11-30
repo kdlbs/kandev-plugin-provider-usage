@@ -17,11 +17,8 @@ runtime:
     darwin-arm64: "server/plugin-darwin-arm64"
     windows-amd64: "server/plugin-windows-amd64.exe"
 
-# Read-only access to kandev sessions so the backend can map the composer's
-# kandev session id to the agent it runs, and from there to a codexbar provider
-# (claude / codex / antigravity / ...). The UI only ever sends kandev ids; the
-# session -> provider resolution happens server-side, including Devin sessions
-# whose account supplies quotas across Claude, GPT, and Fusion models.
+# The legacy usage webhooks use read-only session access to resolve a provider.
+# The subscription UI reads the account-wide providers snapshot.
 capabilities:
   api_read: ["sessions"]
   state: true # Remember the selected Cursor team across restarts and upgrades.
@@ -128,7 +125,7 @@ webhooks:
     description: "Subscription utilization for the current session's provider (GET; ?task_id=&active=&refresh=1)"
     method: "GET"
   - key: "overview"
-    description: "All providers plus the current session's provider, for the chat-top-bar panel (GET; ?task_id=&active=&refresh=1)"
+    description: "Subscription usage for all providers with a legacy session hint. GET accepts task_id, active, and refresh."
     method: "GET"
 
 ui:
@@ -231,14 +228,8 @@ config_schema:
       type: string
       title: "Display · Status bar providers"
       description: >-
-        Leave empty for the current session's provider. Use "all" or names
-        separated by commas. The top bar remembers its own tab selection.
-    display_tab_percentage:
-      type: string
-      enum: ["off", "on"]
-      default: "off"
-      title: "Display · Provider tab labels"
-      description: "Show usage percentages instead of provider names in tabs."
+        Leave empty to follow the provider selected in the usage panel.
+        Use "all" or provider names separated by commas.
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]

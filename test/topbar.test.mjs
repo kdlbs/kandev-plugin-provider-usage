@@ -116,7 +116,7 @@ function text(tree) {
   if (tree == null || typeof tree === "boolean") return "";
   return typeof tree === "object" ? text(tree.children) : String(tree);
 }
-const snapshot = { current_provider: "", pill_providers: [], providers: [
+const snapshot = { providers: [
   { provider: "claude", windows: [{ utilization_pct: 17 }] },
   { provider: "codex", windows: [{ utilization_pct: 61 }] },
 ] };
@@ -361,7 +361,7 @@ test("status provider choices retain undetected saved providers and support curr
   assert.equal(statusProvider(tree, "current").props.checked, true);
   saveSettings(tree).props.onClick();
   app.requests.at(-1).resolve({ config }); await flush();
-  assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_pill_providers, undefined, "empty selection uses the existing current-session default");
+  assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_pill_providers, undefined, "empty selection follows the saved provider");
   app.unmount();
 });
 
@@ -487,13 +487,14 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
   test(`unscoped toolbar selects saved provider and refreshes (${JSON.stringify(slotProps)})`, async () => {
     const app = mount("main-top-bar", slotProps, "codex");
     app.render();
-    assert.equal(app.requests[0].url, "webhooks/overview?task_id=&active=");
+    assert.equal(app.requests[0].url, "webhooks/providers");
     app.requests[0].resolve(snapshot); await flush();
-    assert.match(text(app.render()), /61%/);
+    assert.equal(trigger(app.render()).props.text, undefined);
     trigger(app.render()).props.onClick();
     const opened = app.render();
+    assert.match(text(opened), /61% used/);
     nodes(opened, n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
-    assert.equal(app.requests.at(-1).url, "webhooks/overview?task_id=&active=&refresh=1");
+    assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
     app.requests.at(-1).resolve(snapshot); await flush();
     const tabs = nodes(app.render(), n => n.type === "button" && n.props.title?.includes("Claude"));
     tabs[0].props.onClick();
@@ -504,7 +505,7 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
   });
 }
 
-test("provider tab labels follow the percentage setting and retain accessible names", async () => {
+test("provider tabs show names for old and new saved settings", async () => {
   for (const enabled of [false, true]) {
     const app = mount();
     app.render();
@@ -516,8 +517,8 @@ test("provider tab labels follow the percentage setting and retain accessible na
     trigger(app.render()).props.onClick();
     const tabs = nodes(app.render(), n => n.type === "button" && n.props["aria-pressed"] !== undefined);
     assert.equal(tabs.length, 2);
-    assert.equal(text(tabs[0]), enabled ? "17%" : "Claude");
-    assert.equal(text(tabs[1]), enabled ? "—" : "Codex");
+    assert.equal(text(tabs[0]), "Claude");
+    assert.equal(text(tabs[1]), "Codex");
     assert.equal(tabs[0].props["aria-label"], "Claude");
     assert.equal(tabs[1].props["aria-label"], "Codex / OpenAI");
     app.unmount();
@@ -548,7 +549,7 @@ test("both topbar slots use one host Action and retain the disclosure trigger", 
     app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
     tree = app.render();
     action = trigger(tree);
-    assert.equal(action.props.text, "61%");
+    assert.equal(action.props.text, undefined, "healthy quota keeps the action icon-only");
     assert.equal(action.props.label, "Provider usage", "the accessible name stays stable as the value changes");
 
     action.props.onFocus();
@@ -569,7 +570,7 @@ test("topbar Action stays an icon while loading, with no providers, and after an
   assert.equal(action.type, app.Action);
   assert.equal(action.props.text, undefined);
   assert.equal(action.props.onFocus, undefined, "phone activation remains tap-driven");
-  app.requests[0].resolve({ providers: [], current_provider: "", pill_providers: [] }); await flush();
+  app.requests[0].resolve({ providers: [] }); await flush();
   tree = app.render();
   action = trigger(tree);
   assert.equal(action.props.text, undefined);
@@ -629,22 +630,30 @@ test("older registries without translation support keep the English label fallba
   app.unmount();
 });
 
-test("topbar Action sends long metric text to the host without adding fixed geometry", async () => {
-  const app = mount("main-top-bar", { presentation: "desktop" });
+test("topbar Action names the selected subscription's limiting window", async () => {
+  const app = mount("main-top-bar", { presentation: "desktop" }, "antigravity");
   app.render();
-  app.requests[0].resolve({ current_provider: "codex", providers: [
-    { provider: "codex", windows: [{ utilization_pct: 123456.78 }] },
+  app.requests[0].resolve({ providers: [
+    { provider: "codex", windows: [{ utilization_pct: 100 }] },
+    { provider: "antigravity", windows: [{ label: "Raw model entry", utilization_pct: 100 }],
+      antigravity_quota_groups: [{ label: "Gemini", limits: [
+        { label: "Weekly", utilization_pct: 91 },
+        { label: "5-hour", utilization_pct: 100, reset_at: "2020-01-01T00:00:00Z" },
+      ] }, { label: "Claude + GPT", limits: [
+        { label: "Weekly", utilization_pct: 100, usage_unknown: true },
+      ] }] },
   ] }); await flush();
   const action = trigger(app.render());
   assert.equal(action.type, app.Action);
-  assert.equal(action.props.text, "123457%");
-  assert.equal(action.props.label, "Provider usage");
+  assert.equal(action.props.text, "Gemini weekly limit nearly reached");
+  assert.equal(action.props.label, "Provider usage · Gemini weekly limit nearly reached");
+  assert.equal(action.props.tone, "warning");
   assert.equal(Object.hasOwn(action.props, "style"), false);
   assert.equal(Object.hasOwn(action.props, "className"), false);
   app.unmount();
 });
 
-test("an older host selects the original Button once and keeps the rich provider pill", async () => {
+test("an older host renders one Button and opens the same subscription details", async () => {
   const app = mount("main-top-bar", { presentation: "desktop" }, "codex", {
     actionsSupported: false,
     i18nLocale: "pt-pt",
@@ -656,8 +665,9 @@ test("an older host selects the original Button once and keeps the rich provider
   assert.equal(fallback.type, "button");
   assert.equal(fallback.props["data-provider-usage-legacy"], "true");
   assert.equal(fallback.props["aria-label"], "Utilização do fornecedor");
-  assert.match(fallback.props.className, /h-6 gap-1\.5 px-2/);
-  assert.match(text(fallback), /61%/);
+  assert.equal(fallback.props["data-provider-usage-mode"], "icon");
+  fallback.props.onClick();
+  assert.match(text(app.render()), /61% used/);
   assert.equal(nodes(tree, n => n.props.id === "provider-usage-topbar").length, 1);
   assert.equal(nodes(tree, n => n.props["data-provider-usage-legacy"] === "true").length, 1);
   app.unmount();
@@ -670,8 +680,8 @@ test("an older host selects the original Button once and keeps the rich provider
 test("unscoped fallback, empty, error and silent poll recovery", async () => {
   const app = mount("main-top-bar", {}, "missing");
   app.render(); app.requests[0].resolve(snapshot); await flush();
-  assert.match(text(app.render()), /17%/);
   trigger(app.render()).props.onClick(); app.render();
+  assert.match(text(app.render()), /17% used/);
   [...app.intervals.values()][0](); app.requests.at(-1).reject(new Error("offline")); await flush();
   assert.match(text(app.render()), /17%/);
   nodes(app.render(), n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
@@ -682,12 +692,14 @@ test("unscoped fallback, empty, error and silent poll recovery", async () => {
   app.unmount();
 });
 
-test("Dockview retains scoped requests and current-provider fallback", async () => {
-  const app = mount("chat-top-bar", { taskId: "task/1", activeSessionId: "session/1" });
+test("Dockview opens the saved subscription using account-wide requests", async () => {
+  const app = mount("chat-top-bar", { taskId: "task/1", activeSessionId: "session/1" }, "claude");
   app.render();
-  assert.equal(app.requests[0].url, "webhooks/overview?task_id=task%2F1&active=session%2F1");
+  assert.equal(app.requests[0].url, "webhooks/providers");
   app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
-  assert.match(text(app.render()), /61%/);
+  trigger(app.render()).props.onClick();
+  assert.match(text(app.render()), /17% used/);
+  assert.doesNotMatch(text(app.render()), /this session/);
   app.unmount();
 });
 
@@ -717,15 +729,16 @@ test("navigation clears hover timeout and ignores an in-flight response", async 
 });
 
 
-test("changing toolbar context discards stale responses and replaces the poll timer", async () => {
+test("changing chats keeps the subscription request and poll timer", async () => {
   const app = mount("chat-top-bar", { taskId: "old", activeSessionId: "old-session" });
   app.render();
+  const [timer] = app.intervals.keys();
   app.render({ taskId: "new", activeSessionId: "new-session" });
-  assert.equal(app.intervals.size, 1);
-  assert.equal(app.requests[1].url, "webhooks/overview?task_id=new&active=new-session");
-  app.requests[1].resolve({ ...snapshot, current_provider: "codex" }); await flush();
-  app.requests[0].resolve({ ...snapshot, current_provider: "claude" }); await flush();
-  assert.match(text(app.render()), /61%/);
+  assert.deepEqual([...app.intervals.keys()], [timer]);
+  assert.equal(app.requests.length, 1);
+  app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
+  trigger(app.render()).props.onClick();
+  assert.match(text(app.render()), /17% used/);
   app.unmount();
   assert.equal(app.intervals.size, 0);
 });
@@ -980,7 +993,7 @@ for (const [slot, props] of [
   test(`${slot} expires daily spend at UTC midnight without a network update`, async () => {
     const midnight = Date.parse("2026-09-30T00:00:00Z");
     const app = mount(slot, props, "cursor", { now: midnight - 1000 });
-    const data = { ...snapshot, status_bar_mode: "both", pill_providers: ["cursor"], providers: [{
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["cursor"], providers: [{
       provider: "cursor", windows: [{ label: "Total Usage", utilization_pct: 25 }],
       daily_usage: { used: 12.34, currency: "USD", start_at: "2026-09-29T00:00:00Z", end_at: "2026-09-30T00:00:00Z" },
     }] };

@@ -489,8 +489,9 @@ type AllProvidersReport struct {
 	HighThreshold     float64            `json:"high_threshold"`
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
-	StatusBarMode string `json:"status_bar_mode"`
-	TabPercentage bool   `json:"tab_percentage"`
+	StatusBarMode      string   `json:"status_bar_mode"`
+	StatusBarProviders []string `json:"status_bar_providers,omitempty"`
+	TabPercentage      bool     `json:"tab_percentage"` // Legacy overview clients.
 	// PollMinutes is the background refresh interval, echoed so the UI can show
 	// "auto-refreshes every N min".
 	PollMinutes float64         `json:"poll_minutes"`
@@ -505,9 +506,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	return marshalOr(p.snapshotForRead(ctx, refresh), `{"error":"encoding providers report"}`)
 }
 
-// OverviewReport is the chat-top-bar payload: the whole snapshot plus the
-// provider that backs the active session, so the UI can list every provider and
-// open on the current one.
+// OverviewReport adds the session provider hint for legacy webhook clients.
 type OverviewReport struct {
 	*AllProvidersReport
 	CurrentProvider string `json:"current_provider"`
@@ -581,6 +580,10 @@ var providerAliases = map[string]string{
 // canonicalizing legacy provider ids through providerAliases.
 func (p *plugin) configuredList(ctx context.Context, key string) []string {
 	raw, _ := p.config(ctx)[key].(string)
+	return parseProviderList(raw)
+}
+
+func parseProviderList(raw string) []string {
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
 		s := strings.ToLower(strings.TrimSpace(part))
@@ -601,17 +604,19 @@ func (p *plugin) configuredList(ctx context.Context, key string) []string {
 // before returning the degraded report and setup guidance.
 func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 	cfg := p.config(ctx)
+	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
 	report := &AllProvidersReport{
-		GeneratedAt:   p.now().UTC().Format(time.RFC3339),
-		WarnThreshold: warn,
-		HighThreshold: high,
-		StatusBarMode: p.configuredStatusBarMode(ctx),
-		TabPercentage: cfg["display_tab_percentage"] == "on",
-		PollMinutes:   p.pollInterval(ctx).Minutes(),
-		Providers:     []ProviderUsage{},
-		Unavailable:   []ProviderError{},
+		GeneratedAt:        p.now().UTC().Format(time.RFC3339),
+		WarnThreshold:      warn,
+		HighThreshold:      high,
+		StatusBarMode:      p.configuredStatusBarMode(ctx),
+		StatusBarProviders: parseProviderList(statusProviders),
+		TabPercentage:      cfg["display_tab_percentage"] == "on",
+		PollMinutes:        p.pollInterval(ctx).Minutes(),
+		Providers:          []ProviderUsage{},
+		Unavailable:        []ProviderError{},
 	}
 	defer func() {
 		report.DetectedProviders = p.discoverProviders(cfg, report)
