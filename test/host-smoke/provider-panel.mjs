@@ -75,8 +75,8 @@ try {
     await page.addScriptTag({content:source});
     await page.addScriptTag({content:app.outputFiles[0].text});
     await page.evaluate(phone => window.renderView("main-top-bar", phone ? {presentation:"mobile"} : {}), phone);
-    const trigger = page.getByRole("button", {name:"Provider usage",exact:true});
-    await trigger.waitFor();
+    const trigger = page.locator("#provider-usage-topbar");
+    await expect(trigger).toHaveText("17%");
     if (phone) await trigger.tap(); else await trigger.focus();
     const tabs = page.getByRole("group", {name:"Usage providers",exact:true});
     await tabs.waitFor();
@@ -101,6 +101,7 @@ try {
     await expect(tabs).toHaveAttribute("data-overflow-end", "false");
     const antigravityTab = tabs.getByRole("button", {name:"Antigravity",exact:true});
     if (phone) await antigravityTab.tap(); else await antigravityTab.click();
+    await expect(trigger).toHaveText("48.15% left");
     await expect(tabs.getByRole("button", {name:"Antigravity",exact:true})).toHaveAttribute("aria-pressed", "true");
     assert.ok(await tabs.getByRole("button", {name:"Antigravity",exact:true}).locator("svg").count());
     assert.equal(await tabs.getByRole("button", {name:"Gemini",exact:true}).count(), 0);
@@ -120,6 +121,7 @@ try {
     await expect(partner.getByText("100% left", {exact:true})).toHaveCount(2);
     const copilotTab = tabs.getByRole("button", {name:"GitHub Copilot",exact:true});
     if (phone) await copilotTab.tap(); else await copilotTab.click();
+    await expect(trigger).toHaveText("13%");
     await page.getByText("3,313 / 25,000 AI credits", {exact:true}).waitFor();
     await expect(page.getByRole("meter", {name:"AI credit allowance used",exact:true})).toHaveAttribute("aria-valuenow", "3313");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -194,7 +196,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "tab selection","four provider tabs fit without scrolling","Antigravity quota groups and disclosures","exact Copilot credits","allowance setting",
+        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","Antigravity quota groups and disclosures","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();

@@ -489,7 +489,7 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
     app.render();
     assert.equal(app.requests[0].url, "webhooks/providers");
     app.requests[0].resolve(snapshot); await flush();
-    assert.equal(trigger(app.render()).props.text, undefined);
+    assert.equal(trigger(app.render()).props.text, "61%");
     trigger(app.render()).props.onClick();
     const opened = app.render();
     assert.match(text(opened), /61% used/);
@@ -499,7 +499,7 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
     const tabs = nodes(app.render(), n => n.type === "button" && n.props.title?.includes("Claude"));
     tabs[0].props.onClick();
     assert.equal(app.saved, "claude");
-    assert.match(text(app.render()), /17%/);
+    assert.equal(trigger(app.render()).props.text, "17%");
     app.unmount();
     assert.equal(app.intervals.size, 0);
   });
@@ -546,11 +546,11 @@ test("both topbar slots use one host Action and retain the disclosure trigger", 
     }
     assert.equal(nodes(tree, n => n.props.id === "provider-usage-topbar").length, 1);
 
-    app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
+    app.requests[0].resolve({ ...snapshot, status_bar_mode: "off" }); await flush();
     tree = app.render();
     action = trigger(tree);
-    assert.equal(action.props.text, undefined, "healthy quota keeps the action icon-only");
-    assert.equal(action.props.label, "Provider usage", "the accessible name stays stable as the value changes");
+    assert.equal(action.props.text, "61%", "topbar usage is visible with the global status bar off");
+    assert.equal(action.props.label, "Provider usage · 61%");
 
     action.props.onFocus();
     tree = app.render();
@@ -588,6 +588,25 @@ test("topbar Action stays an icon while loading, with no providers, and after an
   assert.equal(action.props.text, undefined);
   assert.equal(action.props.label, "Provider usage");
   failed.unmount();
+});
+
+test("topbar only shows a percentage for active, reported quota", async () => {
+  const app = mount("main-top-bar", { presentation: "desktop" }, "codex", { now: Date.UTC(2026, 10, 30) });
+  const unavailable = [
+    { label: "weekly", utilization_pct: 100, reset_at: "2026-11-29T00:00:00Z" },
+    { label: "unknown", utilization_pct: 100, usage_unknown: true },
+    { label: "missing" },
+  ];
+  app.render();
+  app.requests[0].resolve({ providers: [{ provider: "codex", windows: unavailable }] }); await flush();
+  assert.equal(trigger(app.render()).props.text, undefined);
+
+  [...app.intervals.values()][0]();
+  app.requests[1].resolve({ providers: [{ provider: "codex", windows: [
+    ...unavailable, { label: "weekly", utilization_pct: 0, reset_at: "2026-12-06T00:00:00Z" },
+  ] }] }); await flush();
+  assert.equal(trigger(app.render()).props.text, "0%");
+  app.unmount();
 });
 
 test("provider usage English and pt-PT labels are registered and looked up by i18n", () => {
@@ -630,7 +649,7 @@ test("older registries without translation support keep the English label fallba
   app.unmount();
 });
 
-test("topbar Action names the selected subscription's limiting window", async () => {
+test("topbar Action shows the remaining quota alongside its limiting window warning", async () => {
   const app = mount("main-top-bar", { presentation: "desktop" }, "antigravity");
   app.render();
   app.requests[0].resolve({ providers: [
@@ -645,8 +664,8 @@ test("topbar Action names the selected subscription's limiting window", async ()
   ] }); await flush();
   const action = trigger(app.render());
   assert.equal(action.type, app.Action);
-  assert.equal(action.props.text, "Gemini weekly limit nearly reached");
-  assert.equal(action.props.label, "Provider usage · Gemini weekly limit nearly reached");
+  assert.equal(action.props.text, "9% left · Gemini weekly limit nearly reached");
+  assert.equal(action.props.label, "Provider usage · 9% left · Gemini weekly limit nearly reached");
   assert.equal(action.props.tone, "warning");
   assert.equal(Object.hasOwn(action.props, "style"), false);
   assert.equal(Object.hasOwn(action.props, "className"), false);
@@ -664,8 +683,9 @@ test("an older host renders one Button and opens the same subscription details",
   const fallback = trigger(tree);
   assert.equal(fallback.type, "button");
   assert.equal(fallback.props["data-provider-usage-legacy"], "true");
-  assert.equal(fallback.props["aria-label"], "Utilização do fornecedor");
-  assert.equal(fallback.props["data-provider-usage-mode"], "icon");
+  assert.equal(fallback.props["aria-label"], "Utilização do fornecedor · 61%");
+  assert.equal(fallback.props["data-provider-usage-mode"], "pill");
+  assert.equal(text(fallback), "61%");
   fallback.props.onClick();
   assert.match(text(app.render()), /61% used/);
   assert.equal(nodes(tree, n => n.props.id === "provider-usage-topbar").length, 1);
