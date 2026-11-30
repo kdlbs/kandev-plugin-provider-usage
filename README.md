@@ -76,10 +76,11 @@ the UI Refresh action when a fresh provider read is needed.
   Local discovery loads independently of remote usage, so slow providers do
   not block configuration. Pause each provider with **Show usage**, select a
   named Cursor team, or configure Augment in its own section.
-- Both top bars show the saved provider and its account-wide usage. The button
-  shows the provider icon. When a quota reaches the warning threshold, the
-  button names the limit. Hosts with `host.ui.Action` use that control. Older
-  hosts use `host.ui.Button`.
+- Both top bars show the saved provider's icon and usage percentage when quota
+  data is available. For Antigravity, the percentage shows how much quota is
+  left. When usage reaches the warning threshold, the button also names the
+  limit. Hosts with `host.ui.Action` use that control. Older hosts use
+  `host.ui.Button`.
 - On a phone, open the listing menu. Tap the provider button to expand usage.
   Provider tabs and **Refresh** have touch targets of at least 44 px.
 - **Global status display (opt-in)**: `display_status_bar_mode` chooses `off`

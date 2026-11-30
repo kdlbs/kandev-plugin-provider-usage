@@ -279,17 +279,17 @@ function usageDisplayWindows(usage) {
     reset_at: credits.reset_at, reset_description: credits.reset_description, display_allowance: true }];
 }
 
-// statusMeterDetail keeps the compact meter honest: its percentage, remaining
-// capacity, and reset all describe the same highest non-scoped window.
+// The percentage, remaining capacity, and reset describe the same quota window.
 function statusMeterDetail(usage, skipExpired) {
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
   var now = skipExpired ? Date.now() : 0;
   function consider(window, allowScoped) {
-    if (!window || (!allowScoped && window.scoped)) return;
+    if (!window || window.usage_unknown || (!allowScoped && window.scoped)) return;
+    var pct = window.utilization_pct;
+    if (!Number.isFinite(pct)) return;
     if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return;
-    var pct = typeof window.utilization_pct === "number" ? window.utilization_pct : 0;
     if (pct > selectedPct) {
       selected = window;
       selectedPct = pct;
@@ -300,20 +300,21 @@ function statusMeterDetail(usage, skipExpired) {
     for (var j = 0; j < windows.length; j++) consider(windows[j], true);
   }
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
+  var showRemaining = Boolean(usage && usage.provider === "antigravity");
+  var used = fmtPct(pct);
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
-    showRemaining: Boolean(usage && usage.provider === "antigravity"),
-    used: fmtPct(pct) + " used",
+    showRemaining: showRemaining,
+    percentageText: showRemaining ? antigravityRemaining(pct) : used,
+    used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
   };
 }
 
-function toolbarQuotaWarning(usage, warn) {
-  if (!usage) return null;
-  var detail = statusMeterDetail(usage, true);
+function toolbarQuotaWarning(usage, detail, warn) {
   if (!detail.window || detail.pct < (typeof warn === "number" ? warn : 75)) return null;
   var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
   if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
@@ -981,15 +982,17 @@ function makeTopBarStatus(host) {
     function openNow() { cancelClose(); reposition(); setOpen(true); if (!state.data) load(); }
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
 
-    // The toolbar shows the selected subscription and only calls out low quota.
     var d = state.data;
     var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
-    var warning = toolbarQuotaWarning(selected, d && d.warn_threshold);
+    var detail = statusMeterDetail(selected, true);
+    var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
+    var actionText = detail.window ? detail.percentageText : undefined;
+    if (warning) actionText += " · " + warning.text;
     var actionIcon = selected
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    if (warning) actionLabel += " · " + warning.text;
+    if (actionText) actionLabel += " · " + actionText;
     var trigger;
 
     if (typeof ui.Action === "function") {
@@ -997,7 +1000,7 @@ function makeTopBarStatus(host) {
         id: "provider-usage-topbar",
         label: actionLabel,
         icon: actionIcon,
-        text: warning ? warning.text : undefined,
+        text: actionText,
         tone: warning ? warning.tone : undefined,
         tooltip: "",
         "aria-expanded": open,
@@ -1005,23 +1008,24 @@ function makeTopBarStatus(host) {
         onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
       });
     } else {
+      var textStyle = warning && { color: warning.tone === "danger" ? COLOR.high : COLOR.warn };
       trigger = h(
         ui.Button,
         {
           id: "provider-usage-topbar",
           "data-provider-usage-legacy": "true",
-          "data-provider-usage-mode": warning ? "pill" : "icon",
+          "data-provider-usage-mode": actionText ? "pill" : "icon",
           type: "button",
           variant: "outline",
           size: "sm",
-          className: (warning ? "h-6 min-w-0 max-w-full gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
+          className: (actionText ? "h-6 min-w-0 max-w-full gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
           "aria-label": actionLabel,
           "aria-expanded": open,
           onFocus: mobileMenu ? undefined : openNow,
           onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
         },
         actionIcon,
-        warning ? h("span", { className: "truncate", style: { color: warning.tone === "danger" ? COLOR.high : COLOR.warn } }, warning.text) : null,
+        actionText ? h("span", { className: "truncate", style: textStyle }, actionText) : null,
       );
     }
 
@@ -1162,7 +1166,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
               whiteSpace: "nowrap",
             },
           },
-          detail.window ? (detail.showRemaining ? antigravityRemaining(detail.pct) : fmtPct(detail.pct)) : "—",
+          detail.window ? detail.percentageText : "—",
         )
       : null,
     full && detail.reset
