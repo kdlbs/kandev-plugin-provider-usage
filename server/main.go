@@ -22,5 +22,7 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == cursorSafeStorageHelper {
 		os.Exit(cursorSafeStorageHelperMain())
 	}
-	pluginsdk.Serve(newPlugin())
+	p := newPlugin()
+	p.additionalUsage = p.appendAdditionalUsage
+	pluginsdk.Serve(p)
 }
