@@ -477,13 +477,33 @@ It does not assume that the account summary or RPC accepts a team query paramete
   (monochrome). It registers shared and compatibility chat top-bar, plugin
   settings, and opt-in global status-right components, and only renders backend payloads.
 
+## Provider quota observations
+
+The background refresh reads OpenCode Go's allowance meters, the OpenCode Zen
+free-model catalog, OpenRouter's current API key spend, and LLM Gateway's key
+and DevPass meters. The plugin reads API credentials from the OpenCode auth
+file or the provider environment variable. For anonymous Zen discovery, add
+`opencode` to the configured provider list. Model availability can be shown
+without an account usage meter.
+
+When the Host supports `ReportProviderUsage`, each refresh replaces this
+plugin's report. Only quota windows with verified reset and model scope
+contribute to routing. A provider environment variable can supply display data
+while account provenance for the agent's launch remains unknown. Refresh
+failures clear the corresponding Host observations, while the existing agent
+tool may continue to display cached provider results with a failure marker.
+
+Source contracts: [OpenCode Go](https://opencode.ai/docs/console/go/#usage),
+[OpenCode Zen](https://opencode.ai/docs/zen/#models),
+[OpenRouter](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key),
+and [LLM Gateway](https://docs.llmgateway.io/v1_key_retrieve).
+
 ## Develop
 
 Use Go 1.26.0 and Node 24. The Go dependency is the public
-`github.com/kdlbs/kandev/pluginsdk v0.1.0`, with no local replacement. The SDK
-has its own version, independent of this plugin and the host. Its published
-`sdk-release.json` declares minimum Kandev `0.99.0` and API versions `[1, 2]`;
-this plugin retains API v1 and declares that SDK-wide minimum host.
+`github.com/kdlbs/kandev/pluginsdk v0.7.0`. The package retains manifest API v1.
+Use the published SDK's `sdk-release.json` to check its minimum host before
+packaging. The provider reporting extension is optional on the Host.
 
 The hand-written `ui/bundle.js` has no npm dependencies or build step. The Node
 tests use built-in modules. There is no frontend SDK package or lockfile to
@@ -502,7 +522,7 @@ make check-format vet test build
 `make sdk-check` runs the installed-dependency compatibility checker:
 
 ```sh
-go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.1.0 \
+go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.7.0 \
   --manifest manifest.yaml
 ```
 
