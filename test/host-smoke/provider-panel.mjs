@@ -122,6 +122,29 @@ try {
     const partnerSummary = partner.locator(":scope > summary");
     if (phone) await partnerSummary.tap(); else await partnerSummary.press("Enter");
     await expect(partner.getByText("0% used", {exact:true})).toHaveCount(2);
+
+    data.providers = providers.map(provider => provider.provider === "antigravity" ? {
+      ...provider,
+      antigravity_quota_groups:[
+        {label:"Gemini",limits:[{label:"Weekly",utilization_pct:0,usage_unknown:true,reset_at:reset}]},
+        {label:"Claude + GPT",limits:[{label:"Reported limit",utilization_pct:0}]},
+      ],
+    } : provider);
+    const refresh = page.getByRole("button", {name:"Refresh",exact:true});
+    await refresh.click();
+    await expect(trigger).toHaveText("Partial");
+    await expect(page.getByText("Gemini quota unavailable", {exact:true})).toBeVisible();
+    await expect(gemini.getByText("Not reported", {exact:true})).toBeVisible();
+    await expect(gemini.getByText(/^resets in /)).toBeVisible();
+    await expect(gemini.getByRole("meter")).toHaveCount(0);
+    await expect(partner.getByRole("meter", {name:"Claude + GPT Reported limit usage"})).toHaveAttribute("aria-valuetext", "0% used");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.screenshot({path:path.join(output,phone?"phone-antigravity-partial.png":"desktop-antigravity-partial.png"),fullPage:true});
+    data.providers = providers;
+    await refresh.click();
+    await expect(trigger).toHaveText("52%");
+    await expect(page.getByText("Gemini quota unavailable", {exact:true})).toHaveCount(0);
+
     const copilotTab = tabs.getByRole("button", {name:"GitHub Copilot",exact:true});
     if (phone) await copilotTab.tap(); else await copilotTab.click();
     await expect(trigger).toHaveText("13%");
@@ -209,7 +232,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","exact Copilot credits","allowance setting",
+        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","partial Antigravity quota and recovery","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();

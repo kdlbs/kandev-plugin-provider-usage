@@ -594,6 +594,60 @@ test("provider tabs default to names and show used quota when percentages are en
   }
 });
 
+test("the topbar marks Antigravity partial until a Gemini quota is reported", async () => {
+  const app = mount("main-top-bar", { presentation: "mobile" }, "antigravity");
+  const partner = { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] };
+  const unknownGemini = { label: "Gemini", limits: [
+    { label: "Weekly", utilization_pct: 0, usage_unknown: true, reset_description: "resets in 2d 3h" },
+  ] };
+  const report = groups => ({ tab_percentage: true, providers: [
+    { provider: "antigravity", windows: [], antigravity_quota_groups: groups },
+    snapshot.providers[1],
+  ] });
+
+  app.render();
+  app.requests[0].resolve(report([partner]));
+  await flush();
+  const action = trigger(app.render());
+  assert.equal(action.props.text, "Partial");
+  assert.equal(action.props.label, "Provider usage · Gemini quota unavailable");
+
+  action.props.onClick();
+  const opened = app.render();
+  const tab = nodes(opened, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(tab), "Partial");
+  assert.equal(tab.props["aria-label"], "Antigravity · Gemini quota unavailable");
+  assert.ok(nodes(opened, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
+  const meters = nodes(opened, n => n.props.role === "meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].props["aria-label"], "Claude + GPT Reported limit usage");
+  assert.equal(meters[0].props["aria-valuetext"], "0% used");
+
+  const refresh = tree => nodes(tree, n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
+  refresh(opened);
+  app.requests.at(-1).resolve(report([unknownGemini, partner]));
+  await flush();
+  const resetOnly = app.render();
+  assert.equal(trigger(resetOnly).props.text, "Partial");
+  assert.ok(nodes(resetOnly, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
+  const gemini = nodes(resetOnly, n => n.props["data-antigravity-quota-group"] === "Gemini")[0];
+  assert.match(text(gemini), /Not reported/);
+  assert.match(text(gemini), /resets in 2d 3h/);
+  assert.equal(nodes(gemini, n => n.props.role === "meter").length, 0);
+
+  refresh(resetOnly);
+  app.requests.at(-1).resolve(report([
+    unknownGemini,
+    { label: "Gemini 4 Argon", limits: [{ label: "Weekly", utilization_pct: 0 }] },
+    partner,
+  ]));
+  await flush();
+  const recovered = app.render();
+  assert.equal(trigger(recovered).props.text, "0%");
+  assert.doesNotMatch(text(recovered), /Gemini quota unavailable/);
+  app.unmount();
+});
+
 test("both topbar slots use one host Action and retain the disclosure trigger", async () => {
   for (const [slot, slotProps] of [
     ["main-top-bar", { currentPage: "kanban", presentation: "desktop" }],

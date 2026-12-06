@@ -24,6 +24,8 @@ var TOPBAR_STYLE_ID = "kandev-provider-usage-topbar-style";
 var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
+    partialUsage: "Partial",
+    geminiQuotaUnavailable: "Gemini quota unavailable",
     cursorDailyUsage: "Daily Usage",
     cursorDailySpendSuffix: "spent",
     cursorDailyNotReported: "Not reported",
@@ -33,6 +35,8 @@ var TRANSLATIONS = {
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
+    partialUsage: "Parcial",
+    geminiQuotaUnavailable: "Quota do Gemini indisponível",
     cursorDailyUsage: "Utilização diária",
     cursorDailySpendSuffix: "gastos",
     cursorDailyNotReported: "Não reportado",
@@ -40,12 +44,30 @@ var TRANSLATIONS = {
     rescanProviders: "Voltar a procurar fornecedores",
     loadingSettings: "A carregar definições…",
   },
-  "zh-cn": { rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…" },
-  "zh-tw": { rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…" },
-  "zh-hk": { rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…" },
-  ja: { rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…" },
-  ko: { rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…" },
-  pseudo: { rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］" },
+  "zh-cn": {
+    partialUsage: "部分数据", geminiQuotaUnavailable: "Gemini 配额不可用",
+    rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
+  },
+  "zh-tw": {
+    partialUsage: "部分資料", geminiQuotaUnavailable: "無法取得 Gemini 配額",
+    rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
+  },
+  "zh-hk": {
+    partialUsage: "部分資料", geminiQuotaUnavailable: "未能取得 Gemini 配額",
+    rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
+  },
+  ja: {
+    partialUsage: "一部のみ", geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
+    rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
+  },
+  ko: {
+    partialUsage: "일부", geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
+    rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
+  },
+  pseudo: {
+    partialUsage: "［Þåřţîåļ］", geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
+    rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］",
+  },
 };
 var TOPBAR_CSS =
   "#provider-usage-topbar[data-provider-usage-legacy=true]{height:28px;min-height:28px}" +
@@ -94,6 +116,7 @@ function usePluginTranslation(host) {
 }
 
 function translatedText(translation, key, fallback) {
+  if (fallback === undefined) fallback = TRANSLATIONS.en[key];
   if (!translation || typeof translation.t !== "function") return fallback;
   var value = translation.t(key, { defaultValue: fallback });
   return typeof value === "string" && value ? value : fallback;
@@ -266,10 +289,21 @@ function fmtReset(w) {
   return "";
 }
 
+function antigravityLimitReported(limit) {
+  return !limit.usage_unknown && Number.isFinite(limit.utilization_pct);
+}
+
+function antigravityGeminiMissing(groups) {
+  return Boolean(groups && groups.some(function (group) { return group.label === "Claude + GPT"; }) &&
+    !groups.some(function (group) {
+      return /^Gemini\b/i.test(group.label) && group.limits.some(antigravityLimitReported);
+    }));
+}
+
 function usageDisplayWindows(usage) {
   if (usage && usage.antigravity_quota_groups) {
     return usage.antigravity_quota_groups.flatMap(function (group) {
-      return group.limits.filter(function (limit) { return !limit.usage_unknown; }).map(function (limit) {
+      return group.limits.filter(antigravityLimitReported).map(function (limit) {
         var label = group.label + (limit.label === "Reported limit" ? "" : " " + limit.label.toLowerCase());
         return Object.assign({}, limit, { label: label });
       });
@@ -285,7 +319,7 @@ function usageDisplayWindows(usage) {
 }
 
 // The percentage, remaining capacity, and reset describe the same quota window.
-function statusMeterDetail(usage, skipExpired) {
+function statusMeterDetail(usage, skipExpired, translation) {
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
@@ -306,11 +340,13 @@ function statusMeterDetail(usage, skipExpired) {
   }
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
   var used = fmtPct(pct);
+  var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
-    percentageText: used,
+    compactText: missingGemini ? translatedText(translation, "partialUsage") : selected ? used : undefined,
+    partialDescription: missingGemini ? translatedText(translation, "geminiQuotaUnavailable") : "",
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -377,9 +413,9 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   );
 }
 
-function providerWindows(h, p, warn, high) {
+function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
-  if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p.antigravity_quota_groups, warn, high);
+  if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p.antigravity_quota_groups, warn, high, translation);
   var paceFor = [p.pace_primary, p.pace_secondary];
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
@@ -404,7 +440,7 @@ function providerWindows(h, p, warn, high) {
 }
 
 function antigravityLimit(h, group, limit, index, warn, high) {
-  var unknown = limit.usage_unknown || !Number.isFinite(limit.utilization_pct);
+  var unknown = !antigravityLimitReported(limit);
   var pct = Math.max(0, Math.min(100, limit.utilization_pct));
   var reset = fmtReset(limit);
   var value = unknown ? "Not reported" : fmtPct(pct) + " used";
@@ -421,8 +457,8 @@ function antigravityLimit(h, group, limit, index, warn, high) {
   );
 }
 
-function antigravityQuotaGroups(h, groups, warn, high) {
-  return groups.map(function (group, index) {
+function antigravityQuotaGroups(h, groups, warn, high, translation) {
+  var rows = groups.map(function (group, index) {
     var full = group.limits.length === 2 &&
       group.limits.some(function (limit) { return limit.label === "Weekly"; }) &&
       group.limits.some(function (limit) { return limit.label === "5-hour"; }) &&
@@ -445,6 +481,11 @@ function antigravityQuotaGroups(h, groups, warn, high) {
     }
     return h("section", { key: index, "aria-label": group.label, "data-antigravity-quota-group": group.label }, title, content);
   });
+  if (antigravityGeminiMissing(groups)) {
+    rows.unshift(h("p", { key: "gemini-unavailable", style: { margin: 0, fontSize: "12px", color: "var(--muted-foreground)" } },
+      translatedText(translation, "geminiQuotaUnavailable")));
+  }
+  return rows;
 }
 
 function spendAmount(amount, currency) {
@@ -739,7 +780,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
       ? h(
           "div",
           { style: { display: "flex", flexDirection: "column", gap: "13px" } },
-          providerWindows(h, p, warn, high),
+          providerWindows(h, p, warn, high, translation),
         )
       : p.detail || p.copilot_credits
         ? null
@@ -766,7 +807,7 @@ function updateTabOverflow(node) {
   node.setAttribute("data-overflow-end", String(node.scrollWidth - node.clientWidth - node.scrollLeft > 1));
 }
 
-function tabStrip(host, providers, selectedProvider, onSelect, showPercentage) {
+function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, translation) {
   var h = host.jsx;
   var active = providers.findIndex(function (provider) { return provider.provider === selectedProvider; });
   return h(
@@ -798,9 +839,9 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage) {
       var label = providerLabel(p.provider);
       var text = providerShort(p.provider);
       if (showPercentage) {
-        var detail = statusMeterDetail(p, true);
-        text = detail.window ? detail.percentageText : "—";
-        label += " · " + (detail.window ? detail.used : "Usage unavailable");
+        var detail = statusMeterDetail(p, true, translation);
+        text = detail.compactText || "—";
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
       }
       return h(
         "button",
@@ -886,7 +927,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage) : null,
+      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
       providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation),
     ),
   );
@@ -994,14 +1035,14 @@ function makeTopBarStatus(host) {
 
     var d = state.data;
     var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
-    var detail = statusMeterDetail(selected, true);
+    var detail = statusMeterDetail(selected, true, translation);
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
-    var actionText = detail.window ? detail.percentageText : undefined;
+    var actionText = detail.compactText;
     var actionIcon = selected
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    if (actionText) actionLabel += " · " + actionText;
+    if (actionText) actionLabel += " · " + (detail.partialDescription || actionText);
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
 
@@ -1099,6 +1140,7 @@ function statusMeterProviders(data, savedProvider) {
 function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
+  if (detail.partialDescription) bits.push(detail.partialDescription);
   if (detail.window) {
     bits.push(detail.label + " · " + detail.used);
     bits.push(detail.remaining);
@@ -1128,11 +1170,12 @@ function statusMeterTrack(h, detail, warn, high) {
   );
 }
 
-function statusMeterBarItem(host, usage, warn, high, density, mode) {
+function statusMeterBarItem(host, usage, warn, high, density, mode, translation) {
   var h = host.jsx;
-  var detail = statusMeterDetail(usage);
+  var detail = statusMeterDetail(usage, false, translation);
   var full = density !== "compact";
   var parts = statusBarParts(mode);
+  var partial = Boolean(detail.partialDescription);
   var meterWidth = full ? "170px" : "96px";
   var percentageMaxWidth = full ? "126px" : "54px";
   var title = statusMeterTitle(usage, detail);
@@ -1161,8 +1204,8 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
           providerShort(usage.provider),
         )
       : null,
-    parts.meter && detail.window ? statusMeterTrack(h, detail, warn, high) : null,
-    parts.percentage
+    parts.meter && detail.window && !partial ? statusMeterTrack(h, detail, warn, high) : null,
+    parts.percentage || (parts.meter && partial)
       ? h(
           "span",
           {
@@ -1176,10 +1219,10 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
               whiteSpace: "nowrap",
             },
           },
-          detail.window ? detail.percentageText : "—",
+          detail.compactText || "—",
         )
       : null,
-    full && detail.reset
+    full && detail.reset && !partial
       ? h(
           "span",
           {
@@ -1202,7 +1245,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
   );
 }
 
-function statusMeterBar(host, data, ctx, mode, savedProvider) {
+function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   var h = host.jsx;
   var providers = statusMeterProviders(data, savedProvider);
   if (!providers.length) return null;
@@ -1213,14 +1256,14 @@ function statusMeterBar(host, data, ctx, mode, savedProvider) {
       style: { userSelect: "none", WebkitUserSelect: "none" },
     },
     providers.map(function (usage) {
-      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode);
+      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation);
     }),
   );
 }
 
 function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var h = host.jsx;
-  var detail = statusMeterDetail(usage);
+  var detail = statusMeterDetail(usage, false, translation);
   var title = statusMeterTitle(usage, detail);
   var quotaGroups = usage.antigravity_quota_groups;
   var credits = usage.provider === "copilot" && usage.copilot_credits;
@@ -1245,7 +1288,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
         detail.window && !quotaGroups
-          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.percentageText)
+          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.compactText)
           : null,
       ),
       cursorTeamLabel(h, usage),
@@ -1254,7 +1297,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
-      quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high))
+      quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
       usage.provider === "codex" && detail.window && paceText(detail.window.pace)
         ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, paceText(detail.window.pace)) : null,
@@ -1332,7 +1375,7 @@ function makeAppStatusBarUsage(host) {
     if (mode === "off" || !data) return null;
     if (ctx.presentation === "mobile-drawer") return statusMeterDrawer(host, data, selectedProvider, translation);
 
-    var bar = statusMeterBar(host, data, ctx, mode, selectedProvider);
+    var bar = statusMeterBar(host, data, ctx, mode, selectedProvider, translation);
     if (!bar) return null;
     return h(
       "div",
@@ -1971,7 +2014,7 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
     usage ? h("div", { className: "provider-settings-usage" },
       usage.detail ? h("p", { className: "provider-settings-consumption" }, usage.detail) : null,
       (usage.windows || []).length || usage.antigravity_quota_groups ? h("div", { className: "provider-settings-quotas", "aria-label": providerLabel(provider.provider) + " usage" },
-        providerWindows(h, usage, report && report.warn_threshold, report && report.high_threshold)) : null,
+        providerWindows(h, usage, report && report.warn_threshold, report && report.high_threshold, translation)) : null,
       cursorExtrasPanel(h, usage, translation),
       copilotCreditsPanel(h, usage, report && report.warn_threshold, report && report.high_threshold),
       resetCreditsPanel(h, usage),

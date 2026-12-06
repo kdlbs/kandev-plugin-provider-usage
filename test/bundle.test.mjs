@@ -635,6 +635,26 @@ test("Antigravity has its own provider name and brand mark", () => {
   assert.doesNotMatch(renderedText(panel), /Gemini/);
 });
 
+test("the Status bar and drawer qualify a Claude + GPT-only Antigravity quota", () => {
+  const { statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
+  const usage = { provider: "antigravity", antigravity_quota_groups: [
+    { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] },
+  ] };
+
+  for (const mode of ["percentage", "meter", "both"]) {
+    const item = statusMeterBarItem({ jsx: element }, usage, 75, 90, "compact", mode);
+    assert.equal(renderedText(item), "Partial");
+    assert.match(item.props["aria-label"], /Gemini quota unavailable/);
+  }
+
+  const drawer = statusMeterDrawerRow({ jsx: element }, usage, 75, 90);
+  assert.match(renderedText(drawer), /Gemini quota unavailable/);
+  const meters = everyElement(drawer, node => node.props.role === "meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].props["aria-label"], "Claude + GPT Reported limit usage");
+  assert.equal(meters[0].props["aria-valuetext"], "0% used");
+});
+
 test("provider preference persists and falls back to the first available subscription", () => {
   const { readTopBarProviderPreference, saveTopBarProviderPreference, topBarSelectedProvider } = statusMeterHelpers();
   const storage = new Map();
