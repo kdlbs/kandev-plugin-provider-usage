@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0] - 2026-12-06
+
+### Changed
+
+- fix(settings): prioritize rescanning empty provider usage (#47) (9d8a9de)
+
+
 ## [0.18.0] - 2026-11-30
 
 ### Changed
