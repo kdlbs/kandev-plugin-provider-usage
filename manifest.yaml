@@ -3,7 +3,7 @@ api_version: 1
 min_kandev_version: "0.99.0"
 version: "0.18.0"
 display_name: "Provider Usage"
-description: "Subscription utilization for your agent providers — how much of each rate-limit window (5-hour / daily / weekly / monthly) is used, with reset times and Codex manual reset credits. View usage in the shared top bar (including Threads), session top bar, or phone listing menu; the selected provider is remembered locally. Data comes from the codexbar CLI (plus Augment's Analytics API)."
+description: "See usage and limits for your agent providers."
 author: "kandev"
 categories: ["analytics"]
 repo_url: "https://github.com/kdlbs/kandev-plugin-provider-usage"
