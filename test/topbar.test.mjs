@@ -158,6 +158,54 @@ test("Devin settings show CodexBar authentication guidance and preserve its diag
 const settingsInput = (tree, key) => nodes(tree, n => n.props.id === "provider-setting-" + key)[0];
 const saveSettings = tree => nodes(tree, n => n.type === "button" && text(n) === "Save settings")[0];
 
+function providerActions(tree) {
+  const [actions] = nodes(tree, n => n.props.className === "provider-settings-actions");
+  return nodes(actions, n => n.type === "button");
+}
+
+// @covers AC-PLUGINS-SETTINGS-008.2
+test("settings offers one primary rescan after an empty scan and after a discovery failure", async () => {
+  const app = mount("plugin-settings");
+  let tree = app.render();
+  assert.deepEqual(providerActions(tree).map(text), ["Scanning…"]);
+  assert.equal(providerActions(tree)[0].props.disabled, true);
+  app.requests.find(r => r.url === "webhooks/providers").resolve({ providers: [] });
+  app.requests.find(r => r.url === "config").resolve({ config: {} });
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [] });
+  await flush();
+
+  tree = app.render();
+  assert.match(text(tree), /No providers detected/);
+  assert.deepEqual(providerActions(tree).map(text), ["Rescan providers"]);
+  const [rescan] = providerActions(tree);
+  assert.equal(rescan.props.variant, "default");
+  assert.equal(rescan.props.disabled, false);
+  const count = app.requests.length;
+  rescan.props.onClick();
+  assert.deepEqual(app.requests.slice(count).map(r => r.url), ["webhooks/discovery"]);
+  tree = app.render();
+  assert.deepEqual(providerActions(tree).map(text), ["Scanning…"]);
+  assert.equal(providerActions(tree)[0].props.disabled, true);
+
+  app.requests.at(-1).resolve({ error: "Scan unavailable" }, false);
+  await flush();
+  tree = app.render();
+  assert.ok(nodes(tree, n => n.props.role === "alert" && text(n) === "Scan unavailable").length);
+  assert.deepEqual(providerActions(tree).map(text), ["Rescan providers"]);
+  const [retry] = providerActions(tree);
+  assert.equal(retry.props.variant, "default");
+  assert.equal(retry.props.disabled, false);
+  retry.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/discovery");
+  app.requests.at(-1).resolve({ detected_providers: [{ provider: "codex", via: "cli" }] });
+  await flush();
+  tree = app.render();
+  assert.doesNotMatch(text(tree), /No providers detected|Scan unavailable/);
+  assert.ok(nodes(tree, n => n.props["data-provider-settings"] === "codex").length);
+  assert.deepEqual(providerActions(tree).map(text), ["Refresh usage", "Rescan providers"]);
+  app.unmount();
+});
+
 test("settings is usable while remote usage is still pending and rescan stays local", async () => {
   const app = mount("plugin-settings"); app.render();
   app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "codex", via: "cli" }, { provider: "augment", via: "cli" }] });
@@ -170,8 +218,17 @@ test("settings is usable while remote usage is still pending and rescan stays lo
   const count = app.requests.length;
   [...app.intervals.values()][0]();
   assert.equal(app.requests.length, count, "background timers must not queue duplicate slow requests");
-  nodes(tree, n => n.type === "button" && text(n) === "Rescan")[0].props.onClick();
+  assert.deepEqual(providerActions(tree).map(text), ["Checking usage…", "Rescan providers"]);
+  providerActions(tree)[1].props.onClick();
   assert.equal(app.requests.at(-1).url, "webhooks/discovery");
+  app.requests.at(-1).resolve({ error: "Scan unavailable" }, false); await flush();
+  tree = app.render();
+  assert.ok(settingsInput(tree, "augment_api_token"), "a failed scan keeps previously detected providers");
+  assert.deepEqual(providerActions(tree).map(n => [text(n), n.props.variant]), [
+    ["Rescan providers", "default"],
+    ["Checking usage…", "outline"],
+  ]);
+  assert.equal(providerActions(tree)[0].props.disabled, false);
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "7" } });
   tree = app.render();
   assert.equal(saveSettings(tree).props.disabled, false);
@@ -181,6 +238,7 @@ test("settings is usable while remote usage is still pending and rescan stays lo
   assert.equal(app.writes, writes);
 });
 
+// @covers AC-PLUGINS-SETTINGS-008.2
 test("provider sections show quota summaries, reset times and source without losing controls", async () => {
   const app = mount("plugin-settings");
   const tree = await loadSettings(app, { providers: [{ provider: "codex", plan: "pro", source: "oauth", fetched_at: new Date().toISOString(), windows: [
@@ -195,6 +253,12 @@ test("provider sections show quota summaries, reset times and source without los
   assert.match(text(section), /OAuth/);
   assert.equal(nodes(section, n => n.props.role === "meter").length, 2);
   assert.equal(nodes(section, n => n.props.type === "checkbox").length, 1);
+  const [refresh, rescan] = providerActions(tree);
+  assert.deepEqual([text(refresh), refresh.props.variant], ["Refresh usage", "default"]);
+  assert.deepEqual([text(rescan), rescan.props.variant], ["Rescan providers", "outline"]);
+  refresh.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  assert.equal(providerActions(app.render())[0].props.disabled, true);
   app.unmount();
 });
 
@@ -433,7 +497,7 @@ test("settings edits survive rescanning and do not accept invalid numeric values
   const app = mount("plugin-settings");
   let tree = await loadSettings(app, snapshot);
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "0" } });
-  nodes(app.render(), n => n.type === "button" && text(n) === "Rescan")[0].props.onClick();
+  nodes(app.render(), n => n.type === "button" && text(n) === "Rescan providers")[0].props.onClick();
   app.requests.at(-1).resolve(snapshot); await flush();
   tree = app.render();
   assert.equal(settingsInput(tree, "codexbar_poll_minutes").props.value, "0");

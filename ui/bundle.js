@@ -28,6 +28,8 @@ var TRANSLATIONS = {
     cursorDailySpendSuffix: "spent",
     cursorDailyNotReported: "Not reported",
     cursorDailyTodayUtc: "Today · UTC",
+    rescanProviders: "Rescan providers",
+    loadingSettings: "Loading settings…",
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
@@ -35,7 +37,15 @@ var TRANSLATIONS = {
     cursorDailySpendSuffix: "gastos",
     cursorDailyNotReported: "Não reportado",
     cursorDailyTodayUtc: "Hoje · UTC",
+    rescanProviders: "Voltar a procurar fornecedores",
+    loadingSettings: "A carregar definições…",
   },
+  "zh-cn": { rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…" },
+  "zh-tw": { rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…" },
+  "zh-hk": { rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…" },
+  ja: { rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…" },
+  ko: { rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…" },
+  pseudo: { rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］" },
 };
 var TOPBAR_CSS =
   "#provider-usage-topbar[data-provider-usage-legacy=true]{height:28px;min-height:28px}" +
@@ -2082,8 +2092,10 @@ var PROVIDER_SETTINGS_CSS = `
   '#provider-usage-settings .provider-settings-diagnostics summary{cursor:pointer;min-height:28px}' +
   '#provider-usage-settings .provider-settings-diagnostics p{margin:6px 0 0}' +
   '#provider-usage-settings .provider-settings-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}' +
-  '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
-  '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}#provider-usage-settings .provider-settings-toolbar{align-items:flex-start}}';
+  '#provider-usage-settings .provider-settings-toolbar[data-empty=true]{flex-direction:column;align-items:flex-start}' +
+  '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}' +
+  '@media(max-width:767px){#provider-usage-settings .provider-settings-toolbar{flex-direction:column;align-items:flex-start}}' +
+  '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}}';
 
 function makeSettingsStatus(host) {
   var React = host.React;
@@ -2289,8 +2301,19 @@ function makeSettingsStatus(host) {
     var config = configState.data || {};
     var providerData = Object.assign({}, state.data || {}, discovery.data ? { detected_providers: discovery.data.detected_providers } : {});
     var providers = settingsProviders(providerData);
+    var hasProviders = providers.length > 0;
     var ready = !!(configState.data && (discovery.data || state.data));
     var busy = saveState.loading || updateState.loading, changes = changedSettings(config, draft);
+    var rescanPrimary = !hasProviders || !!discovery.error;
+    var rescan = h(ui.Button, { key: "rescan", type: "button", variant: rescanPrimary ? "default" : "outline", onClick: loadDiscovery, disabled: discovery.loading || busy },
+      discovery.loading ? "Scanning…" : translatedText(translation, "rescanProviders", "Rescan providers"));
+    var refresh = hasProviders ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
+      state.loading ? "Checking usage…" : "Refresh usage") : null;
+    var providerStatus = "Usage and connections on the machine running Kandev.";
+    if (discovery.loading) providerStatus = "Scanning for providers on this machine…";
+    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.";
+    else if (ready && state.loading) providerStatus = "Checking usage in the background. Settings are ready to edit.";
+    var statusRole = !hasProviders || discovery.loading ? "status" : undefined;
     function value(key) { return key in draft ? draft[key] : settingsValue(config, key); }
     function field(key) { return configurationField(host, key, value(key), change, busy, providers); }
     var cardStyle = { padding: "16px 18px", minWidth: 0 };
@@ -2304,18 +2327,15 @@ function makeSettingsStatus(host) {
         '#provider-usage-settings details[open]>summary .provider-settings-chevron{transform:rotate(90deg)}' +
         '#provider-usage-settings summary::-webkit-details-marker{display:none}' +
         '#provider-usage-settings :is(input,select,button,summary):focus-visible{outline:2px solid var(--ring,#8085e6);outline-offset:3px}'),
-      h("div", { className: "provider-settings-toolbar" },
+      h("div", { className: "provider-settings-toolbar", "data-empty": !hasProviders },
         h("div", null,
           h("h3", { style: { fontSize: "16px", fontWeight: 600, margin: 0 } }, "Detected providers"),
-          h("p", { style: { fontSize: "12px", color: "var(--muted-foreground)", margin: "5px 0 0" } },
-            !ready ? "Finding local provider connections…" : state.loading ? "Checking usage in the background. Settings are ready to edit." : "Usage and connections on the machine running Kandev.")),
-        h("div", { className: "provider-settings-actions" },
-          h(ui.Button, { type: "button", variant: "outline", onClick: loadDiscovery, disabled: discovery.loading || busy }, discovery.loading ? "Scanning…" : "Rescan"),
-          h(ui.Button, { type: "button", onClick: function () { load(true); }, disabled: state.loading || busy }, state.loading ? "Checking usage…" : "Refresh usage"))),
+          h("p", { role: discovery.error ? "alert" : statusRole, style: { fontSize: "12px", color: discovery.error ? COLOR.high : "var(--muted-foreground)", margin: "5px 0 0", overflowWrap: "anywhere" } },
+            discovery.error || providerStatus)),
+        h("div", { className: "provider-settings-actions" }, rescanPrimary ? [rescan, refresh] : [refresh, rescan])),
       configState.error ? h("div", { role: "alert" }, configState.error, " ", h(ui.Button, { type: "button", onClick: loadConfig }, "Retry settings")) : null,
       state.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, state.error) : null,
-      discovery.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, discovery.error) : null,
-      !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? "Loading configuration and scanning local providers…" : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? translatedText(translation, "loadingSettings", "Loading settings…") : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
         providers.map(function (provider) {
           var id = provider.provider, enabled = value("enabled:" + id);
           var usage = ((state.data && state.data.providers) || []).find(function (p) { return p.provider === id; });
@@ -2332,7 +2352,6 @@ function makeSettingsStatus(host) {
             ),
           ));
         }),
-        !providers.length ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, discovery.loading ? "Scanning for providers on this machine…" : "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.") : null,
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
           h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
