@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1] - 2026-12-06
+
+### Changed
+
+- fix: mark partial Antigravity quota reports (#48) (0ade062)
+
+
 ## [0.19.0] - 2026-12-06
 
 ### Changed
