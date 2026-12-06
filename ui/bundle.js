@@ -289,15 +289,21 @@ function fmtReset(w) {
   return "";
 }
 
+function antigravityLimitReported(limit) {
+  return !limit.usage_unknown && Number.isFinite(limit.utilization_pct);
+}
+
 function antigravityGeminiMissing(groups) {
   return Boolean(groups && groups.some(function (group) { return group.label === "Claude + GPT"; }) &&
-    !groups.some(function (group) { return /^Gemini\b/i.test(group.label); }));
+    !groups.some(function (group) {
+      return /^Gemini\b/i.test(group.label) && group.limits.some(antigravityLimitReported);
+    }));
 }
 
 function usageDisplayWindows(usage) {
   if (usage && usage.antigravity_quota_groups) {
     return usage.antigravity_quota_groups.flatMap(function (group) {
-      return group.limits.filter(function (limit) { return !limit.usage_unknown; }).map(function (limit) {
+      return group.limits.filter(antigravityLimitReported).map(function (limit) {
         var label = group.label + (limit.label === "Reported limit" ? "" : " " + limit.label.toLowerCase());
         return Object.assign({}, limit, { label: label });
       });
@@ -434,7 +440,7 @@ function providerWindows(h, p, warn, high, translation) {
 }
 
 function antigravityLimit(h, group, limit, index, warn, high) {
-  var unknown = limit.usage_unknown || !Number.isFinite(limit.utilization_pct);
+  var unknown = !antigravityLimitReported(limit);
   var pct = Math.max(0, Math.min(100, limit.utilization_pct));
   var reset = fmtReset(limit);
   var value = unknown ? "Not reported" : fmtPct(pct) + " used";

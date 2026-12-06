@@ -125,12 +125,18 @@ try {
 
     data.providers = providers.map(provider => provider.provider === "antigravity" ? {
       ...provider,
-      antigravity_quota_groups:[{label:"Claude + GPT",limits:[{label:"Reported limit",utilization_pct:0}]}],
+      antigravity_quota_groups:[
+        {label:"Gemini",limits:[{label:"Weekly",utilization_pct:0,usage_unknown:true,reset_at:reset}]},
+        {label:"Claude + GPT",limits:[{label:"Reported limit",utilization_pct:0}]},
+      ],
     } : provider);
     const refresh = page.getByRole("button", {name:"Refresh",exact:true});
     await refresh.click();
     await expect(trigger).toHaveText("Partial");
     await expect(page.getByText("Gemini quota unavailable", {exact:true})).toBeVisible();
+    await expect(gemini.getByText("Not reported", {exact:true})).toBeVisible();
+    await expect(gemini.getByText(/^resets in /)).toBeVisible();
+    await expect(gemini.getByRole("meter")).toHaveCount(0);
     await expect(partner.getByRole("meter", {name:"Claude + GPT Reported limit usage"})).toHaveAttribute("aria-valuetext", "0% used");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({path:path.join(output,phone?"phone-antigravity-partial.png":"desktop-antigravity-partial.png"),fullPage:true});
