@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2] - 2026-12-07
+
+### Changed
+
+- fix: retain the last Antigravity usage percentage (#49) (f3e66d0)
+
+
 ## [0.19.1] - 2026-12-06
 
 ### Changed
