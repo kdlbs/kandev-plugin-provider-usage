@@ -146,6 +146,10 @@ func (u *cbUsage) useLegacyAntigravityBalances(gemini, partner *antigravityQuota
 
 func (extra cbExtra) antigravityLimit(label string) UtilizationWindow {
 	window := extra.Window.toWindow(label)
+	if window.ResetAt.IsZero() {
+		// Win-CodexBar can put its RFC3339 reset time in the description.
+		window.ResetAt = parseTimeOr(window.ResetDescription, time.Time{})
+	}
 	window.UsageUnknown = !extra.Window.usageReported ||
 		extra.UsageKnown != nil && !*extra.UsageKnown ||
 		extra.UsageKnownPort != nil && !*extra.UsageKnownPort
