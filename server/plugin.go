@@ -193,18 +193,25 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		p.mu.Unlock()
 		report := p.collectProviders(runCtx)
 		p.mu.Lock()
-		// A failed provider probe must not evict a still-useful value from the
-		// previous poll. Retain it alongside the failure so agent-tool consumers
-		// receive a partial snapshot without triggering new provider I/O.
+		var prior map[string]ProviderUsage
 		if p.snapshot != nil {
-			prior := make(map[string]ProviderUsage, len(p.snapshot.Providers))
+			prior = make(map[string]ProviderUsage, len(p.snapshot.Providers))
 			for _, usage := range p.snapshot.Providers {
 				prior[usage.Provider] = usage
 			}
-			present := make(map[string]bool, len(report.Providers))
-			for _, usage := range report.Providers {
-				present[usage.Provider] = true
+		}
+		present := make(map[string]bool, len(report.Providers))
+		for i := range report.Providers {
+			usage := &report.Providers[i]
+			present[usage.Provider] = true
+			if usage.Provider == "antigravity" {
+				usage.AntigravityLastReported = usage.antigravityLastReading(prior[usage.Provider], p.now())
 			}
+		}
+		// A failed provider probe must not evict a still-useful value from the
+		// previous poll. Retain it alongside the failure so agent-tool consumers
+		// receive a partial snapshot without triggering new provider I/O.
+		if prior != nil {
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.

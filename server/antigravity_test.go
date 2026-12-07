@@ -1,12 +1,103 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestAntigravityWebhookRetainsLastPercentageAcrossPartialPolls(t *testing.T) {
+	const partial = `"secondary":{"usedPercent":0}`
+	const resetAt = "2026-12-03T08:00:00Z"
+	now := time.Date(2026, 12, 3, 7, 0, 0, 0, time.UTC)
+	fixtures := map[string][]byte{}
+	setUsage := func(accountID, windows string) {
+		fixtures["antigravity"] = []byte(fmt.Sprintf(
+			`[{"provider":"antigravity","source":"cli","usage":{"identity":{"accountID":%q},%s}}]`, accountID, windows))
+	}
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "antigravity"}), nil, providerRunner(nil, fixtures))
+	p.now = func() time.Time { return now }
+	read := func(query string) ProviderUsage {
+		t.Helper()
+		resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, query))
+		require.NoError(t, err)
+		require.Equal(t, int32(200), resp.Status)
+		var report AllProvidersReport
+		require.NoError(t, json.Unmarshal(resp.Body, &report))
+		require.Len(t, report.Providers, 1)
+		return report.Providers[0]
+	}
+
+	setUsage("account-1", partial)
+	require.Nil(t, read("").AntigravityLastReported)
+
+	setUsage("account-1", `"primary":{"usedPercent":40.7},"secondary":{"usedPercent":51.85,"resetsAt":"`+resetAt+`"}`)
+	last := read("refresh=1").AntigravityLastReported
+	require.NotNil(t, last)
+	require.Equal(t, 51.85, last.UtilizationPct)
+
+	setUsage("account-1", partial)
+	usage := read("refresh=1")
+	require.Equal(t, last, usage.AntigravityLastReported)
+	require.Len(t, usage.AntigravityQuotaGroups, 1)
+	require.Equal(t, 0.0, usage.AntigravityQuotaGroups[0].Limits[0].UtilizationPct)
+
+	setUsage("account-1", `"primary":{"resetsAt":"`+resetAt+`"},`+partial)
+	usage = read("refresh=1")
+	require.Equal(t, last, usage.AntigravityLastReported)
+	require.True(t, usage.AntigravityQuotaGroups[0].Limits[0].UsageUnknown)
+	require.Equal(t, last, read("").AntigravityLastReported)
+
+	now = last.ResetAt
+	require.Equal(t, resetAt, now.Format(time.RFC3339))
+	require.Nil(t, read("refresh=1").AntigravityLastReported)
+
+	setUsage("account-1", `"primary":{"usedPercent":0},`+partial)
+	last = read("refresh=1").AntigravityLastReported
+	require.NotNil(t, last)
+	require.Zero(t, last.UtilizationPct)
+	setUsage("account-1", partial)
+	require.Equal(t, last, read("refresh=1").AntigravityLastReported)
+	setUsage("account-2", partial)
+	require.Nil(t, read("refresh=1").AntigravityLastReported)
+}
+
+func TestAntigravityWindowsCachedPercentageExpiresAtReset(t *testing.T) {
+	const gemini = `{"id":"model-gemini-3-1-pro","title":"Gemini 3.1 Pro","usage_known":true,
+		"window":{"used_percent":52,"reset_description":"2026-12-03T08:00:00Z"}}`
+	const partner = `{"id":"model-claude-sonnet-5-5","title":"Claude Sonnet 5.5","usage_known":true,
+		"window":{"used_percent":0}}`
+	fixtures := map[string][]byte{}
+	setWindows := func(windows string) {
+		fixtures["antigravity"] = []byte(`[{"provider":"antigravity","usage":{"extra_rate_windows":[` + windows + `]}}]`)
+	}
+	reset := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	now := reset.Add(-time.Minute)
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "antigravity"}), nil, providerRunner(nil, fixtures))
+	p.now = func() time.Time { return now }
+	read := func() *antigravityQuotaReading {
+		t.Helper()
+		report := p.pollOnce(context.Background(), 0)
+		require.Len(t, report.Providers, 1)
+		return report.Providers[0].AntigravityLastReported
+	}
+
+	setWindows(gemini + "," + partner)
+	last := read()
+	require.NotNil(t, last)
+	require.Equal(t, 52.0, last.UtilizationPct)
+	require.Equal(t, reset, last.ResetAt)
+
+	setWindows(partner)
+	now = reset.Add(-time.Millisecond)
+	require.Equal(t, last, read())
+	now = reset
+	require.Nil(t, read())
+}
 
 func TestAntigravityQuotaGroupsUseNamedWindows(t *testing.T) {
 	const raw = `[{"provider":"antigravity","usage":{
@@ -88,6 +179,8 @@ func TestAntigravityQuotaGroupsCollapseLegacyVariants(t *testing.T) {
 }
 
 func TestAntigravityQuotaGroupsWindowsLegacy(t *testing.T) {
+	partnerReset := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	geminiReset := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name  string
 		usage string
@@ -111,12 +204,18 @@ func TestAntigravityQuotaGroupsWindowsLegacy(t *testing.T) {
 				{
 					Label:  "Gemini",
 					Models: []string{"Gemini 3.1 Pro", "Gemini 3.8 Flash"},
-					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 37.5, ResetDescription: "2026-12-01T03:00:00Z"}},
+					Limits: []UtilizationWindow{{
+						Label: "Reported limit", UtilizationPct: 37.5,
+						ResetAt: geminiReset, ResetDescription: "2026-12-01T03:00:00Z",
+					}},
 				},
 				{
 					Label:  "Claude + GPT",
 					Models: []string{"Claude Sonnet 5.5"},
-					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+					Limits: []UtilizationWindow{{
+						Label: "Reported limit", UtilizationPct: 62,
+						ResetAt: partnerReset, ResetDescription: "2026-12-01T01:00:00Z",
+					}},
 				},
 			},
 		},
@@ -131,13 +230,19 @@ func TestAntigravityQuotaGroupsWindowsLegacy(t *testing.T) {
 			  ]}`,
 			want: []*antigravityQuotaGroup{
 				{
-					Label:  "Gemini",
-					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+					Label: "Gemini",
+					Limits: []UtilizationWindow{{
+						Label: "Reported limit", UtilizationPct: 62,
+						ResetAt: partnerReset, ResetDescription: "2026-12-01T01:00:00Z",
+					}},
 				},
 				{
 					Label:  "Claude + GPT",
 					Models: []string{"Claude Sonnet 5.5"},
-					Limits: []UtilizationWindow{{Label: "Reported limit", UtilizationPct: 62, ResetDescription: "2026-12-01T01:00:00Z"}},
+					Limits: []UtilizationWindow{{
+						Label: "Reported limit", UtilizationPct: 62,
+						ResetAt: partnerReset, ResetDescription: "2026-12-01T01:00:00Z",
+					}},
 				},
 			},
 		},
@@ -153,7 +258,10 @@ func TestAntigravityQuotaGroupsWindowsLegacy(t *testing.T) {
 				{
 					Label:  "Claude + GPT",
 					Models: []string{"Claude Sonnet 5.5"},
-					Limits: []UtilizationWindow{{Label: "Reported limit", UsageUnknown: true, ResetDescription: "2026-12-01T01:00:00Z"}},
+					Limits: []UtilizationWindow{{
+						Label: "Reported limit", UsageUnknown: true,
+						ResetAt: partnerReset, ResetDescription: "2026-12-01T01:00:00Z",
+					}},
 				},
 			},
 		},

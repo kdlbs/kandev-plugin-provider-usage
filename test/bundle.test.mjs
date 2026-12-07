@@ -640,15 +640,22 @@ test("the Status bar and drawer qualify a Claude + GPT-only Antigravity quota", 
   const usage = { provider: "antigravity", antigravity_quota_groups: [
     { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] },
   ] };
+  const withLastReported = { ...usage, antigravity_last_reported: { utilization_pct: 0 } };
 
   for (const mode of ["percentage", "meter", "both"]) {
-    const item = statusMeterBarItem({ jsx: element }, usage, 75, 90, "compact", mode);
-    assert.equal(renderedText(item), "Partial");
+    const item = statusMeterBarItem({ jsx: element }, usage, 75, 90, "full", mode);
+    assert.equal(renderedText(item), "");
     assert.match(item.props["aria-label"], /Gemini quota unavailable/);
+
+    const retained = statusMeterBarItem({ jsx: element }, withLastReported, 75, 90, "compact", mode);
+    assert.equal(renderedText(retained), "0%");
+    assert.match(retained.props["aria-label"], /Gemini quota unavailable · Last reported usage 0%/);
+    const tracks = everyElement(retained, node => String(node.props.className || "").includes("bg-muted"));
+    assert.equal(tracks.length, 0);
   }
 
-  const drawer = statusMeterDrawerRow({ jsx: element }, usage, 75, 90);
-  assert.match(renderedText(drawer), /Gemini quota unavailable/);
+  const drawer = statusMeterDrawerRow({ jsx: element }, withLastReported, 75, 90);
+  assert.match(renderedText(drawer), /Gemini quota unavailable · Last reported usage 0%/);
   const meters = everyElement(drawer, node => node.props.role === "meter");
   assert.equal(meters.length, 1);
   assert.equal(meters[0].props["aria-label"], "Claude + GPT Reported limit usage");

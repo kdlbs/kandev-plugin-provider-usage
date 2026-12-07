@@ -56,6 +56,8 @@ type ProviderUsage struct {
 	TeamName               string                   `json:"team_name,omitempty"`
 	Windows                []UtilizationWindow      `json:"windows"`
 	AntigravityQuotaGroups []*antigravityQuotaGroup `json:"antigravity_quota_groups,omitempty"`
+	// AntigravityLastReported is the compact reading from the last snapshot with Gemini usage.
+	AntigravityLastReported *antigravityQuotaReading `json:"antigravity_last_reported,omitempty"`
 	// Detail is a human headline for providers whose usage isn't a rate-limit
 	// window percentage — e.g. Augment's raw monthly consumption ("959,232
 	// credits this month"). Empty for codexbar providers.
@@ -72,7 +74,7 @@ type ProviderUsage struct {
 	ExtraUsage     *UsageSpend     `json:"extra_usage,omitempty"`
 	DetailWarning  string          `json:"detail_warning,omitempty"`
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
-	// Used only to verify that optional Cursor details belong to this account.
+	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
 	accountID    string
 	accountEmail string
 }
@@ -293,7 +295,7 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 			pu.CopilotCredits = &CopilotCredits{}
 		}
 	}
-	if e.Provider == "cursor" {
+	if e.Provider == "cursor" || e.Provider == "antigravity" {
 		pu.accountEmail = e.Usage.AccountEmail
 		if e.Usage.Identity != nil {
 			pu.accountID = e.Usage.Identity.AccountID
@@ -301,6 +303,8 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 				pu.accountEmail = e.Usage.Identity.AccountEmail
 			}
 		}
+	}
+	if e.Provider == "cursor" {
 		pu.ExtraUsage = cursorProviderCost(e.Usage.ProviderCost)
 	}
 	if e.Pace != nil {

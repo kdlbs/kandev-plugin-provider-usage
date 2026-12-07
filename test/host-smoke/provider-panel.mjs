@@ -123,6 +123,7 @@ try {
     if (phone) await partnerSummary.tap(); else await partnerSummary.press("Enter");
     await expect(partner.getByText("0% used", {exact:true})).toHaveCount(2);
 
+    data.tab_percentage = true;
     data.providers = providers.map(provider => provider.provider === "antigravity" ? {
       ...provider,
       antigravity_quota_groups:[
@@ -132,18 +133,33 @@ try {
     } : provider);
     const refresh = page.getByRole("button", {name:"Refresh",exact:true});
     await refresh.click();
-    await expect(trigger).toHaveText("Partial");
-    await expect(page.getByText("Gemini quota unavailable", {exact:true})).toBeVisible();
+    await expect(trigger).toHaveAccessibleName("Provider usage · Gemini quota unavailable");
+    await expect(trigger).toHaveText("");
+    await expect(trigger.locator("svg")).toBeVisible();
+    const iconTab = tabs.getByRole("button", {name:"Antigravity · Gemini quota unavailable",exact:true});
+    await expect(iconTab).toHaveText("");
+    await expect(iconTab.locator("svg")).toBeVisible();
+
+    data.providers.find(provider => provider.provider === "antigravity").antigravity_last_reported = {
+      utilization_pct:51.85,reset_at:reset,
+    };
+    await refresh.click();
+    const unavailable = "Gemini quota unavailable · Last reported usage 52%";
+    await expect(trigger).toHaveText("52%");
+    await expect(trigger).toHaveAccessibleName("Provider usage · " + unavailable);
+    await expect(tabs.getByRole("button", {name:"Antigravity · " + unavailable,exact:true})).toHaveText("52%");
+    await expect(page.getByText(unavailable, {exact:true})).toBeVisible();
     await expect(gemini.getByText("Not reported", {exact:true})).toBeVisible();
     await expect(gemini.getByText(/^resets in /)).toBeVisible();
     await expect(gemini.getByRole("meter")).toHaveCount(0);
     await expect(partner.getByRole("meter", {name:"Claude + GPT Reported limit usage"})).toHaveAttribute("aria-valuetext", "0% used");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({path:path.join(output,phone?"phone-antigravity-partial.png":"desktop-antigravity-partial.png"),fullPage:true});
+    data.tab_percentage = false;
     data.providers = providers;
     await refresh.click();
     await expect(trigger).toHaveText("52%");
-    await expect(page.getByText("Gemini quota unavailable", {exact:true})).toHaveCount(0);
+    await expect(page.getByText(/Gemini quota unavailable/)).toHaveCount(0);
 
     const copilotTab = tabs.getByRole("button", {name:"GitHub Copilot",exact:true});
     if (phone) await copilotTab.tap(); else await copilotTab.click();
@@ -232,7 +248,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","partial Antigravity quota and recovery","exact Copilot credits","allowance setting",
+        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","Antigravity icon-only display, cached percentage and recovery","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();
