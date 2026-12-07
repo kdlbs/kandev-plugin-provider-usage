@@ -24,8 +24,8 @@ var TOPBAR_STYLE_ID = "kandev-provider-usage-topbar-style";
 var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
-    partialUsage: "Partial",
     geminiQuotaUnavailable: "Gemini quota unavailable",
+    lastReportedUsage: "Last reported usage {percentage}",
     cursorDailyUsage: "Daily Usage",
     cursorDailySpendSuffix: "spent",
     cursorDailyNotReported: "Not reported",
@@ -35,8 +35,8 @@ var TRANSLATIONS = {
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
-    partialUsage: "Parcial",
     geminiQuotaUnavailable: "Quota do Gemini indisponível",
+    lastReportedUsage: "Última utilização reportada {percentage}",
     cursorDailyUsage: "Utilização diária",
     cursorDailySpendSuffix: "gastos",
     cursorDailyNotReported: "Não reportado",
@@ -45,27 +45,33 @@ var TRANSLATIONS = {
     loadingSettings: "A carregar definições…",
   },
   "zh-cn": {
-    partialUsage: "部分数据", geminiQuotaUnavailable: "Gemini 配额不可用",
+    geminiQuotaUnavailable: "Gemini 配额不可用",
+    lastReportedUsage: "上次报告的用量为 {percentage}",
     rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
   },
   "zh-tw": {
-    partialUsage: "部分資料", geminiQuotaUnavailable: "無法取得 Gemini 配額",
+    geminiQuotaUnavailable: "無法取得 Gemini 配額",
+    lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   "zh-hk": {
-    partialUsage: "部分資料", geminiQuotaUnavailable: "未能取得 Gemini 配額",
+    geminiQuotaUnavailable: "未能取得 Gemini 配額",
+    lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   ja: {
-    partialUsage: "一部のみ", geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
+    geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
+    lastReportedUsage: "前回報告された使用率は {percentage}",
     rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
   },
   ko: {
-    partialUsage: "일부", geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
+    geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
+    lastReportedUsage: "마지막으로 보고된 사용량 {percentage}",
     rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
   },
   pseudo: {
-    partialUsage: "［Þåřţîåļ］", geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
+    geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
+    lastReportedUsage: "［Ļåšţ řéþöřţéð ûšåĝé {percentage}］",
     rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］",
   },
 };
@@ -300,6 +306,18 @@ function antigravityGeminiMissing(groups) {
     }));
 }
 
+function antigravityLastReportedPercent(usage) {
+  var last = usage.antigravity_last_reported;
+  if (!last || !Number.isFinite(last.utilization_pct) || (last.reset_at && Date.parse(last.reset_at) <= Date.now())) return;
+  return fmtPct(Math.max(0, Math.min(100, last.utilization_pct)));
+}
+
+function antigravityPartialDescription(translation, lastReported) {
+  var unavailable = translatedText(translation, "geminiQuotaUnavailable");
+  if (!lastReported) return unavailable;
+  return unavailable + " · " + translatedText(translation, "lastReportedUsage").replace("{percentage}", lastReported);
+}
+
 function usageDisplayWindows(usage) {
   if (usage && usage.antigravity_quota_groups) {
     return usage.antigravity_quota_groups.flatMap(function (group) {
@@ -341,12 +359,13 @@ function statusMeterDetail(usage, skipExpired, translation) {
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
   var used = fmtPct(pct);
   var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
+  var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
-    compactText: missingGemini ? translatedText(translation, "partialUsage") : selected ? used : undefined,
-    partialDescription: missingGemini ? translatedText(translation, "geminiQuotaUnavailable") : "",
+    compactText: missingGemini ? lastReported : selected ? used : undefined,
+    partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -415,7 +434,7 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
 
 function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
-  if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p.antigravity_quota_groups, warn, high, translation);
+  if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p, warn, high, translation);
   var paceFor = [p.pace_primary, p.pace_secondary];
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
@@ -457,7 +476,8 @@ function antigravityLimit(h, group, limit, index, warn, high) {
   );
 }
 
-function antigravityQuotaGroups(h, groups, warn, high, translation) {
+function antigravityQuotaGroups(h, usage, warn, high, translation) {
+  var groups = usage.antigravity_quota_groups;
   var rows = groups.map(function (group, index) {
     var full = group.limits.length === 2 &&
       group.limits.some(function (limit) { return limit.label === "Weekly"; }) &&
@@ -483,7 +503,7 @@ function antigravityQuotaGroups(h, groups, warn, high, translation) {
   });
   if (antigravityGeminiMissing(groups)) {
     rows.unshift(h("p", { key: "gemini-unavailable", style: { margin: 0, fontSize: "12px", color: "var(--muted-foreground)" } },
-      translatedText(translation, "geminiQuotaUnavailable")));
+      antigravityPartialDescription(translation, antigravityLastReportedPercent(usage))));
   }
   return rows;
 }
@@ -840,7 +860,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       var text = providerShort(p.provider);
       if (showPercentage) {
         var detail = statusMeterDetail(p, true, translation);
-        text = detail.compactText || "—";
+        text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
         label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
       }
       return h(
@@ -869,7 +889,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
           },
         },
         providerIcon(h, p.provider, 13),
-        h("span", { style: { opacity: isActive ? 1 : 0.62 } }, text),
+        text ? h("span", { style: { opacity: isActive ? 1 : 0.62 } }, text) : null,
       );
     }),
   );
@@ -1042,7 +1062,8 @@ function makeTopBarStatus(host) {
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    if (actionText) actionLabel += " · " + (detail.partialDescription || actionText);
+    var actionDescription = detail.partialDescription || actionText;
+    if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
 
@@ -1172,10 +1193,12 @@ function statusMeterTrack(h, detail, warn, high) {
 
 function statusMeterBarItem(host, usage, warn, high, density, mode, translation) {
   var h = host.jsx;
-  var detail = statusMeterDetail(usage, false, translation);
+  var isAntigravity = usage.provider === "antigravity";
+  var detail = statusMeterDetail(usage, isAntigravity, translation);
   var full = density !== "compact";
   var parts = statusBarParts(mode);
   var partial = Boolean(detail.partialDescription);
+  var iconOnly = isAntigravity && !detail.compactText;
   var meterWidth = full ? "170px" : "96px";
   var percentageMaxWidth = full ? "126px" : "54px";
   var title = statusMeterTitle(usage, detail);
@@ -1197,7 +1220,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
       },
     },
     providerIcon(h, usage.provider, 13, providerLabel(usage.provider)),
-    full
+    full && !iconOnly
       ? h(
           "span",
           { className: "min-w-0 truncate text-[11px] font-medium text-foreground/90" },
@@ -1205,7 +1228,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
         )
       : null,
     parts.meter && detail.window && !partial ? statusMeterTrack(h, detail, warn, high) : null,
-    parts.percentage || (parts.meter && partial)
+    !iconOnly && (parts.percentage || (parts.meter && partial))
       ? h(
           "span",
           {

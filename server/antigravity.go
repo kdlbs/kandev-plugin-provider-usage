@@ -1,8 +1,10 @@
 package main
 
 import (
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -15,6 +17,46 @@ type antigravityQuotaGroup struct {
 	Label  string              `json:"label"`
 	Models []string            `json:"models,omitempty"`
 	Limits []UtilizationWindow `json:"limits"`
+}
+
+type antigravityQuotaReading struct {
+	UtilizationPct float64   `json:"utilization_pct"`
+	ResetAt        time.Time `json:"reset_at,omitzero"`
+}
+
+var antigravityGeminiLabel = regexp.MustCompile(`(?i)^Gemini\b`)
+
+func (u *ProviderUsage) antigravityLastReading(previous ProviderUsage, now time.Time) *antigravityQuotaReading {
+	// The compact display uses the highest reported percentage among active limits.
+	var peak *UtilizationWindow
+	geminiReported := false
+	for _, group := range u.AntigravityQuotaGroups {
+		isGemini := antigravityGeminiLabel.MatchString(group.Label)
+		for i := range group.Limits {
+			limit := &group.Limits[i]
+			if limit.UsageUnknown {
+				continue
+			}
+			geminiReported = geminiReported || isGemini
+			if (limit.ResetAt.IsZero() || now.Before(limit.ResetAt)) && (peak == nil || limit.UtilizationPct > peak.UtilizationPct) {
+				peak = limit
+			}
+		}
+	}
+	if geminiReported {
+		if peak == nil {
+			return nil
+		}
+		return &antigravityQuotaReading{UtilizationPct: peak.UtilizationPct, ResetAt: peak.ResetAt}
+	}
+
+	last := previous.AntigravityLastReported
+	if last == nil || u.Source != previous.Source || u.Plan != previous.Plan ||
+		u.accountID != previous.accountID || u.accountEmail != previous.accountEmail ||
+		(!last.ResetAt.IsZero() && !now.Before(last.ResetAt)) {
+		return nil
+	}
+	return last
 }
 
 func (u *cbUsage) antigravityQuotaGroups() []*antigravityQuotaGroup {

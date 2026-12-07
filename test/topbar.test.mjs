@@ -594,14 +594,15 @@ test("provider tabs default to names and show used quota when percentages are en
   }
 });
 
-test("the topbar marks Antigravity partial until a Gemini quota is reported", async () => {
-  const app = mount("main-top-bar", { presentation: "mobile" }, "antigravity");
+test("the topbar and tabs show Antigravity's last reported usage or just its icon", async () => {
+  const now = Date.parse("2026-12-03T07:00:00Z");
+  const app = mount("main-top-bar", { presentation: "mobile" }, "antigravity", { now });
   const partner = { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] };
   const unknownGemini = { label: "Gemini", limits: [
     { label: "Weekly", utilization_pct: 0, usage_unknown: true, reset_description: "resets in 2d 3h" },
   ] };
-  const report = groups => ({ tab_percentage: true, providers: [
-    { provider: "antigravity", windows: [], antigravity_quota_groups: groups },
+  const report = (groups, lastReported) => ({ tab_percentage: true, providers: [
+    { provider: "antigravity", windows: [], antigravity_quota_groups: groups, antigravity_last_reported: lastReported },
     snapshot.providers[1],
   ] });
 
@@ -609,13 +610,15 @@ test("the topbar marks Antigravity partial until a Gemini quota is reported", as
   app.requests[0].resolve(report([partner]));
   await flush();
   const action = trigger(app.render());
-  assert.equal(action.props.text, "Partial");
+  assert.equal(action.props.text, undefined);
+  assert.equal(action.props.icon.props.viewBox, "0 0 100 100");
   assert.equal(action.props.label, "Provider usage · Gemini quota unavailable");
 
   action.props.onClick();
   const opened = app.render();
   const tab = nodes(opened, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
-  assert.equal(text(tab), "Partial");
+  assert.equal(text(tab), "");
+  assert.equal(nodes(tab, n => n.type === "svg").length, 1);
   assert.equal(tab.props["aria-label"], "Antigravity · Gemini quota unavailable");
   assert.ok(nodes(opened, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
   const meters = nodes(opened, n => n.props.role === "meter");
@@ -628,7 +631,7 @@ test("the topbar marks Antigravity partial until a Gemini quota is reported", as
   app.requests.at(-1).resolve(report([unknownGemini, partner]));
   await flush();
   const resetOnly = app.render();
-  assert.equal(trigger(resetOnly).props.text, "Partial");
+  assert.equal(trigger(resetOnly).props.text, undefined);
   assert.ok(nodes(resetOnly, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
   const gemini = nodes(resetOnly, n => n.props["data-antigravity-quota-group"] === "Gemini")[0];
   assert.match(text(gemini), /Not reported/);
@@ -636,6 +639,28 @@ test("the topbar marks Antigravity partial until a Gemini quota is reported", as
   assert.equal(nodes(gemini, n => n.props.role === "meter").length, 0);
 
   refresh(resetOnly);
+  const last = { utilization_pct: 92.4, reset_at: "2026-12-03T08:00:00Z" };
+  app.requests.at(-1).resolve(report([unknownGemini, partner], last));
+  await flush();
+  const retained = app.render();
+  const description = "Gemini quota unavailable · Last reported usage 92%";
+  assert.equal(trigger(retained).props.text, "92%");
+  assert.equal(trigger(retained).props.label, "Provider usage · " + description);
+  assert.equal(trigger(retained).props.tone, undefined);
+  const retainedTab = nodes(retained, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(retainedTab), "92%");
+  assert.equal(retainedTab.props["aria-label"], "Antigravity · " + description);
+  assert.ok(nodes(retained, n => n.type === "p" && text(n) === description).length);
+  assert.equal(nodes(retained, n => n.props.role === "meter").length, 1);
+
+  app.advanceTo(Date.parse(last.reset_at));
+  const expired = app.render();
+  assert.equal(trigger(expired).props.text, undefined);
+  const expiredTab = nodes(expired, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(expiredTab), "");
+  assert.doesNotMatch(text(expired), /Last reported usage/);
+
+  refresh(expired);
   app.requests.at(-1).resolve(report([
     unknownGemini,
     { label: "Gemini 4 Argon", limits: [{ label: "Weekly", utilization_pct: 0 }] },
