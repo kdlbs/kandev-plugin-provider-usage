@@ -11,8 +11,10 @@ import (
 // the native kandev "Subscription Utilization" feature exposed, so the UI shape
 // is unchanged by moving the capability into this plugin.
 type UtilizationWindow struct {
-	Label          string  `json:"label"`           // e.g. "5-hour", "weekly"
-	UtilizationPct float64 `json:"utilization_pct"` // 0–100
+	hostUsed, hostLimit *float64
+	hostModels          []string
+	Label               string  `json:"label"`           // e.g. "5-hour", "weekly"
+	UtilizationPct      float64 `json:"utilization_pct"` // 0–100
 	// ResetAt is omitted when unknown: the zero time would serialize as
 	// "0001-01-01T00:00:00Z", which the UI reads as a real (long past) date and
 	// renders as "resets now" instead of falling back to ResetDescription.
@@ -50,6 +52,7 @@ type Pace struct {
 // the native ProviderUsage: adds Source (where codexbar read the data) and the
 // optional Pace summaries.
 type ProviderUsage struct {
+	hostAccount            string
 	Provider               string                   `json:"provider"`       // "claude", "codex", ...
 	Plan                   string                   `json:"plan,omitempty"` // e.g. "max", "pro", "free"
 	TeamID                 string                   `json:"team_id,omitempty"`

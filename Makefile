@@ -19,7 +19,7 @@ KANDEV_TOOLS ?= $(CURDIR)/.build/kandev-tools
 PACK := go -C "$(KANDEV_TOOLS)/apps/backend" run ./cmd/plugin-pack
 
 sdk-check:
-	go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.1.0 --manifest manifest.yaml
+	go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.7.0 --manifest manifest.yaml
 
 ## Build the plugin binary for the host platform (development use; the
 ## installed-plugin path always goes through `make package`/`package-host`).

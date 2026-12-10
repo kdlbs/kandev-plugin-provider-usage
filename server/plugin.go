@@ -94,6 +94,7 @@ var defaultProviders = []string{
 // timer or on an explicit ?refresh=1. This keeps the Settings page and chat-bar
 // icon snappy even though the codexbar CLI can take several seconds per run.
 type plugin struct {
+	additionalUsage func(context.Context, map[string]any, *AllProvidersReport)
 	pluginsdk.UnimplementedPlugin
 
 	// Seams injected for tests; production values set in newPlugin.
@@ -192,6 +193,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		revision := p.cursorSelectionRevision
 		p.mu.Unlock()
 		report := p.collectProviders(runCtx)
+		hostReport := hostUsageSnapshot(report, p.now())
 		p.mu.Lock()
 		var prior map[string]ProviderUsage
 		if p.snapshot != nil {
@@ -270,6 +272,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		if revision == p.cursorSelectionRevision {
 			p.snapshot, p.snapshotAt = report, p.now()
 			p.mu.Unlock()
+			p.reportHostUsage(ctx, hostReport)
 			return report
 		}
 		p.mu.Unlock()
@@ -626,6 +629,9 @@ func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 		Unavailable:        []ProviderError{},
 	}
 	defer func() {
+		if p.additionalUsage != nil {
+			p.additionalUsage(ctx, cfg, report)
+		}
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {
