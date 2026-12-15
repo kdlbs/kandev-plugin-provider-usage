@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0] - 2026-12-15
+
+### Changed
+
+- Show percentages for three or more providers and move refresh to the footer (#50) (41f008f)
+
+
 ## [0.19.2] - 2026-12-07
 
 ### Changed
