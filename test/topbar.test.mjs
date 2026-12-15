@@ -351,7 +351,7 @@ test("configuration save merges edited fields into latest settings and preserves
   assert.equal(settingsInput(tree, "cursor_cookie_header").props.placeholder, "Saved securely");
   settingsInput(tree, "cursor_agent_keychain").props.onChange({ target: { value: "on" } });
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "8" } });
-  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "off");
+  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "auto");
   settingsInput(tree, "display_tab_percentage").props.onChange({ target: { value: "on" } });
   saveSettings(app.render()).props.onClick();
   saveSettings(tree).props.onClick();
