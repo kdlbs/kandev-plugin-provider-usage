@@ -1178,3 +1178,11 @@ func TestProviderErrMessage(t *testing.T) {
 	require.Equal(t, failed.Error(), providerErrMessage(failed, expired, expired),
 		"a cancelled report is not this provider's timeout, so the run error is more useful")
 }
+
+func TestShowTabPercentages(t *testing.T) {
+	require.False(t, showTabPercentages("", 2))
+	require.True(t, showTabPercentages("", 3))
+	require.True(t, showTabPercentages("auto", 4))
+	require.False(t, showTabPercentages("off", 3))
+	require.True(t, showTabPercentages("on", 2))
+}

@@ -605,6 +605,10 @@ func parseProviderList(raw string) []string {
 	return out
 }
 
+func showTabPercentages(mode string, providerCount int) bool {
+	return mode == "on" || (mode != "off" && providerCount >= 3)
+}
+
 // collectProviders probes codexbar, then queries each provider and partitions
 // the result into usable utilization vs unavailable providers. When codexbar
 // itself can't run, it still tries providers with an independent integration
@@ -620,7 +624,6 @@ func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
 		StatusBarProviders: parseProviderList(statusProviders),
-		TabPercentage:      cfg["display_tab_percentage"] == "on",
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
@@ -634,6 +637,8 @@ func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 			}
 		}
 		report.Providers = providers
+		mode, _ := cfg["display_tab_percentage"].(string)
+		report.TabPercentage = showTabPercentages(mode, len(providers))
 		unavailable := report.Unavailable[:0]
 		for _, provider := range report.Unavailable {
 			if !providerDisabled(cfg, provider.Provider) {

@@ -106,6 +106,7 @@ var PROVIDER_TABS_CSS =
   ".provider-usage-tabs::-webkit-scrollbar-track,.provider-usage-tabs::-webkit-scrollbar-thumb{background:transparent}" +
   ".provider-usage-tabs:hover::-webkit-scrollbar-thumb,.provider-usage-tabs:focus-within::-webkit-scrollbar-thumb{background:var(--muted-foreground);border-radius:4px}" +
   ".provider-usage-tabs button{flex:none}" +
+  ".provider-usage-tabs[data-count='3'] button{flex:1 0 auto;justify-content:center}" +
   ".provider-usage-tabs button:focus-visible{outline:2px solid var(--ring,var(--foreground));outline-offset:-2px}";
 
 function injectTopbarStyles() {
@@ -749,7 +750,7 @@ function resetCreditsPanel(h, provider) {
   );
 }
 
-// ---- one provider's panel (name + plan + updated, then window bars) --------
+// ---- one provider's panel (name, usage, refresh footer) --------
 function copilotCreditsPanel(h, usage, warn, high) {
   var credits = usage && usage.provider === "copilot" && usage.copilot_credits;
   if (!credits || typeof credits.used !== "number" || !isFinite(credits.used) || credits.used < 0) return null;
@@ -777,7 +778,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "13px" } },
-    // header: provider name and plan, then refresh controls
+    // header: provider name and plan
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "2px" } },
@@ -788,13 +789,6 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
         p.plan ? h("span", { style: { fontSize: "11.5px", opacity: 0.55, textAlign: "right", whiteSpace: "nowrap" } }, p.plan) : null,
       ),
       cursorTeamLabel(h, p),
-      h(
-        "div",
-        { style: { fontSize: "10.5px", opacity: 0.5, display: "flex", gap: "6px", alignItems: "center" } },
-        h("span", null, "Updated " + relTime(p.fetched_at || generatedAt)),
-        h("span", { style: { opacity: 0.5 } }, "·"),
-        h("button", { type: "button", onClick: reload, style: { border: "none", background: "transparent", padding: 0, cursor: "pointer", color: "inherit", opacity: 0.9, fontSize: "10.5px" } }, "Refresh"),
-      ),
     ),
     windows.length || p.antigravity_quota_groups || p.provider === "cursor"
       ? h(
@@ -817,10 +811,20 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
           p.detail_extra ? h("div", { style: { fontSize: "10.5px", opacity: 0.45, fontVariantNumeric: "tabular-nums" } }, p.detail_extra) : null,
         )
       : null,
+    h(
+      "footer",
+      { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
+      h("span", { style: { color: "var(--muted-foreground)" } }, "Updated " + relTime(p.fetched_at || generatedAt)),
+      h("button", {
+        type: "button", onClick: reload,
+        style: { display: "inline-flex", alignItems: "center", gap: "5px", padding: "4px 8px", borderRadius: "6px",
+          background: "var(--muted)", border: "none", cursor: "pointer", color: "inherit", fontSize: "11px", fontWeight: 500 },
+      }, refreshGlyph(h), "Refresh"),
+    ),
   );
 }
 
-// ---- provider tab strip (text pills) --------------------------------------
+// ---- provider tab strip --------------------------------------
 function updateTabOverflow(node) {
   if (!node) return;
   node.setAttribute("data-overflow-start", String(node.scrollLeft > 1));
@@ -835,6 +839,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
     {
       className: "provider-usage-tabs", role: "group", "aria-label": "Usage providers",
       "data-wrap": providers.length <= 4,
+      "data-count": providers.length,
       ref: function (node) {
         if (!node) return;
         // Reveal a newly selected provider without resetting a user's scroll
@@ -1812,7 +1817,7 @@ var SETTINGS_FIELDS = {
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
-  display_tab_percentage: { label: "Provider tab labels", default: "off", options: [["off", "Provider name"], ["on", "Usage percentage"]] },
+  display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
