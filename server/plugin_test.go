@@ -1186,3 +1186,23 @@ func TestShowTabPercentages(t *testing.T) {
 	require.False(t, showTabPercentages("off", 3))
 	require.True(t, showTabPercentages("on", 2))
 }
+
+func TestPollOnceCountsRetainedProvidersForAutomaticTabs(t *testing.T) {
+	responses := map[string][]byte{
+		"claude":     []byte(sampleClaudeJSON),
+		"codex":      []byte("[" + sampleCodexEntry + "]"),
+		"opencodego": []byte("[" + sampleOpenCodeGoEntry + "]"),
+	}
+	cfg := codexbarConfig(map[string]any{"codexbar_providers": "claude,codex,opencodego"})
+	p := newTestPlugin(t, cfg, nil, providerRunner(nil, responses))
+	first := p.pollOnce(context.Background(), 0)
+	require.Len(t, first.Providers, 3)
+	require.True(t, first.TabPercentage)
+
+	responses["claude"] = []byte(`[{"provider":"claude","error":{"kind":"provider","message":"Temporary failure","code":1}}]`)
+	second := p.pollOnce(context.Background(), 0)
+	require.Len(t, second.Unavailable, 1)
+	require.Equal(t, "claude", second.Unavailable[0].Provider)
+	require.Len(t, second.Providers, 3)
+	require.True(t, second.TabPercentage)
+}

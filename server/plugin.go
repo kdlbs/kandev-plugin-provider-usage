@@ -191,7 +191,9 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		p.mu.Lock()
 		revision := p.cursorSelectionRevision
 		p.mu.Unlock()
-		report := p.collectProviders(runCtx)
+		cfg := p.config(runCtx)
+		mode, _ := cfg["display_tab_percentage"].(string)
+		report := p.collectProviders(runCtx, cfg)
 		p.mu.Lock()
 		var prior map[string]ProviderUsage
 		if p.snapshot != nil {
@@ -268,6 +270,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 			}
 		}
 		if revision == p.cursorSelectionRevision {
+			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			p.snapshot, p.snapshotAt = report, p.now()
 			p.mu.Unlock()
 			return report
@@ -277,6 +280,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		// old Cursor totals; rebuild using the selection that is now stored.
 		if runCtx.Err() != nil {
 			cursorUnavailable(report, errors.New("Cursor team changed. Refresh to load its usage."))
+			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			return report
 		}
 	}
@@ -613,8 +617,7 @@ func showTabPercentages(mode string, providerCount int) bool {
 // the result into usable utilization vs unavailable providers. When codexbar
 // itself can't run, it still tries providers with an independent integration
 // before returning the degraded report and setup guidance.
-func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
-	cfg := p.config(ctx)
+func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllProvidersReport {
 	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
@@ -637,8 +640,6 @@ func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 			}
 		}
 		report.Providers = providers
-		mode, _ := cfg["display_tab_percentage"].(string)
-		report.TabPercentage = showTabPercentages(mode, len(providers))
 		unavailable := report.Unavailable[:0]
 		for _, provider := range report.Unavailable {
 			if !providerDisabled(cfg, provider.Provider) {
