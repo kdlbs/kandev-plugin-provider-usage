@@ -1206,3 +1206,38 @@ func TestPollOnceCountsRetainedProvidersForAutomaticTabs(t *testing.T) {
 	require.Len(t, second.Providers, 3)
 	require.True(t, second.TabPercentage)
 }
+
+func TestOpenCodeAuthJSONRefresh(t *testing.T) {
+	for _, providers := range []string{"opencodego", "all"} {
+		t.Run(providers, func(t *testing.T) {
+			cfg := codexbarConfig(map[string]any{"codexbar_providers": providers, "opencodego_login": "auth_json"})
+			response := `[{"provider":"opencodego","source":"cli","usage":{"primary":{"usedPercent":100}}}]`
+			run := func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+				if args[0] == "--version" {
+					return []byte("CodexBar 0.83.0"), nil
+				}
+				if argValue(args, "--provider") == "all" {
+					return []byte("[" + sampleOpenCodeGoEntry + "]"), nil
+				}
+				db, ok := ctx.Value(openCodeDBKey{}).(string)
+				if !ok || !filepath.IsAbs(db) || argValue(args, "--source") != "api" {
+					t.Error("expected scoped API lookup")
+				}
+				return []byte(response), nil
+			}
+			p := newTestPlugin(t, cfg, nil, run)
+			refresh := func() *AllProvidersReport { return p.snapshotForRead(context.Background(), true) }
+			first := refresh()
+			require.Len(t, first.Providers, 1)
+			require.Equal(t, 100., first.Providers[0].Windows[0].UtilizationPct)
+			response = strings.Replace(response, "100", "0", 1)
+			second := refresh()
+			require.Len(t, second.Providers, 1)
+			require.Zero(t, second.Providers[0].Windows[0].UtilizationPct)
+			response = "[" + sampleOpenCodeGoEntry + "]"
+			failed := refresh()
+			require.Empty(t, failed.Providers)
+			require.NotEmpty(t, failed.Unavailable)
+		})
+	}
+}

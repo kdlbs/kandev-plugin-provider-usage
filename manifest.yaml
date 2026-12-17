@@ -210,6 +210,12 @@ config_schema:
       description: >-
         Leave empty for automatic detection, or enter names separated by commas
         (for example, claude,codex,cursor). "all" checks every provider.
+    opencodego_login:
+      type: string
+      enum: ["auto", "auth_json"]
+      default: "auto"
+      title: "OpenCode Go · Login source"
+      description: "Follow the OpenCode v1 login in auth.json when SQLite contains a different account."
     disabled_providers:
       type: string
       title: "Usage · Disabled providers"
