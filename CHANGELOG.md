@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0] - 2026-12-17
+
+### Changed
+
+- Support OpenCode Go account switches via auth.json (#52) (b71621f)
+
+
 ## [0.21.0] - 2026-12-17
 
 ### Changed
