@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0] - 2026-12-17
+
+### Changed
+
+- feat: show remaining Codex credits in provider usage (#51) (f4cc9da)
+
+
 ## [0.20.0] - 2026-12-15
 
 ### Changed
