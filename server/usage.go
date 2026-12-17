@@ -74,6 +74,8 @@ type ProviderUsage struct {
 	ExtraUsage     *UsageSpend     `json:"extra_usage,omitempty"`
 	DetailWarning  string          `json:"detail_warning,omitempty"`
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
+	// Published only by the authenticated providers webhook.
+	codexCreditBalance *float64
 	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
 	accountID    string
 	accountEmail string
@@ -103,12 +105,14 @@ type UsageSpend struct {
 
 // cbEntry is one element of codexbar's top-level JSON array (one per provider).
 type cbEntry struct {
-	Provider string   `json:"provider"`
-	Source   string   `json:"source"`
-	Version  string   `json:"version"`
-	Usage    *cbUsage `json:"usage"`
-	Pace     *cbPace  `json:"pace"`
-	Error    *cbError `json:"error"`
+	Provider string          `json:"provider"`
+	Source   string          `json:"source"`
+	Version  string          `json:"version"`
+	Usage    *cbUsage        `json:"usage"`
+	Pace     *cbPace         `json:"pace"`
+	Error    *cbError        `json:"error"`
+	Credits  json.RawMessage `json:"credits"`
+	Cost     json.RawMessage `json:"cost"`
 }
 
 type cbError struct {
@@ -285,6 +289,7 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 	}
 	if e.Provider == "codex" {
 		pu.ResetCredits = e.Usage.resetCredits()
+		pu.codexCreditBalance = e.codexCreditsRemaining()
 	}
 	if e.Provider == "antigravity" {
 		pu.AntigravityQuotaGroups = e.Usage.antigravityQuotaGroups()

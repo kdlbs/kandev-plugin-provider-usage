@@ -115,6 +115,9 @@ the UI Refresh action when a fresh provider read is needed.
   rather than being mislabeled as on-demand Extra Usage. Token-based Enterprise
   teams also show total spend against the effective member limit as a usage bar,
   with reserve or deficit calculated from the team's reported billing cycle.
+- **Codex credits remaining** shows the purchased balance in the provider
+  popover when CodexBar reports an amount. A confirmed zero stays visible.
+  Win-CodexBar's legacy credit output can confirm positive balances only.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,

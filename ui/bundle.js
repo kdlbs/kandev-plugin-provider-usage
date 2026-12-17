@@ -24,6 +24,7 @@ var TOPBAR_STYLE_ID = "kandev-provider-usage-topbar-style";
 var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
+    codexCreditsRemaining: "Credits remaining",
     geminiQuotaUnavailable: "Gemini quota unavailable",
     lastReportedUsage: "Last reported usage {percentage}",
     cursorDailyUsage: "Daily Usage",
@@ -35,6 +36,7 @@ var TRANSLATIONS = {
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
+    codexCreditsRemaining: "Créditos restantes",
     geminiQuotaUnavailable: "Quota do Gemini indisponível",
     lastReportedUsage: "Última utilização reportada {percentage}",
     cursorDailyUsage: "Utilização diária",
@@ -45,31 +47,37 @@ var TRANSLATIONS = {
     loadingSettings: "A carregar definições…",
   },
   "zh-cn": {
+    codexCreditsRemaining: "剩余点数",
     geminiQuotaUnavailable: "Gemini 配额不可用",
     lastReportedUsage: "上次报告的用量为 {percentage}",
     rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
   },
   "zh-tw": {
+    codexCreditsRemaining: "剩餘點數",
     geminiQuotaUnavailable: "無法取得 Gemini 配額",
     lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   "zh-hk": {
+    codexCreditsRemaining: "剩餘點數",
     geminiQuotaUnavailable: "未能取得 Gemini 配額",
     lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   ja: {
+    codexCreditsRemaining: "残りクレジット",
     geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
     lastReportedUsage: "前回報告された使用率は {percentage}",
     rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
   },
   ko: {
+    codexCreditsRemaining: "남은 크레딧",
     geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
     lastReportedUsage: "마지막으로 보고된 사용량 {percentage}",
     rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
   },
   pseudo: {
+    codexCreditsRemaining: "［Çŕéđíţš ŕéḿáíńíńğ］",
     geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
     lastReportedUsage: "［Ļåšţ řéþöřţéð ûšåĝé {percentage}］",
     rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］",
@@ -771,9 +779,23 @@ function copilotCreditsPanel(h, usage, warn, high) {
   );
 }
 
+function codexCreditBalanceRow(h, usage, translation) {
+  var remaining = usage.codex_credits_remaining;
+  if (usage.provider !== "codex" || !Number.isFinite(remaining)) return null;
+  return h(
+    "dl",
+    { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px",
+      margin: 0, borderTop: "1px solid var(--border)", paddingTop: "10px", fontSize: "12px", lineHeight: 1.5 } },
+    h("dt", { style: { fontWeight: 600 } }, translatedText(translation, "codexCreditsRemaining")),
+    h("dd", { style: { margin: 0, fontSize: "13px", fontWeight: 650, fontVariantNumeric: "tabular-nums" } },
+      remaining.toLocaleString()),
+  );
+}
+
 function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
   var h = host.jsx;
   var windows = p.windows || [];
+  var creditBalance = codexCreditBalanceRow(h, p, translation);
 
   return h(
     "div",
@@ -796,9 +818,10 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
           { style: { display: "flex", flexDirection: "column", gap: "13px" } },
           providerWindows(h, p, warn, high, translation),
         )
-      : p.detail || p.copilot_credits
+      : p.detail || p.copilot_credits || creditBalance
         ? null
         : h("div", { style: { fontSize: "12px", opacity: 0.55 } }, "No rate-limit windows reported."),
+    creditBalance,
     resetCreditsPanel(h, p),
     copilotCreditsPanel(h, p, warn, high),
     cursorExtrasPanel(h, p, translation),

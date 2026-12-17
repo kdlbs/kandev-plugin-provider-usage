@@ -418,6 +418,23 @@ function codexPanel(resetCredits, now = resetCreditNow) {
   }, 75, 90, "2026-09-09T12:00:00Z", () => {}, true);
 }
 
+test("Codex panel shows the reported credit balance above manual resets", () => {
+  const { providerPanel } = statusMeterHelpers(resetCreditNow);
+  const usage = {
+    provider: "codex",
+    windows: [{ label: "weekly", utilization_pct: 100 }],
+    reset_credits: { available_count: 1 },
+  };
+  const render = (data) => renderedText(providerPanel({ jsx: element }, data, 75, 90, "", () => {}, null));
+  const amount = 12345.25;
+  assert.ok(render({ ...usage, codex_credits_remaining: amount }).includes(
+    "100% usedCredits remaining" + amount.toLocaleString() + "Manual resets1 available",
+  ));
+  assert.match(render({ ...usage, codex_credits_remaining: 0 }), /Credits remaining0Manual resets/);
+  assert.doesNotMatch(render(usage), /Credits remaining/);
+  assert.doesNotMatch(render({ ...usage, provider: "claude", codex_credits_remaining: amount }), /Credits remaining/);
+});
+
 test("Codex panel shows available manual resets and sorted expirations", () => {
   const panel = codexPanel({
     available_count: 5,
