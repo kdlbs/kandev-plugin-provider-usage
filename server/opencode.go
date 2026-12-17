@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type openCodeDBKey struct{}
@@ -30,10 +31,21 @@ func (p *plugin) queryProvider(ctx context.Context, cmd resolvedCommand, provide
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range entries {
-		if e.Provider == provider && e.Source == "cli" && e.Usage != nil && e.Error == nil {
-			return []cbEntry{e}, nil
+	var providerFailure *cbEntry
+	for i := range entries {
+		e := &entries[i]
+		if e.Provider != provider {
+			continue
 		}
+		if e.Source == "cli" && e.Usage != nil && e.Error == nil {
+			return []cbEntry{*e}, nil
+		}
+		if providerFailure == nil && e.Error != nil && strings.TrimSpace(e.Error.Message) != "" {
+			providerFailure = e
+		}
+	}
+	if providerFailure != nil {
+		return []cbEntry{*providerFailure}, nil
 	}
 	return nil, errors.New("OpenCode Go quota unavailable. Check the opencode-go login in auth.json and remove any CodexBar API key override.")
 }
