@@ -514,7 +514,21 @@ type AllProvidersReport struct {
 }
 
 func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
-	return marshalOr(p.snapshotForRead(ctx, refresh), `{"error":"encoding providers report"}`)
+	type providerWithBalance struct {
+		*ProviderUsage
+		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
+	}
+	snapshot := p.snapshotForRead(ctx, refresh)
+	providers := make([]providerWithBalance, len(snapshot.Providers))
+	for i := range snapshot.Providers {
+		usage := &snapshot.Providers[i]
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance}
+	}
+	report := struct {
+		*AllProvidersReport
+		Providers []providerWithBalance `json:"providers"`
+	}{AllProvidersReport: snapshot, Providers: providers}
+	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 
 // OverviewReport adds the session provider hint for legacy webhook clients.
