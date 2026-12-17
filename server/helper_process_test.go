@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,23 @@ const helperStopEnv = "KANDEV_PROVIDER_USAGE_TEST_STOP"
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
+	case "read-opencode-db":
+		db := os.Getenv("OPENCODE_DB")
+		if len(os.Args) > 1 && os.Args[1] == "usage" {
+			// Return the observed path in the version field so the test can
+			// inspect it after running the normal CodexBar query.
+			if err := json.NewEncoder(os.Stdout).Encode([]cbEntry{{
+				Provider: "opencodego",
+				Source:   "cli",
+				Version:  db,
+				Usage:    &cbUsage{},
+			}}); err != nil {
+				os.Exit(1)
+			}
+		} else {
+			fmt.Fprint(os.Stdout, db)
+		}
+		os.Exit(0)
 	case "stderr-exit":
 		fmt.Fprintln(os.Stderr, "config file is corrupt")
 		os.Exit(3)

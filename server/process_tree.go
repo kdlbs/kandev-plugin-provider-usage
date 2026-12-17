@@ -47,6 +47,9 @@ func runProcessTree(ctx context.Context, waitDelay time.Duration, name string, a
 	// pipe. NO_COLOR turns those off, so a failure reason lifted from stderr is
 	// readable on the Settings card.
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	if db, ok := ctx.Value(openCodeDBKey{}).(string); ok {
+		cmd.Env = append(cmd.Env, "OPENCODE_DB="+db)
+	}
 	// Killing the process on a context deadline doesn't unblock Wait: it keeps
 	// reading the output pipe until every process holding the write end exits.
 	// WaitDelay prevents a child that keeps output pipes open from holding the

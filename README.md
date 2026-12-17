@@ -307,6 +307,19 @@ could be resolved (download blocked, unsupported platform, checksum mismatch),
 the next step to take. The same reason also appears in the hover panel, so a
 blank pill explains itself without a trip to Settings.
 
+### Switching OpenCode Go accounts
+
+If OpenCode v1 updates `~/.local/share/opencode/auth.json` while a v2 credential
+table still exists in SQLite, Automatic can report a different account. In the
+OpenCode provider settings, set **Login source** to **OpenCode Go (auth.json)**
+and save. Switch the `opencode-go` login as the same OS user running the plugin,
+then click **Refresh** or wait for the next poll.
+
+This mode uses CodexBar 0.83.0 API mode with database lookup isolated to an
+empty directory. It requires a CLI quota response and discards stale readings
+on failure. Remove separate CodexBar API key overrides. Switch back to Automatic
+when using OpenCode v2. This setting only affects usage reporting.
+
 ### Copilot authorization
 
 Copilot CLI sign-in and CodexBar authorization are separate. An installed Copilot

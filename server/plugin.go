@@ -260,6 +260,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				}
 			}
 			for _, unavailable := range report.Unavailable {
+				// A switch can leave the old account at its limit.
+				if unavailable.Provider == "opencodego" && useAuthJSON(cfg) {
+					continue
+				}
 				if unavailable.Provider == "cursor" && report.cursorVerificationFailed {
 					continue
 				}
@@ -937,7 +941,22 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 		if err != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: providersAll, Kind: hardProviderFailureKind(err), Message: err.Error()})
 		}
-		return entries
+		cfg := p.config(ctx)
+		if !useAuthJSON(cfg) {
+			return entries
+		}
+		// Replace the sweep's automatic selection with a scoped API read.
+		filtered := entries[:0]
+		for _, e := range entries {
+			if e.Provider != "opencodego" {
+				filtered = append(filtered, e)
+			}
+		}
+		if providerDisabled(cfg, "opencodego") {
+			return filtered
+		}
+		extra := p.queryProviders(ctx, cmd, []string{"opencodego"}, report)
+		return append(filtered, extra...)
 	}
 
 	type result struct {
@@ -952,7 +971,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 			defer cancel()
-			es, err := runUsageFast(cctx, cmd, p.run, prov)
+			es, err := p.queryProvider(cctx, cmd, prov)
 			if err != nil {
 				results[i] = result{perr: &ProviderError{
 					Provider: prov,
@@ -1102,7 +1121,7 @@ func (p *plugin) sessionUsageOnDemand(ctx context.Context, snap *AllProvidersRep
 func (p *plugin) fetchSessionUsage(ctx context.Context, provider string) (*ProviderUsage, string) {
 	runCtx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 	defer cancel()
-	entries, err := runUsageFast(runCtx, p.resolveCommand(runCtx), p.run, provider)
+	entries, err := p.queryProvider(runCtx, p.resolveCommand(runCtx), provider)
 	if err != nil {
 		log.Printf("codexbar session run failed (degrading): %v", err)
 		return nil, providerErrMessage(err, runCtx, ctx)

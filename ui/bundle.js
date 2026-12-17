@@ -1838,6 +1838,7 @@ var SETTINGS_FIELDS = {
   augment_email: { label: "Account email", type: "email", hint: "Your Augment organization email." },
   augment_monthly_budget: { label: "Monthly budget", type: "number", min: 0, hint: "Leave empty to use the budget reported by Augment." },
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
+  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "Choose auth.json if you switch accounts with OpenCode v1. Refresh after switching. Requires CodexBar 0.83.0 or later without a separate API key override." },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
@@ -1848,6 +1849,7 @@ var SETTINGS_FIELDS = {
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
 };
 var PROVIDER_SETTING_FIELDS = {
+  opencodego: ["opencodego_login"],
   copilot: ["copilot_monthly_credits"],
   cursor: ["cursor_cookie_header", "cursor_desktop_keychain", "cursor_agent_keychain"],
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
