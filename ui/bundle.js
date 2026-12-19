@@ -792,7 +792,74 @@ function codexCreditBalanceRow(h, usage, translation) {
   );
 }
 
-function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
+// The top bar, status bar and settings each own their own snapshot. Discard
+// pending responses in all three when the shared host login changes.
+var openCodeViews = new Set();
+var switchingOpenCode = false;
+
+function switchOpenCode(host, data, id) {
+  if (switchingOpenCode || !id || id === data.active) return;
+  switchingOpenCode = true;
+  openCodeViews.forEach(function (update) { update(true); });
+  host.api.fetch("webhooks/opencode-account", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: id, active: data.active || "" }),
+  }).then(function (response) {
+    return response.json().then(function (result) {
+      if (!response.ok || result.error) throw new Error(result.error || "Could not switch OpenCode accounts.");
+    });
+  }).then(function () { finish(""); }, function (error) { finish(error.message || "Refresh to verify the active account."); });
+
+  function finish(error) {
+    switchingOpenCode = false;
+    openCodeViews.forEach(function (update) { update(false, error); });
+  }
+}
+
+function useOpenCodeUpdates(React, setState, invalidate, reload) {
+  React.useEffect(function () {
+    function update(starting, error) {
+      invalidate();
+      setState(function (s) {
+        if (!s.data) return s;
+        var data = Object.assign({}, s.data, {
+          providers: (s.data.providers || []).filter(function (p) { return p.provider !== "opencodego"; }),
+          opencode_accounts: { pending: !error, error: error, accounts: [] },
+        });
+        return { data: data, loading: !error, error: null };
+      });
+      if (!starting) reload(error);
+    }
+    openCodeViews.add(update);
+    return function () { openCodeViews.delete(update); };
+  }, []);
+}
+
+function openCodePicker(host, data, disabled) {
+  if (!data) return null;
+  var h = host.jsx, accounts = data.accounts || [];
+  if (data.pending) return h("div", { role: "status" }, "Refreshing OpenCode account…");
+  return h("div", { style: { display: "grid", gap: "6px", fontSize: "12px", minWidth: 0 } },
+    h("span", { style: { fontWeight: 600 } }, "Shared OpenCode account"),
+    data.error || data.switchError ? h("span", { role: "alert" }, data.error || data.switchError) : null,
+    accounts.length && !data.error ? h("select", {
+      "aria-label": "Shared OpenCode account", value: data.active || "",
+      disabled: !!disabled || (accounts.length === 1 && !!data.active),
+      style: { width: "100%", minWidth: 0, minHeight: "34px", color: "inherit", background: "var(--background)", border: "1px solid var(--border)", borderRadius: "6px", padding: "4px" },
+      onChange: function (event) { switchOpenCode(host, data, event.target.value); },
+    }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
+    accounts.map(function (account, i) {
+      var duplicate = accounts.some(function (a) { return a.id !== account.id && a.label === account.label; });
+      var label = account.label || "Account";
+      return h("option", { key: account.id, value: account.id }, duplicate ? label + " (" + (i + 1) + ")" : label);
+    })) : null,
+    h("span", { style: { opacity: 0.75 } }, "Switching changes the host login. Running sessions may keep their current account."),
+    h("details", null, h("summary", { style: { cursor: "pointer" } }, "Connect another account"),
+      "Use /connect in OpenCode on this host, sign in with OAuth, then refresh usage here."),
+  );
+}
+
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
   var h = host.jsx;
   var windows = p.windows || [];
   var creditBalance = codexCreditBalanceRow(h, p, translation);
@@ -811,6 +878,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
         p.plan ? h("span", { style: { fontSize: "11.5px", opacity: 0.55, textAlign: "right", whiteSpace: "nowrap" } }, p.plan) : null,
       ),
       cursorTeamLabel(h, p),
+      p.provider === "opencodego" ? openCodePicker(host, accounts, loading) : null,
     ),
     windows.length || p.antigravity_quota_groups || p.provider === "cursor"
       ? h(
@@ -947,6 +1015,9 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
   if (!d) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7 } }, "Hover to load provider usage"));
 
   var providers = d.providers || [];
+  if (d.opencode_accounts && !providerByName(providers, "opencodego")) {
+    providers = providers.concat([{ provider: "opencodego", detail: d.opencode_accounts.pending ? "Checking quota…" : "Quota unavailable. Refresh to retry." }]);
+  }
   if (!providers.length) {
     var broken = d.codexbar && d.codexbar.installed === false;
     var msg = broken
@@ -976,7 +1047,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
       providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation),
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading),
     ),
   );
 }
@@ -1007,7 +1078,7 @@ function useUsageSnapshot(host, retryOnStartup) {
 
   function load(options) {
     options = options || {};
-    if (fetching.current && !options.refresh) return;
+    if (switchingOpenCode || (fetching.current && !options.refresh)) return;
     var request = ++generation.current;
     fetching.current = true;
     if (!options.silent) {
@@ -1021,6 +1092,7 @@ function useUsageSnapshot(host, retryOnStartup) {
       .then(function (data) {
         if (generation.current !== request) return;
         fetching.current = false;
+        if (options.switchError && data.opencode_accounts) data.opencode_accounts.switchError = options.switchError;
         setState({ loading: false, data: data, error: null });
       })
       .catch(function (error) {
@@ -1034,6 +1106,9 @@ function useUsageSnapshot(host, retryOnStartup) {
     load();
     return function () { generation.current++; fetching.current = false; };
   }, []);
+  useOpenCodeUpdates(React, setState, function () { generation.current++; fetching.current = false; }, function (error) {
+    load({ refresh: !!error, switchError: error });
+  });
   var delay = retryOnStartup ? statusRefreshDelay(state.data) : AUTO_REFRESH_MS;
   React.useEffect(function () {
     var timer = setInterval(function () { load({ silent: true }); }, delay);
@@ -1838,7 +1913,7 @@ var SETTINGS_FIELDS = {
   augment_email: { label: "Account email", type: "email", hint: "Your Augment organization email." },
   augment_monthly_budget: { label: "Monthly budget", type: "number", min: 0, hint: "Leave empty to use the budget reported by Augment." },
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
-  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "Choose auth.json if you switch accounts with OpenCode v1. Refresh after switching. Requires CodexBar 0.83.0 or later without a separate API key override." },
+  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["v2_oauth", "OpenCode v2 OAuth (shared switching)"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "v2 OAuth lets all authenticated Kandev users view and switch the shared account. Enable only on trusted hosts. Use auth.json for OpenCode v1." },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
@@ -2314,7 +2389,7 @@ function makeSettingsStatus(host) {
     function fetchProviders(opts) {
       opts = opts || {};
       if (!mounted.current || updating.current || saving.current) return;
-      if (providerRequest.current && !opts.restart) return;
+      if (switchingOpenCode || (providerRequest.current && !opts.restart)) return;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       var controller = typeof AbortController === "function" ? new AbortController() : null;
       providerRequest.current = controller || {};
@@ -2329,6 +2404,7 @@ function makeSettingsStatus(host) {
         .then(function (data) {
           if (!mounted.current || generation !== requestGeneration.current) return;
           providerRequest.current = null;
+          if (opts.switchError && data.opencode_accounts) data.opencode_accounts.switchError = opts.switchError;
           setState({ loading: false, data: data, error: null });
         })
         .catch(function (err) {
@@ -2387,6 +2463,10 @@ function makeSettingsStatus(host) {
       };
     }, []);
 
+    useOpenCodeUpdates(React, setState, function () { requestGeneration.current++; }, function (error) {
+      fetchProviders({ restart: true, backendRefresh: !!error, switchError: error });
+    });
+
     // Reflect the backend poller's updates (Augment consumption included) while
     // the card stays open, by silently re-reading the warm snapshot.
     React.useEffect(function () {
@@ -2443,6 +2523,7 @@ function makeSettingsStatus(host) {
               h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" } },
                 h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("enabled:" + id, event.target.checked); } }), "Show usage"),
               settingsProviderDetails(host, provider, enabled ? usage : null, enabled ? failure : null, connection, enabled && state.loading, providerData, translation),
+              id === "opencodego" ? openCodePicker(host, providerData.opencode_accounts, busy || state.loading) : null,
               id === "cursor" ? h(CursorTeamSettings, { disabled: busy, onSaved: function () { fetchProviders({ restart: true }); } }) : null,
               (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle }, (PROVIDER_SETTING_FIELDS[id] || []).map(field)) : null,
             ),

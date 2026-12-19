@@ -60,7 +60,13 @@ try {
       status_bar_mode:"both",warn_threshold:75,high_threshold:90};
     await context.route("https://fixture.invalid/**", async route => {
       const endpoint = new URL(route.request().url()).pathname.slice(1).split("?")[0];
-      const body = endpoint === "config" ? {config:{copilot_monthly_credits:25000,display_status_bar_mode:"both"}} : data;
+      if (endpoint === "webhooks/opencode-account" && route.request().method() === "POST") {
+        assert.deepEqual(route.request().postDataJSON(), { active: "fixture-a", id: "fixture-b" });
+        data.opencode_accounts.active = "fixture-b";
+        data.providers.find(p => p.provider === "opencodego").windows[0].utilization_pct = 12;
+        return route.fulfill({ json: {}, headers: { "Access-Control-Allow-Origin": "*" } });
+      }
+      const body = endpoint === "config" ? {config:{copilot_monthly_credits:25000,display_status_bar_mode:"both",display_tab_percentage:"off"}} : data;
       await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*"},body:JSON.stringify(body)});
     });
     await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -185,13 +191,25 @@ try {
     assert.equal(fourTabs.mask, "none", "four provider tabs have no edge fade");
     await expect(tabs).toHaveAttribute("data-overflow-start", "false");
     await expect(tabs).toHaveAttribute("data-overflow-end", "false");
+    data.opencode_accounts = { active: "fixture-a", accounts: [
+      { id: "fixture-a", label: "Personal" }, { id: "fixture-b", label: "Work" },
+    ] };
     data.tab_percentage = true;
     await page.getByRole("button", {name:"Refresh",exact:true}).click();
     const percentTab = tabs.getByRole("button", {name:"OpenCode · 100% used",exact:true});
     await expect(percentTab).toHaveText("100%");
     await expect(percentTab.locator("svg")).toBeVisible();
+    await percentTab.click();
+    const account = page.getByLabel("Shared OpenCode account");
+    await expect(account).toHaveValue("fixture-a");
+    await account.selectOption("fixture-b");
+    await expect(account).toHaveValue("fixture-b");
+    await expect(trigger).toHaveText("12%");
+    delete data.opencode_accounts;
     data.tab_percentage = false;
     data.providers = providers;
+    await refresh.click();
+    await copilotTab.click();
 
     await page.evaluate(() => window.renderView("plugin-settings"));
     await page.locator('#provider-usage-settings[data-ready="true"]').waitFor();
@@ -248,7 +266,7 @@ try {
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
       checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
-        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","Antigravity used quota and disclosures","Antigravity icon-only display, cached percentage and recovery","exact Copilot credits","allowance setting",
+        "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","OpenCode OAuth switch and quota refresh","Antigravity used quota and disclosures","Antigravity icon-only display, cached percentage and recovery","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
     await context.close();

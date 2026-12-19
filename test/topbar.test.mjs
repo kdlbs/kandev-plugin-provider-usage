@@ -1194,3 +1194,51 @@ test("daily spend expiry timer is cancelled on unmount", async () => {
   app.advanceTo(Date.parse("2026-09-30T00:00:00Z"));
   assert.equal(app.writes, writes);
 });
+
+const openCodeReport = {
+  providers: [{ provider: "opencodego", windows: [{ label: "Weekly", utilization_pct: 100 }] }],
+  opencode_accounts: { active: "a", accounts: [{ id: "a", label: "Work" }, { id: "b", label: "Work" }] },
+};
+
+test("OpenCode switching clears old quota, ignores late reads and rechecks the shared account", async () => {
+  const app = mount("main-top-bar");
+  app.render();
+  app.requests[0].resolve(openCodeReport); await flush();
+  trigger(app.render()).props.onClick();
+  const control = picker(app.render());
+  assert.equal(control.props.value, "a");
+  assert.deepEqual(nodes(control, n => n.type === "option").map(text), ["Work (1)", "Work (2)"]);
+  [...app.intervals.values()][0]();
+  const stale = app.requests.at(-1);
+  control.props.onChange({ target: { value: "b" } });
+  control.props.onChange({ target: { value: "b" } });
+  assert.equal(app.requests.length, 3);
+  assert.equal(app.requests[2].url, "webhooks/opencode-account");
+  assert.equal(app.requests[2].init.method, "POST");
+  assert.deepEqual(JSON.parse(app.requests[2].init.body), { id: "b", active: "a" });
+  assert.doesNotMatch(text(app.render()), /100%/);
+  app.requests[2].resolve({}); await flush();
+  assert.equal(app.requests[3].url, "webhooks/providers");
+  app.requests[3].resolve({ providers: [], opencode_accounts: { ...openCodeReport.opencode_accounts, active: "b" } });
+  await flush();
+  stale.resolve(openCodeReport); await flush();
+  const tree = app.render();
+  assert.equal(picker(tree).props.value, "b");
+  assert.match(text(tree), /Quota unavailable/);
+  assert.doesNotMatch(text(tree), /100%/);
+  app.unmount();
+});
+
+test("OpenCode settings reconcile rejected switches without optimistic activation", async () => {
+  const app = mount("plugin-settings");
+  const tree = await loadSettings(app, openCodeReport, { opencodego_login: "v2_oauth" });
+  const account = t => nodes(t, n => n.props["aria-label"] === "Shared OpenCode account")[0];
+  account(tree).props.onChange({ target: { value: "b" } });
+  app.requests.at(-1).resolve({ error: "OpenCode accounts changed." }, false); await flush();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  app.requests.at(-1).resolve(openCodeReport); await flush();
+  const updated = app.render();
+  assert.match(text(updated), /OpenCode accounts changed/);
+  assert.equal(account(updated).props.value, "a");
+  app.unmount();
+});
