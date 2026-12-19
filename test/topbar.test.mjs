@@ -1271,3 +1271,30 @@ for (const fails of [false, true]) {
     app.unmount();
   });
 }
+
+for (const count of [0, 1, 2]) {
+  test(`OpenCode offers switching only for multiple accounts (${count} saved)`, async () => {
+    const data = { ...openCodeReport, opencode_accounts: {
+      active: count ? "a" : "", accounts: openCodeReport.opencode_accounts.accounts.slice(0, count),
+    } };
+    const settings = mount("plugin-settings");
+    const settingsTree = await loadSettings(settings, data, { opencodego_login: "v2_oauth" });
+    const controls = tree => nodes(tree, n => n.props["aria-label"] === "Shared OpenCode account");
+    assert.equal(controls(settingsTree).length, count > 1 ? 1 : 0);
+    settings.unmount();
+
+    const app = mount("main-top-bar");
+    app.render(); app.requests[0].resolve(data); await flush();
+    trigger(app.render()).props.onClick();
+    const tree = app.render();
+    const advanced = nodes(tree, n => n.type === "details" && text(n).includes("Advanced"));
+    assert.equal(advanced.length, count > 1 ? 1 : 0);
+    assert.equal(controls(tree).length, advanced.length);
+    if (count > 1) {
+      assert.ok(!advanced[0].props.open);
+      assert.equal(controls(advanced[0]).length, 1);
+      assert.ok(text(tree).indexOf("Weekly") < text(tree).indexOf("Advanced"));
+    }
+    app.unmount();
+  });
+}

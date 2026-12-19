@@ -322,8 +322,10 @@ executors with separate stores are outside its scope.
    host. Use OAuth and give each account a distinct label. The plugin host needs
    the v2 `opencode` executable on PATH and access to the same database as CodexBar.
 2. In **Settings → Plugins → Provider Usage → OpenCode**, enable **Show usage**,
-   set **Login source** to **OpenCode v2 OAuth (shared switching)** and save.
-3. Choose **Shared OpenCode account** in the usage panel or OpenCode settings.
+   set **Login source** to **OpenCode v2 OAuth** and save.
+3. With two or more saved OAuth accounts, choose **Shared account** beside
+   **Login source** in settings or expand **Advanced** below the quota bars
+   in the top bar. With fewer accounts, both views hide the selector.
    The change takes effect on selection. Choosing another saved login switches
    back. To disable switching, restore **Automatic** and save.
 

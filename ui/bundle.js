@@ -835,28 +835,35 @@ function useOpenCodeUpdates(React, setState, invalidate, reload) {
   }, []);
 }
 
-function openCodePicker(host, data, disabled) {
+function openCodePicker(host, data, disabled, inPanel) {
   if (!data) return null;
   var h = host.jsx, accounts = data.accounts || [];
-  if (data.pending) return h("div", { role: "status" }, "Refreshing OpenCode account…");
-  return h("div", { style: { display: "grid", gap: "6px", fontSize: "12px", minWidth: 0 } },
-    h("span", { style: { fontWeight: 600 } }, "Shared OpenCode account"),
-    data.error || data.switchError ? h("span", { role: "alert" }, data.error || data.switchError) : null,
-    accounts.length && !data.error ? h("select", {
-      "aria-label": "Shared OpenCode account", value: data.active || "",
-      disabled: !!disabled || (accounts.length === 1 && !!data.active),
-      style: { width: "100%", minWidth: 0, minHeight: "34px", color: "inherit", background: "var(--background)", border: "1px solid var(--border)", borderRadius: "6px", padding: "4px" },
-      onChange: function (event) { switchOpenCode(host, data, event.target.value); },
-    }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
-    accounts.map(function (account, i) {
-      var duplicate = accounts.some(function (a) { return a.id !== account.id && a.label === account.label; });
-      var label = account.label || "Account";
-      return h("option", { key: account.id, value: account.id }, duplicate ? label + " (" + (i + 1) + ")" : label);
-    })) : null,
-    h("span", { style: { opacity: 0.75 } }, "Switching changes the host login. Running sessions may keep their current account."),
-    h("details", null, h("summary", { style: { cursor: "pointer" } }, "Connect another account"),
-      "Use /connect in OpenCode on this host, sign in with OAuth, then refresh usage here."),
+  var error = data.error || data.switchError;
+  if (data.pending) return inPanel ? null : h("div", { role: "status" }, "Refreshing account…");
+  var alert = error ? h("div", { role: "alert", style: { fontSize: "12px" } }, error) : null;
+  if (data.error || accounts.length < 2) return alert;
+
+  var select = h("select", {
+    "aria-label": "Shared OpenCode account", value: data.active || "", disabled: !!disabled,
+    className: inPanel ? undefined : "provider-settings-control",
+    style: inPanel ? { width: "100%", minWidth: 0, minHeight: "34px", color: "inherit", background: "var(--background)", border: "1px solid var(--border)", borderRadius: "6px", padding: "4px 8px" } : undefined,
+    onChange: function (event) { switchOpenCode(host, data, event.target.value); },
+  }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
+  accounts.map(function (account, i) {
+    var duplicate = accounts.some(function (a) { return a.id !== account.id && a.label === account.label; });
+    var label = account.label || "Account";
+    return h("option", { key: account.id, value: account.id }, duplicate ? label + " (" + (i + 1) + ")" : label);
+  }));
+  var field = h("div", { style: { minWidth: 0, marginTop: inPanel ? "8px" : 0 } },
+    h("label", { style: { display: "block", fontSize: inPanel ? "12px" : "13px", fontWeight: 600 } },
+      "Shared account", h("span", { className: inPanel ? undefined : "provider-settings-select", style: { display: "block", marginTop: "6px", fontWeight: 400 } }, select)),
+    h("p", { style: { fontSize: "12px", opacity: 0.7, lineHeight: 1.5, margin: "6px 0 0" } },
+      inPanel ? "Changes the login for everyone on this host." : "Applies immediately. Running sessions may keep their previous account."),
   );
+  if (!inPanel) return h("div", { style: { minWidth: 0 } }, field, alert);
+  return h("div", { style: { fontSize: "12px" } },
+    alert,
+    h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
 }
 
 function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
@@ -878,7 +885,6 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
         p.plan ? h("span", { style: { fontSize: "11.5px", opacity: 0.55, textAlign: "right", whiteSpace: "nowrap" } }, p.plan) : null,
       ),
       cursorTeamLabel(h, p),
-      p.provider === "opencodego" ? openCodePicker(host, accounts, loading) : null,
     ),
     windows.length || p.antigravity_quota_groups || p.provider === "cursor"
       ? h(
@@ -902,6 +908,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
           p.detail_extra ? h("div", { style: { fontSize: "10.5px", opacity: 0.45, fontVariantNumeric: "tabular-nums" } }, p.detail_extra) : null,
         )
       : null,
+    p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
@@ -1913,7 +1920,7 @@ var SETTINGS_FIELDS = {
   augment_email: { label: "Account email", type: "email", hint: "Your Augment organization email." },
   augment_monthly_budget: { label: "Monthly budget", type: "number", min: 0, hint: "Leave empty to use the budget reported by Augment." },
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
-  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["v2_oauth", "OpenCode v2 OAuth (shared switching)"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "v2 OAuth lets all authenticated Kandev users view and switch the shared account. Enable only on trusted hosts. Use auth.json for OpenCode v1." },
+  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["v2_oauth", "OpenCode v2 OAuth"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "With v2 OAuth, all authenticated Kandev users can view and switch saved accounts. Enable only on trusted hosts." },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
@@ -2536,9 +2543,10 @@ function makeSettingsStatus(host) {
               h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" } },
                 h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("enabled:" + id, event.target.checked); } }), "Show usage"),
               settingsProviderDetails(host, provider, enabled ? usage : null, enabled ? failure : null, connection, enabled && state.loading, providerData, translation),
-              id === "opencodego" ? openCodePicker(host, providerData.opencode_accounts, busy || state.loading) : null,
               id === "cursor" ? h(CursorTeamSettings, { disabled: busy, onSaved: function () { fetchProviders({ restart: true }); } }) : null,
-              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle }, (PROVIDER_SETTING_FIELDS[id] || []).map(field)) : null,
+              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle },
+                PROVIDER_SETTING_FIELDS[id].map(field),
+                id === "opencodego" ? openCodePicker(host, providerData.opencode_accounts, busy || state.loading) : null) : null,
             ),
           ));
         }),

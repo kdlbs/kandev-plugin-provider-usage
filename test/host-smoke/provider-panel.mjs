@@ -70,7 +70,7 @@ try {
         ];
         return route.fulfill({ json: {}, headers: { "Access-Control-Allow-Origin": "*" } });
       }
-      const body = endpoint === "config" ? {config:{copilot_monthly_credits:25000,display_status_bar_mode:"both",display_tab_percentage:"off"}} : data;
+      const body = endpoint === "config" ? {config:{opencodego_login:"v2_oauth",copilot_monthly_credits:25000,display_status_bar_mode:"both",display_tab_percentage:"off"}} : data;
       await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":"*"},body:JSON.stringify(body)});
     });
     await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -205,19 +205,45 @@ try {
     await expect(percentTab.locator("svg")).toBeVisible();
     await percentTab.click();
     const account = page.getByLabel("Shared OpenCode account");
+    const panel = page.locator("[data-provider-usage-panel] article");
+    const advanced = panel.getByText("Advanced", { exact: true });
+    const capture = (name, element = panel) => element.screenshot({
+      path: path.join(output, (phone ? "phone-" : "desktop-") + name + ".png"),
+    });
+    await expect(account).toBeHidden();
+    await advanced.click();
+    await expect(account).toBeVisible();
     await expect(account).toHaveValue("fixture-a");
     await account.selectOption("fixture-b");
-    await expect(account).toHaveValue("fixture-b");
     await expect(trigger).toHaveText("48%");
-    await page.locator("[data-provider-usage-panel] article").screenshot({
-      path: path.join(output, phone ? "phone-opencode.png" : "desktop-opencode.png"),
-    });
+    await expect(account).toHaveValue("fixture-b");
+    if (await account.isVisible()) await advanced.click();
+    await capture("opencode-collapsed");
+    await advanced.click();
+    await expect(account).toBeVisible();
+    await capture("opencode");
+    const both = data.opencode_accounts;
+    data.opencode_accounts = { active: "fixture-b", accounts: [both.accounts[1]] };
+    await refresh.click();
+    await expect(advanced).toHaveCount(0);
+    await expect(account).toHaveCount(0);
+    await capture("opencode-single");
+    data.opencode_accounts = both;
+    await page.evaluate(() => window.renderView("plugin-settings"));
+    const openCodeSettings = page.locator('[data-provider-settings="opencodego"]');
+    await openCodeSettings.locator(":scope > summary").click();
+    await expect(account).toBeVisible();
+    await expect(account).toHaveValue("fixture-b");
+    await capture("opencode-settings", openCodeSettings);
+    data.opencode_accounts = { active: "fixture-b", accounts: [both.accounts[1]] };
+    await page.getByRole("button", {name:"Refresh usage",exact:true}).click();
+    await expect(account).toHaveCount(0);
     delete data.opencode_accounts;
     data.tab_percentage = false;
     data.providers = providers;
-    await refresh.click();
+    await page.evaluate(phone => window.renderView("main-top-bar", phone ? {presentation:"mobile"} : {}), phone);
+    if (phone) await trigger.tap(); else await trigger.focus();
     await copilotTab.click();
-
     await page.evaluate(() => window.renderView("plugin-settings"));
     await page.locator('#provider-usage-settings[data-ready="true"]').waitFor();
     const refreshInterval = page.getByLabel("Refresh every (minutes)", {exact:true});
