@@ -327,6 +327,8 @@ executors with separate stores are outside its scope.
    The change takes effect on selection. Choosing another saved login switches
    back. To disable switching, restore **Automatic** and save.
 
+![Shared OpenCode account selector with sample subscription limits](docs/screenshots/opencode-oauth.png)
+
 The plugin reads account metadata from the local v2 credential table in read-only
 mode. It uses `opencode auth switch opencode <credential-id> --standalone` for
 activation, checks the active ID and refreshes the subscription quota. Account

@@ -1242,3 +1242,32 @@ test("OpenCode settings reconcile rejected switches without optimistic activatio
   assert.equal(account(updated).props.value, "a");
   app.unmount();
 });
+
+for (const fails of [false, true]) {
+  test(`shared account switch during CodexBar update preserves ${fails ? "failure" : "success"} cleanup`, async () => {
+    const app = mount("plugin-settings");
+    const report = { ...openCodeReport, codexbar: { installed: true, source: "download" } };
+    const tree = await loadSettings(app, report, { opencodego_login: "v2_oauth" });
+    const update = t => nodes(t, n => n.type === "button" && text(n) === "Update CodexBar")[0];
+    const account = t => nodes(t, n => n.props["aria-label"] === "Shared OpenCode account")[0];
+    // Invoke the shared picker handler as another mounted view would while
+    // Settings has disabled its own controls.
+    const switchAccount = account(tree).props.onChange;
+    update(tree).props.onClick();
+    const pendingUpdate = app.requests.at(-1);
+    assert.equal(pendingUpdate.url, "webhooks/update");
+    switchAccount({ target: { value: "b" } });
+    app.requests.at(-1).resolve({}); await flush();
+    assert.match(text(app.render()), /Updating/);
+    if (fails) pendingUpdate.reject(new Error("offline"));
+    else pendingUpdate.resolve({ codexbar: report.codexbar, message: "Update complete" });
+    await flush();
+    assert.match(text(app.render()), fails ? /offline/ : /Update complete/);
+    assert.equal(update(app.render()).props.disabled, false);
+    assert.equal(app.requests.at(-1).url, "webhooks/providers");
+    app.requests.at(-1).resolve({ ...report, opencode_accounts: { ...report.opencode_accounts, active: "b" } });
+    await flush();
+    assert.equal(account(app.render()).props.value, "b");
+    app.unmount();
+  });
+}

@@ -63,7 +63,11 @@ try {
       if (endpoint === "webhooks/opencode-account" && route.request().method() === "POST") {
         assert.deepEqual(route.request().postDataJSON(), { active: "fixture-a", id: "fixture-b" });
         data.opencode_accounts.active = "fixture-b";
-        data.providers.find(p => p.provider === "opencodego").windows[0].utilization_pct = 12;
+        data.providers.find(p => p.provider === "opencodego").windows = [
+          { label: "5-hour", utilization_pct: 12 },
+          { label: "Weekly", utilization_pct: 34 },
+          { label: "Monthly", utilization_pct: 48 },
+        ];
         return route.fulfill({ json: {}, headers: { "Access-Control-Allow-Origin": "*" } });
       }
       const body = endpoint === "config" ? {config:{copilot_monthly_credits:25000,display_status_bar_mode:"both",display_tab_percentage:"off"}} : data;
@@ -204,7 +208,10 @@ try {
     await expect(account).toHaveValue("fixture-a");
     await account.selectOption("fixture-b");
     await expect(account).toHaveValue("fixture-b");
-    await expect(trigger).toHaveText("12%");
+    await expect(trigger).toHaveText("48%");
+    await page.locator("[data-provider-usage-panel] article").screenshot({
+      path: path.join(output, phone ? "phone-opencode.png" : "desktop-opencode.png"),
+    });
     delete data.opencode_accounts;
     data.tab_percentage = false;
     data.providers = providers;

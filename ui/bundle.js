@@ -2289,7 +2289,9 @@ function makeSettingsStatus(host) {
     var updateState = updateHook[0], setUpdateState = updateHook[1];
     var updating = React.useRef(false);
     var mounted = React.useRef(true);
-    var requestGeneration = React.useRef(0);
+    var usageGeneration = React.useRef(0);
+    var updateGeneration = React.useRef(0);
+    var pendingAccountRefresh = React.useRef(null);
     var providerRequest = React.useRef(null);
     var discoveryHook = React.useState({ loading: true, data: null, error: null });
     var discovery = discoveryHook[0], setDiscovery = discoveryHook[1];
@@ -2350,7 +2352,7 @@ function makeSettingsStatus(host) {
       saving.current = true;
       // Config saves restart the plugin. Release this page's usage request
       // first so the host does not wait for a slow provider before restarting.
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
       setState(function (s) { return Object.assign({}, s, { loading: false }); });
@@ -2381,6 +2383,7 @@ function makeSettingsStatus(host) {
         if (!mounted.current || generation !== configGeneration.current) return;
         saving.current = false;
         setSaveState({ loading: false, error: err.message || String(err), message: null });
+        if (pendingAccountRefresh.current) fetchProviders();
       });
     }
 
@@ -2389,11 +2392,18 @@ function makeSettingsStatus(host) {
     function fetchProviders(opts) {
       opts = opts || {};
       if (!mounted.current || updating.current || saving.current) return;
-      if (switchingOpenCode || (providerRequest.current && !opts.restart)) return;
+      if (switchingOpenCode) return;
+      // A shared switch can finish while a save or CLI update blocks reads.
+      // Let the first read after that operation reconcile the account.
+      if (pendingAccountRefresh.current) {
+        opts = pendingAccountRefresh.current;
+        pendingAccountRefresh.current = null;
+      }
+      if (providerRequest.current && !opts.restart) return;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       var controller = typeof AbortController === "function" ? new AbortController() : null;
       providerRequest.current = controller || {};
-      var generation = ++requestGeneration.current;
+      var generation = ++usageGeneration.current;
       setState(function (s) { return { loading: true, data: s.data, error: null }; });
       host.api
         .fetch("webhooks/providers" + (opts.backendRefresh ? "?refresh=1" : ""), controller ? { signal: controller.signal } : undefined)
@@ -2402,13 +2412,13 @@ function makeSettingsStatus(host) {
           return data;
         }); })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
           if (opts.switchError && data.opencode_accounts) data.opencode_accounts.switchError = opts.switchError;
           setState({ loading: false, data: data, error: null });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
           setState(function (s) { return { loading: false, data: s.data, error: String(err && err.message ? err.message : err) }; });
         });
@@ -2417,10 +2427,10 @@ function makeSettingsStatus(host) {
     function updateCodexbar() {
       if (!mounted.current || updating.current || saving.current) return;
       updating.current = true;
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
-      var generation = requestGeneration.current;
+      var generation = ++updateGeneration.current;
       setUpdateState({ loading: true, error: null, message: null });
       host.api.fetch("webhooks/update", { method: "POST" })
         .then(function (r) {
@@ -2430,7 +2440,7 @@ function makeSettingsStatus(host) {
           });
         })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) {
             return { loading: false, error: null, data: Object.assign({}, s.data, { codexbar: data.codexbar }) };
@@ -2439,10 +2449,11 @@ function makeSettingsStatus(host) {
           fetchProviders({ silent: true });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) { return Object.assign({}, s, { loading: false }); });
           setUpdateState({ loading: false, error: String(err && err.message ? err.message : err), message: null });
+          if (pendingAccountRefresh.current) fetchProviders();
         });
     }
 
@@ -2455,7 +2466,8 @@ function makeSettingsStatus(host) {
       loadDiscovery();
       return function () {
         mounted.current = false;
-        requestGeneration.current++;
+        usageGeneration.current++;
+        updateGeneration.current++;
         configGeneration.current++;
         discoveryGeneration.current++;
         if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
@@ -2463,8 +2475,9 @@ function makeSettingsStatus(host) {
       };
     }, []);
 
-    useOpenCodeUpdates(React, setState, function () { requestGeneration.current++; }, function (error) {
-      fetchProviders({ restart: true, backendRefresh: !!error, switchError: error });
+    useOpenCodeUpdates(React, setState, function () { usageGeneration.current++; }, function (error) {
+      pendingAccountRefresh.current = { restart: true, backendRefresh: !!error, switchError: error };
+      fetchProviders();
     });
 
     // Reflect the backend poller's updates (Augment consumption included) while
