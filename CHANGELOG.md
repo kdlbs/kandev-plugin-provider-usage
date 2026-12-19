@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0] - 2026-12-19
+
+### Changed
+
+- Switch OpenCode v2 OAuth accounts from Provider Usage (#53) (bfba6a7)
+
+
 ## [Unreleased]
 
 ### Added
