@@ -114,12 +114,15 @@ type plugin struct {
 	// never run codexbar concurrently.
 	pollMu           sync.Mutex
 	cursorSettingsMu sync.Mutex
+	openCodeMu       sync.Mutex
 
 	// mu guards the snapshot pointer, timestamp, and session fallback coordination.
 	mu                      sync.Mutex
 	snapshot                *AllProvidersReport
 	snapshotAt              time.Time
 	cursorSelectionRevision uint64
+	openCodeRevision        uint64
+	openCodeSwitching       bool
 	sessionFallbacks        map[string]*sessionFallback
 }
 
@@ -189,11 +192,21 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 	defer cancel()
 	for {
 		p.mu.Lock()
-		revision := p.cursorSelectionRevision
+		revision, openCodeRevision := p.cursorSelectionRevision, p.openCodeRevision
 		p.mu.Unlock()
 		cfg := p.config(runCtx)
 		mode, _ := cfg["display_tab_percentage"].(string)
+		var before *openCodeAccounts
+		if openCodeOAuth(cfg) {
+			before = readOpenCodeAccounts(runCtx)
+		}
 		report := p.collectProviders(runCtx, cfg)
+		if before != nil {
+			report.openCode = readOpenCodeAccounts(runCtx)
+			if before.Error != "" || before.Active == "" || before.Active != report.openCode.Active || report.openCode.Error != "" {
+				report.clearOpenCode()
+			}
+		}
 		p.mu.Lock()
 		var prior map[string]ProviderUsage
 		if p.snapshot != nil {
@@ -261,7 +274,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 			}
 			for _, unavailable := range report.Unavailable {
 				// A switch can leave the old account at its limit.
-				if unavailable.Provider == "opencodego" && useAuthJSON(cfg) {
+				if unavailable.Provider == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
 					continue
 				}
 				if unavailable.Provider == "cursor" && report.cursorVerificationFailed {
@@ -273,17 +286,28 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				}
 			}
 		}
-		if revision == p.cursorSelectionRevision {
+		cursorChanged := revision != p.cursorSelectionRevision
+		accountChanged := openCodeRevision != p.openCodeRevision
+		if !cursorChanged && !accountChanged {
+			if p.openCodeSwitching {
+				report.clearOpenCode()
+				report.openCode = nil
+			}
 			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			p.snapshot, p.snapshotAt = report, p.now()
 			p.mu.Unlock()
 			return report
 		}
 		p.mu.Unlock()
-		// A team was saved while this poll was in flight. Never publish its
-		// old Cursor totals; rebuild using the selection that is now stored.
+		// A selection changed mid-poll. Rebuild before publishing.
 		if runCtx.Err() != nil {
-			cursorUnavailable(report, errors.New("Cursor team changed. Refresh to load its usage."))
+			if accountChanged {
+				report.clearOpenCode()
+				report.openCode = nil
+			}
+			if cursorChanged {
+				cursorUnavailable(report, errors.New("Cursor team changed. Refresh to load its usage."))
+			}
 			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			return report
 		}
@@ -303,7 +327,7 @@ func (p *plugin) snapshotForRead(ctx context.Context, refresh bool) *AllProvider
 	if refresh {
 		return p.pollOnce(ctx, 0)
 	}
-	if snap, _ := p.currentSnapshot(); snap != nil {
+	if snap, at := p.currentSnapshot(); snap != nil && !at.IsZero() {
 		return snap
 	}
 	return p.pollOnce(ctx, cacheTTL)
@@ -319,6 +343,8 @@ func (p *plugin) HandleWebhook(ctx context.Context, req *pluginsdk.WebhookReques
 	switch req.WebhookKey {
 	case webhookKeyDiscovery:
 		return p.discoveryWebhook(ctx, req.Method), nil
+	case webhookOpenCodeAccount:
+		return p.switchOpenCode(ctx, req), nil
 	case webhookKeyCursorTeams:
 		return p.cursorTeamsWebhook(ctx, req.Method), nil
 	case webhookKeyCursorTeam:
@@ -515,6 +541,8 @@ type AllProvidersReport struct {
 	// A failed saved-team check must not resurrect an unverified Cursor value
 	// from an earlier poll. Ordinary provider failures may retain their cache.
 	cursorVerificationFailed bool
+	// Only exposed by the authenticated providers endpoint.
+	openCode *openCodeAccounts
 }
 
 func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
@@ -531,7 +559,8 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	report := struct {
 		*AllProvidersReport
 		Providers []providerWithBalance `json:"providers"`
-	}{AllProvidersReport: snapshot, Providers: providers}
+		OpenCode  *openCodeAccounts     `json:"opencode_accounts,omitempty"`
+	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode}
 	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 
@@ -942,7 +971,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: providersAll, Kind: hardProviderFailureKind(err), Message: err.Error()})
 		}
 		cfg := p.config(ctx)
-		if !useAuthJSON(cfg) {
+		if !useAuthJSON(cfg) && !openCodeOAuth(cfg) {
 			return entries
 		}
 		// Replace the sweep's automatic selection with a scoped API read.

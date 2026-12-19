@@ -279,6 +279,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_command`          | Explicit codexbar command. Empty = auto-detect / auto-download.                                             |
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
+| `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
@@ -309,6 +310,40 @@ blank pill explains itself without a trip to Settings.
 
 ### Switching OpenCode Go accounts
 
+#### OpenCode v2 OAuth
+
+**Enable switching only on a trusted installation.** Every authenticated Kandev
+user can see saved OAuth labels and change the active login when this option is
+enabled. The selection applies to the host account store, including other clients
+that share it. Running sessions may keep their previous credentials. Remote
+executors with separate stores are outside its scope.
+
+1. Connect each subscription once with `/connect` in OpenCode on the plugin
+   host. Use OAuth and give each account a distinct label. The plugin host needs
+   the v2 `opencode` executable on PATH and access to the same database as CodexBar.
+2. In **Settings → Plugins → Provider Usage → OpenCode**, enable **Show usage**,
+   set **Login source** to **OpenCode v2 OAuth** and save.
+3. With two or more saved OAuth accounts, choose **Shared account** beside
+   **Login source** in settings or expand **Advanced** below the quota bars
+   in the top bar. With fewer accounts, both views hide the selector.
+   The change takes effect on selection. Choosing another saved login switches
+   back. To disable switching, restore **Automatic** and save.
+
+![Shared OpenCode account selector with sample subscription limits](docs/screenshots/opencode-oauth.png)
+
+The plugin reads account metadata from the local v2 credential table in read-only
+mode. It uses `opencode auth switch opencode <credential-id> --standalone` for
+activation, checks the active ID and refreshes the subscription quota. Account
+IDs and labels appear only in the authenticated providers response. OpenCode
+retains the tokens. Adding or renewing logins still uses OpenCode.
+
+If quota is unavailable, click **Refresh**. Check for an expired OAuth session,
+a separate active `opencode-go` login, `OPENCODE_API_KEY`, or a CodexBar API key
+override. These can prevent the plugin from verifying the selected subscription.
+The plugin leaves the quota unavailable until it can verify a fresh reading.
+
+#### OpenCode v1 usage reporting
+
 If OpenCode v1 updates `~/.local/share/opencode/auth.json` while a v2 credential
 table still exists in SQLite, Automatic can report a different account. In the
 OpenCode provider settings, set **Login source** to **OpenCode Go (auth.json)**
@@ -317,8 +352,7 @@ then click **Refresh** or wait for the next poll.
 
 This mode uses CodexBar 0.83.0 API mode with database lookup isolated to an
 empty directory. It requires a CLI quota response and discards stale readings
-on failure. Remove separate CodexBar API key overrides. Switch back to Automatic
-when using OpenCode v2. This setting only affects usage reporting.
+on failure. Remove separate CodexBar API key overrides. The auth.json option only affects usage reporting.
 
 ### Copilot authorization
 
@@ -479,7 +513,7 @@ It does not assume that the account summary or RPC accepts a team query paramete
 
 ## Layout
 
-- `manifest.yaml` — usage, discovery, team-selection and CLI-maintenance
+- `manifest.yaml` — usage, discovery, account and team selection, and CLI maintenance
   webhooks, the UI bundle, the `api_read: ["sessions"]` capability (to resolve
   the current session's agent → provider server-side), persistent plugin state
   for the selected Cursor team, and the validation/secret-masking schema.

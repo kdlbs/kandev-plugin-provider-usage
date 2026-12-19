@@ -103,6 +103,10 @@ webhooks:
     description: "Scan local provider connections without waiting for remote usage checks."
     method: "GET"
     access: authenticated
+  - key: "opencode-account"
+    description: "Switch the shared OpenCode v2 OAuth account when enabled."
+    method: "POST"
+    access: authenticated
   - key: "cursor-teams"
     description: "List the signed-in Cursor account's teams by name and the saved selection."
     method: "GET"
@@ -212,10 +216,10 @@ config_schema:
         (for example, claude,codex,cursor). "all" checks every provider.
     opencodego_login:
       type: string
-      enum: ["auto", "auth_json"]
+      enum: ["auto", "v2_oauth", "auth_json"]
       default: "auto"
       title: "OpenCode Go · Login source"
-      description: "Follow the OpenCode v1 login in auth.json when SQLite contains a different account."
+      description: "v2_oauth lets authenticated Kandev users view and switch the shared host OAuth login. Use only on trusted installations. auth_json follows OpenCode v1."
     disabled_providers:
       type: string
       title: "Usage · Disabled providers"

@@ -792,7 +792,92 @@ function codexCreditBalanceRow(h, usage, translation) {
   );
 }
 
-function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
+// The top bar, status bar and settings each own their own snapshot. Discard
+// pending responses in all three when the shared host login changes.
+var openCodeViews = new Set();
+var switchingOpenCode = false;
+
+function switchOpenCode(host, data, id) {
+  if (switchingOpenCode || !id || id === data.active) return;
+  switchingOpenCode = true;
+  openCodeViews.forEach(function (update) { update(true); });
+  host.api.fetch("webhooks/opencode-account", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: id, active: data.active || "" }),
+  }).then(function (response) {
+    return response.json().then(function (result) {
+      if (!response.ok || result.error) throw new Error(result.error || "Could not switch OpenCode accounts.");
+    });
+  }).then(function () { finish(""); }, function (error) { finish(error.message || "Refresh to verify the active account."); });
+
+  function finish(error) {
+    switchingOpenCode = false;
+    openCodeViews.forEach(function (update) { update(false, error); });
+  }
+}
+
+function useOpenCodeUpdates(React, setState, invalidate, reload) {
+  React.useEffect(function () {
+    function update(starting, error) {
+      invalidate();
+      setState(function (s) {
+        if (!s.data) return s;
+        var data = Object.assign({}, s.data, {
+          providers: (s.data.providers || []).filter(function (p) { return p.provider !== "opencodego"; }),
+          opencode_accounts: { pending: !error, error: error, accounts: [] },
+        });
+        return { data: data, loading: !error, error: null };
+      });
+      if (!starting) reload(error);
+    }
+    openCodeViews.add(update);
+    return function () { openCodeViews.delete(update); };
+  }, []);
+}
+
+function openCodePicker(host, data, disabled, inPanel) {
+  if (!data) return null;
+  var h = host.jsx, accounts = data.accounts || [];
+  var error = data.error || data.switchError;
+  if (data.pending) return inPanel ? null : h("div", { role: "status" }, "Refreshing account…");
+  var alert = error ? h("div", { role: "alert", style: { fontSize: "12px" } }, error) : null;
+  if (data.error || accounts.length < 2) return alert;
+
+  var select = h("select", {
+    "aria-label": "Shared OpenCode account", value: data.active || "", disabled: !!disabled,
+    className: inPanel ? undefined : "provider-settings-control",
+    style: inPanel ? {
+      appearance: "none", boxSizing: "border-box", width: "100%", minWidth: 0, minHeight: "34px",
+      color: "inherit", background: "var(--background)", border: "1px solid var(--border)",
+      borderRadius: "6px", padding: "4px 8px", paddingInlineEnd: "32px", textOverflow: "ellipsis",
+    } : undefined,
+    onChange: function (event) { switchOpenCode(host, data, event.target.value); },
+  }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
+  accounts.map(function (account, i) {
+    var duplicate = accounts.some(function (a) { return a.id !== account.id && a.label === account.label; });
+    var label = account.label || "Account";
+    return h("option", { key: account.id, value: account.id }, duplicate ? label + " (" + (i + 1) + ")" : label);
+  }));
+  var field = h("div", { style: { minWidth: 0, marginTop: inPanel ? "8px" : 0 } },
+    h("label", { style: { display: "block", fontSize: inPanel ? "12px" : "13px", fontWeight: 600 } },
+      "Shared account", h("span", {
+        className: inPanel ? undefined : "provider-settings-select",
+        style: { display: "block", position: "relative", marginTop: "6px", fontWeight: 400 },
+      }, select, inPanel ? h("span", { "aria-hidden": true, style: {
+        position: "absolute", top: "50%", insetInlineEnd: "14px", width: "8px", height: "8px",
+        boxSizing: "border-box", border: "solid var(--muted-foreground)", borderWidth: "0 1.5px 1.5px 0",
+        transform: "translateY(-75%) rotate(45deg)", pointerEvents: "none",
+      } }) : null)),
+    h("p", { style: { fontSize: "12px", opacity: 0.7, lineHeight: 1.5, margin: "6px 0 0" } },
+      inPanel ? "Changes the login for everyone on this host." : "Applies immediately. Running sessions may keep their previous account."),
+  );
+  if (!inPanel) return h("div", { style: { minWidth: 0 } }, field, alert);
+  return h("div", { style: { fontSize: "12px" } },
+    alert,
+    h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
+}
+
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
   var h = host.jsx;
   var windows = p.windows || [];
   var creditBalance = codexCreditBalanceRow(h, p, translation);
@@ -834,6 +919,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation) {
           p.detail_extra ? h("div", { style: { fontSize: "10.5px", opacity: 0.45, fontVariantNumeric: "tabular-nums" } }, p.detail_extra) : null,
         )
       : null,
+    p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
@@ -947,6 +1033,9 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
   if (!d) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7 } }, "Hover to load provider usage"));
 
   var providers = d.providers || [];
+  if (d.opencode_accounts && !providerByName(providers, "opencodego")) {
+    providers = providers.concat([{ provider: "opencodego", detail: d.opencode_accounts.pending ? "Checking quota…" : "Quota unavailable. Refresh to retry." }]);
+  }
   if (!providers.length) {
     var broken = d.codexbar && d.codexbar.installed === false;
     var msg = broken
@@ -976,7 +1065,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
       providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation),
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading),
     ),
   );
 }
@@ -1007,7 +1096,7 @@ function useUsageSnapshot(host, retryOnStartup) {
 
   function load(options) {
     options = options || {};
-    if (fetching.current && !options.refresh) return;
+    if (switchingOpenCode || (fetching.current && !options.refresh)) return;
     var request = ++generation.current;
     fetching.current = true;
     if (!options.silent) {
@@ -1021,6 +1110,7 @@ function useUsageSnapshot(host, retryOnStartup) {
       .then(function (data) {
         if (generation.current !== request) return;
         fetching.current = false;
+        if (options.switchError && data.opencode_accounts) data.opencode_accounts.switchError = options.switchError;
         setState({ loading: false, data: data, error: null });
       })
       .catch(function (error) {
@@ -1034,6 +1124,9 @@ function useUsageSnapshot(host, retryOnStartup) {
     load();
     return function () { generation.current++; fetching.current = false; };
   }, []);
+  useOpenCodeUpdates(React, setState, function () { generation.current++; fetching.current = false; }, function (error) {
+    load({ refresh: !!error, switchError: error });
+  });
   var delay = retryOnStartup ? statusRefreshDelay(state.data) : AUTO_REFRESH_MS;
   React.useEffect(function () {
     var timer = setInterval(function () { load({ silent: true }); }, delay);
@@ -1838,7 +1931,7 @@ var SETTINGS_FIELDS = {
   augment_email: { label: "Account email", type: "email", hint: "Your Augment organization email." },
   augment_monthly_budget: { label: "Monthly budget", type: "number", min: 0, hint: "Leave empty to use the budget reported by Augment." },
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
-  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "Choose auth.json if you switch accounts with OpenCode v1. Refresh after switching. Requires CodexBar 0.83.0 or later without a separate API key override." },
+  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["v2_oauth", "OpenCode v2 OAuth"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "With v2 OAuth, all authenticated Kandev users can view and switch saved accounts. Enable only on trusted hosts." },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
@@ -2214,7 +2307,9 @@ function makeSettingsStatus(host) {
     var updateState = updateHook[0], setUpdateState = updateHook[1];
     var updating = React.useRef(false);
     var mounted = React.useRef(true);
-    var requestGeneration = React.useRef(0);
+    var usageGeneration = React.useRef(0);
+    var updateGeneration = React.useRef(0);
+    var pendingAccountRefresh = React.useRef(null);
     var providerRequest = React.useRef(null);
     var discoveryHook = React.useState({ loading: true, data: null, error: null });
     var discovery = discoveryHook[0], setDiscovery = discoveryHook[1];
@@ -2275,7 +2370,7 @@ function makeSettingsStatus(host) {
       saving.current = true;
       // Config saves restart the plugin. Release this page's usage request
       // first so the host does not wait for a slow provider before restarting.
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
       setState(function (s) { return Object.assign({}, s, { loading: false }); });
@@ -2306,6 +2401,7 @@ function makeSettingsStatus(host) {
         if (!mounted.current || generation !== configGeneration.current) return;
         saving.current = false;
         setSaveState({ loading: false, error: err.message || String(err), message: null });
+        if (pendingAccountRefresh.current) fetchProviders();
       });
     }
 
@@ -2314,11 +2410,18 @@ function makeSettingsStatus(host) {
     function fetchProviders(opts) {
       opts = opts || {};
       if (!mounted.current || updating.current || saving.current) return;
+      if (switchingOpenCode) return;
+      // A shared switch can finish while a save or CLI update blocks reads.
+      // Let the first read after that operation reconcile the account.
+      if (pendingAccountRefresh.current) {
+        opts = pendingAccountRefresh.current;
+        pendingAccountRefresh.current = null;
+      }
       if (providerRequest.current && !opts.restart) return;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       var controller = typeof AbortController === "function" ? new AbortController() : null;
       providerRequest.current = controller || {};
-      var generation = ++requestGeneration.current;
+      var generation = ++usageGeneration.current;
       setState(function (s) { return { loading: true, data: s.data, error: null }; });
       host.api
         .fetch("webhooks/providers" + (opts.backendRefresh ? "?refresh=1" : ""), controller ? { signal: controller.signal } : undefined)
@@ -2327,12 +2430,13 @@ function makeSettingsStatus(host) {
           return data;
         }); })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
+          if (opts.switchError && data.opencode_accounts) data.opencode_accounts.switchError = opts.switchError;
           setState({ loading: false, data: data, error: null });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
           setState(function (s) { return { loading: false, data: s.data, error: String(err && err.message ? err.message : err) }; });
         });
@@ -2341,10 +2445,10 @@ function makeSettingsStatus(host) {
     function updateCodexbar() {
       if (!mounted.current || updating.current || saving.current) return;
       updating.current = true;
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
-      var generation = requestGeneration.current;
+      var generation = ++updateGeneration.current;
       setUpdateState({ loading: true, error: null, message: null });
       host.api.fetch("webhooks/update", { method: "POST" })
         .then(function (r) {
@@ -2354,7 +2458,7 @@ function makeSettingsStatus(host) {
           });
         })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) {
             return { loading: false, error: null, data: Object.assign({}, s.data, { codexbar: data.codexbar }) };
@@ -2363,10 +2467,11 @@ function makeSettingsStatus(host) {
           fetchProviders({ silent: true });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) { return Object.assign({}, s, { loading: false }); });
           setUpdateState({ loading: false, error: String(err && err.message ? err.message : err), message: null });
+          if (pendingAccountRefresh.current) fetchProviders();
         });
     }
 
@@ -2379,13 +2484,19 @@ function makeSettingsStatus(host) {
       loadDiscovery();
       return function () {
         mounted.current = false;
-        requestGeneration.current++;
+        usageGeneration.current++;
+        updateGeneration.current++;
         configGeneration.current++;
         discoveryGeneration.current++;
         if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
         providerRequest.current = null;
       };
     }, []);
+
+    useOpenCodeUpdates(React, setState, function () { usageGeneration.current++; }, function (error) {
+      pendingAccountRefresh.current = { restart: true, backendRefresh: !!error, switchError: error };
+      fetchProviders();
+    });
 
     // Reflect the backend poller's updates (Augment consumption included) while
     // the card stays open, by silently re-reading the warm snapshot.
@@ -2444,7 +2555,9 @@ function makeSettingsStatus(host) {
                 h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("enabled:" + id, event.target.checked); } }), "Show usage"),
               settingsProviderDetails(host, provider, enabled ? usage : null, enabled ? failure : null, connection, enabled && state.loading, providerData, translation),
               id === "cursor" ? h(CursorTeamSettings, { disabled: busy, onSaved: function () { fetchProviders({ restart: true }); } }) : null,
-              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle }, (PROVIDER_SETTING_FIELDS[id] || []).map(field)) : null,
+              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle },
+                PROVIDER_SETTING_FIELDS[id].map(field),
+                id === "opencodego" ? openCodePicker(host, providerData.opencode_accounts, busy || state.loading) : null) : null,
             ),
           ));
         }),
