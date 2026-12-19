@@ -846,7 +846,11 @@ function openCodePicker(host, data, disabled, inPanel) {
   var select = h("select", {
     "aria-label": "Shared OpenCode account", value: data.active || "", disabled: !!disabled,
     className: inPanel ? undefined : "provider-settings-control",
-    style: inPanel ? { width: "100%", minWidth: 0, minHeight: "34px", color: "inherit", background: "var(--background)", border: "1px solid var(--border)", borderRadius: "6px", padding: "4px 8px" } : undefined,
+    style: inPanel ? {
+      appearance: "none", boxSizing: "border-box", width: "100%", minWidth: 0, minHeight: "34px",
+      color: "inherit", background: "var(--background)", border: "1px solid var(--border)",
+      borderRadius: "6px", padding: "4px 8px", paddingInlineEnd: "32px", textOverflow: "ellipsis",
+    } : undefined,
     onChange: function (event) { switchOpenCode(host, data, event.target.value); },
   }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
   accounts.map(function (account, i) {
@@ -856,7 +860,14 @@ function openCodePicker(host, data, disabled, inPanel) {
   }));
   var field = h("div", { style: { minWidth: 0, marginTop: inPanel ? "8px" : 0 } },
     h("label", { style: { display: "block", fontSize: inPanel ? "12px" : "13px", fontWeight: 600 } },
-      "Shared account", h("span", { className: inPanel ? undefined : "provider-settings-select", style: { display: "block", marginTop: "6px", fontWeight: 400 } }, select)),
+      "Shared account", h("span", {
+        className: inPanel ? undefined : "provider-settings-select",
+        style: { display: "block", position: "relative", marginTop: "6px", fontWeight: 400 },
+      }, select, inPanel ? h("span", { "aria-hidden": true, style: {
+        position: "absolute", top: "50%", insetInlineEnd: "14px", width: "8px", height: "8px",
+        boxSizing: "border-box", border: "solid var(--muted-foreground)", borderWidth: "0 1.5px 1.5px 0",
+        transform: "translateY(-75%) rotate(45deg)", pointerEvents: "none",
+      } }) : null)),
     h("p", { style: { fontSize: "12px", opacity: 0.7, lineHeight: 1.5, margin: "6px 0 0" } },
       inPanel ? "Changes the login for everyone on this host." : "Applies immediately. Running sessions may keep their previous account."),
   );

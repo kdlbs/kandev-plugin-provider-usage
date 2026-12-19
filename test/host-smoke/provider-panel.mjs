@@ -214,6 +214,11 @@ try {
     await advanced.click();
     await expect(account).toBeVisible();
     await expect(account).toHaveValue("fixture-a");
+    await expect(account).toHaveCSS("appearance", "none");
+    await expect(account).toHaveCSS("padding-inline-end", "32px");
+    const accountArrow = account.locator("+ span");
+    await expect(accountArrow).toHaveCSS("inset-inline-end", "14px");
+    await expect(accountArrow).toHaveCSS("pointer-events", "none");
     await account.selectOption("fixture-b");
     await expect(trigger).toHaveText("48%");
     await expect(account).toHaveValue("fixture-b");
