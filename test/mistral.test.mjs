@@ -96,7 +96,7 @@ test("billing failure renders Unavailable, distinct from sign-in states", () => 
   assert.equal(connection.tone, "warning");
 });
 
-test("scoped windows carry a visible separate-allowance marker", () => {
+test("mistral scoped windows carry a visible separate-allowance marker", () => {
   const tree = helpers.cleanWindow(
     h,
     { label: "API", utilization_pct: 10, scoped: true, detail: "10.00 of 100.00 EUR · PAYG on" },
@@ -104,8 +104,22 @@ test("scoped windows carry a visible separate-allowance marker", () => {
     90,
     "",
     false,
+    true,
   );
   assert.match(textOf(tree), /separate allowance/i);
+});
+
+test("scoped windows without the mistral marker flag carry no note", () => {
+  const tree = helpers.cleanWindow(
+    h,
+    { label: "Team", utilization_pct: 10, scoped: true },
+    70,
+    90,
+    "",
+    false,
+    false,
+  );
+  assert.doesNotMatch(textOf(tree), /separate allowance/i);
 });
 
 test("unscoped windows carry no separate-allowance marker", () => {
