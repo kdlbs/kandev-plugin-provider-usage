@@ -1,7 +1,7 @@
 ---
 id: "03-ui-previews"
 title: "UI settings, labels, connection states, and previews"
-status: pending
+status: implemented
 wave: 3
 depends_on: ["02-plugin-integration"]
 plan: "plan.md"
