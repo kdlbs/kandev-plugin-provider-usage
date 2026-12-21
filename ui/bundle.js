@@ -187,6 +187,7 @@ var PROVIDER_LABELS = {
   opencodego: "OpenCode",
   amp: "Amp",
   augment: "Augment",
+  mistral: "Mistral Vibe",
 };
 
 function providerLabel(id) {
@@ -207,6 +208,7 @@ var PROVIDER_ICON = {
   cursor: { mono: "Cu", bg: "#111827" },
   devin: { mono: "Dv", bg: "#3765e6" },
   augment: { mono: "Au", bg: "#6152d9" },
+  mistral: { mono: "Mv", bg: "#fa500f" },
   amp: { mono: "Am", bg: "#8b5cf6" },
 };
 
@@ -438,6 +440,7 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
     ),
     w.detail ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
     pace ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, pace) : null,
+    w.scoped ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)", opacity: 0.8 } }, "Scoped to a separate allowance") : null,
   );
 }
 
@@ -2129,6 +2132,7 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
       label: signIn ? "Sign-in needed" : "Unavailable", tone: "warning",
       summary: signIn ? "Check your " + name + " sign-in" : "Usage could not be read",
       hint: id === "augment" ? "Check the Analytics token and account email below, then refresh usage." :
+        id === "mistral" ? "Sign in with `vibe login` on the machine running Kandev — this plugin reuses that login read-only. Then refresh usage." :
         id === "cursor" ? "Check Connection details below. For encrypted Desktop sessions on macOS, use Desktop Safe Storage or Session cookie. Agent CLI Keychain applies only to agent login. Then reload teams and refresh usage." :
         signIn ? "Check your " + name + " sign-in on the machine running Kandev, then refresh usage. CodexBar diagnostics and updates are in Shared settings → Advanced." :
         "Refresh usage to retry. Check Connection details for service, network, or source errors. CodexBar diagnostics and updates are in Shared settings → Advanced.",
