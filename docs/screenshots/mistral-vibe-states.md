@@ -12,6 +12,11 @@ Fixture reading: plan `vibe-pro`, Vibe Code window 15.00 of 40.00 EUR (37.5%,
 resets 2027-01-01, PAYG off), scoped API window 10.00 of 100.00 EUR (10%,
 resets 2027-01-01, PAYG on).
 
+Rendering notes: reset lines render as a relative countdown from `reset_at`
+(`fmtReset`: "resets in Xd Yh"), so the digits depend on render time; the
+window label is the plain label ("API") and the scoped marker is the separate
+"Scoped to a separate allowance" note line, rendered for Mistral windows only.
+
 ## Connected — desktop
 
 ```
@@ -21,10 +26,10 @@ Provider usage                                          [Refresh usage]
        billing · Updated just now
        Vibe Code                                   37% used
        ██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░
-       15.00 of 40.00 EUR · PAYG off        resets Jan 1, 2027
-       API  (scoped)                        10% used
+       15.00 of 40.00 EUR · PAYG off        resets in 10d 4h
+       API                                 10% used
        ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-       10.00 of 100.00 EUR · PAYG on       resets Jan 1, 2027
+       10.00 of 100.00 EUR · PAYG on       resets in 10d 4h
        Scoped to a separate allowance
 ```
 
@@ -39,12 +44,12 @@ Provider usage                              [Refresh]
   Vibe Code                            37% used
   ██████████████░░░░░░░░░░░░░░░░░░░░░
   15.00 of 40.00 EUR · PAYG off
-  resets Jan 1, 2027
+  resets in 10d 4h
 
-  API (scoped)                         10% used
+  API                                  10% used
   ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
   10.00 of 100.00 EUR · PAYG on
-  resets Jan 1, 2027
+  resets in 10d 4h
   Scoped to a separate allowance
 ```
 
