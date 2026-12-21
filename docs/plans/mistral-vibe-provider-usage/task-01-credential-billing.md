@@ -1,7 +1,7 @@
 ---
 id: "01-credential-billing"
 title: "Read-only credential resolver and Mistral billing adapter"
-status: pending
+status: implemented
 wave: 1
 depends_on: []
 plan: "plan.md"
