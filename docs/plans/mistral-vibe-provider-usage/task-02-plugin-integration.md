@@ -1,7 +1,7 @@
 ---
 id: "02-plugin-integration"
 title: "Plugin, discovery, codexbar exclusion, and agent-tool projection"
-status: pending
+status: implemented
 wave: 2
 depends_on: ["01-credential-billing"]
 plan: "plan.md"

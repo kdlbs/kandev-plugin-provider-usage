@@ -77,8 +77,8 @@ schema addition updates `manifest.yaml` and its tests together.
 ## Work orders
 
 - [x] [Task 01: Read-only credential resolver and Mistral billing adapter](task-01-credential-billing.md)
-- [ ] [Task 02: Plugin, discovery, codexbar exclusion, and agent-tool projection](task-02-plugin-integration.md)
-- [ ] [Task 03: UI settings, labels, connection states, and previews](task-03-ui-previews.md)
+- [x] [Task 02: Plugin, discovery, codexbar exclusion, and agent-tool projection](task-02-plugin-integration.md)
+- [x] [Task 03: UI settings, labels, connection states, and previews](task-03-ui-previews.md)
 
 ## Verification
 
