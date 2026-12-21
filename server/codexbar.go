@@ -287,6 +287,7 @@ var providerMatches = []providerMatch{
 	{"opencodego", []string{"opencode", "opencodego"}},
 	{"augment", []string{"augment", "auggie"}},
 	{"amp", []string{"amp"}},
+	{"mistral", []string{"mistral", "vibe"}},
 }
 
 // registryProviders maps Kandev's built-in agents to the provider whose account

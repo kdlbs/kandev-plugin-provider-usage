@@ -48,6 +48,10 @@ func TestProviderForSession(t *testing.T) {
 		{"opencodego by display", pluginsdk.Session{AgentDisplayName: "OpenCode Go"}, "opencodego"},
 		{"unknown", pluginsdk.Session{AgentDisplayName: "Mystery"}, ""},
 		{"empty", pluginsdk.Session{}, ""},
+		{"mistral by display", pluginsdk.Session{AgentDisplayName: "Mistral 5 Flash (Preview)"}, "mistral"},
+		{"mistral by profile", pluginsdk.Session{AgentProfileName: "mistral-5-0-flash"}, "mistral"},
+		{"mistral by model", pluginsdk.Session{Model: "mistral-5-0-flash"}, "mistral"},
+		{"mistral vibe display", pluginsdk.Session{AgentDisplayName: "Mistral Vibe"}, "mistral"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
