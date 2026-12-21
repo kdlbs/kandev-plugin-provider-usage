@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,8 +60,9 @@ const (
 )
 
 var (
-	errMistralKeyringNotFound    = errors.New("mistral: keyring entry not found")
-	errMistralKeyringUnsupported = errors.New("mistral: keyring unsupported on this platform")
+	errMistralKeyringNotFound      = errors.New("mistral: keyring entry not found")
+	errMistralKeyringUnconsultable = errors.New("mistral: keyring store unconsultable")
+	errMistralKeyringUnsupported   = errors.New("mistral: keyring unsupported on this platform")
 )
 
 // mistralCredential is the resolved login. token and headers are transient:
@@ -107,7 +109,7 @@ func (r *mistralResolver) resolve() mistralCredential {
 		return cred
 	}
 
-	if cred, state := r.resolveOIDC(); state == mistralCredReady || state == mistralCredReauth {
+	if cred := r.resolveOIDC(); cred.state == mistralCredReady || cred.state == mistralCredReauth {
 		return cred
 	}
 
@@ -151,8 +153,9 @@ func (r *mistralResolver) resolveDotEnv() (mistralCredential, bool) {
 }
 
 // mistralOIDCEntry is the cli-oidc:v1:tokens keyring payload. The exact shape
-// is owned by the core login contract; the resolver reads it defensively and
-// treats anything unparseable as absent.
+// is owned by the core login contract; the resolver reads it defensively:
+// unparseable JSON or a missing token means no entry, while an unparseable
+// expiry means the login must be re-established.
 type mistralOIDCEntry struct {
 	AccessToken string            `json:"access_token"`
 	ExpiresAt   string            `json:"expires_at"`
@@ -160,29 +163,32 @@ type mistralOIDCEntry struct {
 }
 
 // resolveOIDC returns the OIDC credential when unexpired, a reauth state when
-// expired, and (zero, setup) when no usable entry exists.
-func (r *mistralResolver) resolveOIDC() (mistralCredential, mistralCredState) {
+// expired or when the expiry cannot be parsed, and a setup state when no
+// usable entry exists.
+func (r *mistralResolver) resolveOIDC() mistralCredential {
 	raw, err := r.keyring(mistralOIDCService, mistralOIDCAccount)
 	if err != nil || strings.TrimSpace(raw) == "" {
-		return mistralCredential{}, mistralCredSetup
+		return mistralCredential{state: mistralCredSetup}
 	}
 	var entry mistralOIDCEntry
 	if err := json.Unmarshal([]byte(raw), &entry); err != nil || entry.AccessToken == "" {
-		return mistralCredential{}, mistralCredSetup
+		return mistralCredential{state: mistralCredSetup}
 	}
 	expires, err := time.Parse(time.RFC3339, entry.ExpiresAt)
 	if err != nil {
-		return mistralCredential{}, mistralCredSetup
+		// The entry exists with a token but its validity cannot be proven:
+		// the login needs to be re-established, not set up from scratch.
+		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}
 	}
 	if !expires.After(r.now()) {
-		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}, mistralCredReauth
+		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}
 	}
 	return mistralCredential{
 		kind:    mistralCredOIDC,
 		state:   mistralCredReady,
 		token:   entry.AccessToken,
 		headers: entry.Headers,
-	}, mistralCredReady
+	}
 }
 
 // --- billing adapter ------------------------------------------------------------
@@ -345,19 +351,29 @@ func defaultMistralResolver() *mistralResolver {
 func secretToolLookup(service, account string) (string, error) {
 	out, err := exec.Command("secret-tool", "lookup", "service", service, "account", account).Output()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			// secret-tool exits nonzero when the entry does not exist or the
-			// collection is locked; both mean this source cannot answer.
-			return "", errMistralKeyringNotFound
-		}
-		return "", errMistralKeyringUnsupported
+		return "", classifySecretToolError(err)
 	}
 	v := strings.TrimSpace(string(out))
 	if v == "" {
 		return "", errMistralKeyringNotFound
 	}
 	return v, nil
+}
+
+// classifySecretToolError maps a secret-tool failure to a keyring error. A
+// nonzero exit with no stderr message means the entry does not exist; a
+// nonzero exit that reports on stderr (locked collection, unreachable
+// SecretService) means the store itself could not be consulted; any other
+// failure (missing binary) means the platform has no SecretService support.
+func classifySecretToolError(err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if len(bytes.TrimSpace(exitErr.Stderr)) == 0 {
+			return errMistralKeyringNotFound
+		}
+		return errMistralKeyringUnconsultable
+	}
+	return errMistralKeyringUnsupported
 }
 
 // realJSONGet is the production jsonGetter: bounded timeout, no redirects.

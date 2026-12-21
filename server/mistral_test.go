@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -324,4 +325,39 @@ func TestMistralBilling_NeverLeaksCredential(t *testing.T) {
 		require.NotContains(t, w.Detail, mistralTestToken)
 		require.NotContains(t, w.Label, mistralTestToken)
 	}
+}
+
+// --- RED: secret-tool failure classification ------------------------------------
+
+func TestClassifySecretToolError_SilentExitIsNotFound(t *testing.T) {
+	err := classifySecretToolError(&exec.ExitError{})
+	require.ErrorIs(t, err, errMistralKeyringNotFound)
+}
+
+func TestClassifySecretToolError_StderrMessageIsUnconsultable(t *testing.T) {
+	err := classifySecretToolError(&exec.ExitError{Stderr: []byte("Cannot autolaunch D-Bus without X11 $DISPLAY")})
+	require.ErrorIs(t, err, errMistralKeyringUnconsultable)
+}
+
+func TestClassifySecretToolError_MissingBinaryIsUnsupported(t *testing.T) {
+	err := classifySecretToolError(&exec.Error{Name: "secret-tool", Err: exec.ErrNotFound})
+	require.ErrorIs(t, err, errMistralKeyringUnsupported)
+}
+
+func TestMistralResolver_UnconsultableKeyringIsUnavailable(t *testing.T) {
+	kr := &fakeKeyring{err: errMistralKeyringUnconsultable}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredUnavailable, cred.state)
+	require.Empty(t, cred.token)
+}
+
+func TestMistralResolver_UnparseableOIDCExpiryRequiresReauth(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"access_token":"oidc-token","expires_at":"not-a-date"}`,
+	}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReauth, cred.state)
+	require.Empty(t, cred.token)
 }
