@@ -97,13 +97,15 @@ type plugin struct {
 	pluginsdk.UnimplementedPlugin
 
 	// Seams injected for tests; production values set in newPlugin.
-	run           runner
-	lookPath      func(string) (string, error)
-	now           func() time.Time
-	dl            *downloader
-	httpPost      jsonPoster // Augment Analytics API calls
-	cursor        *cursorClient
-	scanProviders func(map[string]any) []detectedProvider
+	run            runner
+	lookPath       func(string) (string, error)
+	now            func() time.Time
+	dl             *downloader
+	httpPost       jsonPoster               // Augment Analytics API calls
+	httpGet        jsonGetter               // Mistral billing API calls
+	mistralResolve func() mistralCredential // Vibe login resolution (read-only)
+	cursor         *cursorClient
+	scanProviders  func(map[string]any) []detectedProvider
 
 	// disablePoller keeps the background goroutine from starting in tests, so
 	// the snapshot is built synchronously by the webhook path instead.
@@ -148,7 +150,11 @@ func newPlugin() *plugin {
 		now:      time.Now,
 		dl:       newDownloader(),
 		httpPost: realJSONPost,
-		cursor:   newCursorClient(),
+		httpGet:  realJSONGet,
+		mistralResolve: func() mistralCredential {
+			return defaultMistralResolver().resolve()
+		},
+		cursor: newCursorClient(),
 		scanProviders: func(cfg map[string]any) []detectedProvider {
 			return append(scanLocalProviders(cfg), configuredCodexbarProviders()...)
 		},
@@ -709,6 +715,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 			cursorUnavailable(report, err)
 		}
 		p.appendAugment(ctx, report)
+		p.appendMistral(ctx, report)
 		return report
 	}
 
@@ -725,16 +732,20 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	}
 	p.addCopilotSetup(ctx, cmd, report)
 	p.addDevinSetup(report)
-	// The two independent APIs share the report deadline, not each other's
+	// The independent APIs share the report deadline, not each other's
 	// latency. Keep their mutable reports separate until both have completed.
 	var augment AllProvidersReport
+	var mistral AllProvidersReport
 	var extras sync.WaitGroup
-	extras.Add(1)
+	extras.Add(2)
 	go func() { defer extras.Done(); p.appendAugment(ctx, &augment) }()
+	go func() { defer extras.Done(); p.appendMistral(ctx, &mistral) }()
 	_ = p.enrichCursor(ctx, report)
 	extras.Wait()
 	report.Providers = append(report.Providers, augment.Providers...)
 	report.Unavailable = append(report.Unavailable, augment.Unavailable...)
+	report.Providers = append(report.Providers, mistral.Providers...)
+	report.Unavailable = append(report.Unavailable, mistral.Unavailable...)
 	return report
 }
 
@@ -892,6 +903,69 @@ func (p *plugin) appendAugment(ctx context.Context, report *AllProvidersReport) 
 	report.Providers = append(report.Providers, *usage)
 }
 
+// appendMistral adds the Mistral Vibe Code subscription reading when a Vibe
+// login exists. Like Augment, Mistral is fetched over its own billing API
+// (codexbar has no Mistral provider), so it lives outside the codexbar
+// provider set. A missing login stays silent unless the operator explicitly
+// enabled mistral; an expired or unusable login is always an explicit state.
+// Failures never block other providers and never produce a measured zero.
+func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) {
+	cfg := p.config(ctx)
+	if providerDisabled(cfg, "mistral") {
+		return
+	}
+	cred := p.mistralResolve()
+	if cred.state != mistralCredReady {
+		if cred.state == mistralCredSetup && !p.mistralExplicitlyEnabled(ctx) {
+			return
+		}
+		kind := "not_configured"
+		message := "no Vibe login found; sign in with `vibe login`"
+		switch cred.state {
+		case mistralCredReauth:
+			message = "Vibe login expired; re-login required (`vibe login`)"
+		case mistralCredUnavailable:
+			kind = "provider_unavailable"
+			message = "Vibe credential store unavailable on this host"
+		}
+		report.Unavailable = append(report.Unavailable, ProviderError{Provider: "mistral", Kind: kind, Message: message})
+		return
+	}
+	client := &mistralClient{
+		base: mistralAPIBase,
+		cred: cred,
+		get:  p.httpGet,
+		now:  p.now,
+	}
+	cctx, cancel := context.WithTimeout(ctx, perProviderTimeout)
+	defer cancel()
+	usage, err := client.fetchUsage(cctx)
+	if err != nil {
+		kind := "provider_unavailable"
+		message := err.Error()
+		var merr *mistralError
+		if errors.As(err, &merr) && merr.state == mistralCredReauth {
+			kind = "not_configured"
+			message = "Vibe login expired or rejected; re-login required (`vibe login`)"
+		}
+		log.Printf("mistral usage fetch failed: %v", err)
+		report.Unavailable = append(report.Unavailable, ProviderError{Provider: "mistral", Kind: kind, Message: message})
+		return
+	}
+	report.Providers = append(report.Providers, *usage)
+}
+
+// mistralExplicitlyEnabled reports whether the operator named mistral in the
+// provider allowlist, which opts into visible setup states.
+func (p *plugin) mistralExplicitlyEnabled(ctx context.Context) bool {
+	for _, id := range p.configuredProviders(ctx) {
+		if id == "mistral" {
+			return true
+		}
+	}
+	return false
+}
+
 // augmentDefaultBudget is the assumed monthly cap when none is configured. Only
 // credits get one (2.5M); a USD default would be meaningless, so it stays 0
 // (raw amount, no bar) until the operator sets augment_monthly_budget.
@@ -938,10 +1012,11 @@ func (p *plugin) providerList(ctx context.Context) []string {
 			}
 		}
 	}
-	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
+	// Augment and Mistral are fetched via their own APIs (appendAugment,
+	// appendMistral), not codexbar.
 	cfg := p.config(ctx)
 	providers := []string{}
-	for _, id := range withoutAugment(configured) {
+	for _, id := range withoutIndependentAPIs(configured) {
 		if !providerDisabled(cfg, id) {
 			providers = append(providers, id)
 		}
@@ -949,13 +1024,17 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	return providers
 }
 
-// withoutAugment drops augment/auggie from a codexbar provider list.
-func withoutAugment(providers []string) []string {
+// withoutIndependentAPIs drops providers fetched outside codexbar
+// (augment/auggie via the Augment Analytics API, mistral via the Mistral
+// billing API) from a codexbar provider list.
+func withoutIndependentAPIs(providers []string) []string {
 	out := providers[:0:0]
 	for _, p := range providers {
-		if p != "augment" && p != "auggie" {
-			out = append(out, p)
+		switch p {
+		case "augment", "auggie", "mistral":
+			continue
 		}
+		out = append(out, p)
 	}
 	return out
 }

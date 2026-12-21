@@ -171,6 +171,9 @@ func providerDisplayName(id string) string {
 	if id == "" {
 		return "Provider"
 	}
+	if id == "mistral" {
+		return "Mistral Vibe"
+	}
 	return strings.ToUpper(id[:1]) + id[1:]
 }
 func supportFor(state string) string {
