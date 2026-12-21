@@ -287,6 +287,7 @@ var providerMatches = []providerMatch{
 	{"opencodego", []string{"opencode", "opencodego"}},
 	{"augment", []string{"augment", "auggie"}},
 	{"amp", []string{"amp"}},
+	{"mistral", []string{"mistral", "vibe"}},
 }
 
 // providerForSession maps a kandev session to a codexbar provider id using the
