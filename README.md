@@ -160,9 +160,11 @@ the UI Refresh action when a fresh provider read is needed.
   reusing the existing Vibe login (environment, keyring, `$VIBE_HOME/.env`, or
   OIDC tokens — never written or refreshed by the plugin). Shows the Vibe Code
   plan window and, when present, a separate scoped API budget window with used
-  of amount, reset time, and PAYG state. Missing or expired login and billing
-  failures surface as explicit unavailable or re-login states, never zero
-  usage; they never block other providers.
+  of amount, reset time, and PAYG state. An expired login always shows an
+  explicit re-login state; a missing login or unavailable credential store is
+  shown once the provider is enabled in settings or Vibe is detected on the
+  host. Billing failures surface as explicit unavailable states, never zero
+  usage, and never block other providers.
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can
