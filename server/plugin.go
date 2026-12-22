@@ -907,8 +907,10 @@ func (p *plugin) appendAugment(ctx context.Context, report *AllProvidersReport) 
 // login exists. Like Augment, Mistral is fetched over its own billing API
 // (codexbar has no Mistral provider), so it lives outside the codexbar
 // provider set. A missing login stays silent unless the operator explicitly
-// enabled mistral; an expired or unusable login is always an explicit state.
-// Failures never block other providers and never produce a measured zero.
+// enabled mistral; an expired login is always an explicit state. A credential
+// store failure stays silent for operators who never opted in and show no
+// Vibe presence — it says nothing about users who never had Vibe. Failures
+// never block other providers and never produce a measured zero.
 func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) {
 	cfg := p.config(ctx)
 	if providerDisabled(cfg, "mistral") {
@@ -917,6 +919,9 @@ func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) 
 	cred := p.mistralResolve()
 	if cred.state != mistralCredReady {
 		if cred.state == mistralCredSetup && !p.mistralExplicitlyEnabled(ctx) {
+			return
+		}
+		if cred.state == mistralCredUnavailable && !p.mistralExplicitlyEnabled(ctx) && !cred.vibeDetected {
 			return
 		}
 		kind := "not_configured"

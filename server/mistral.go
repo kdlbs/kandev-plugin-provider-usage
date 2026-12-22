@@ -73,16 +73,21 @@ type mistralCredential struct {
 	state   mistralCredState
 	token   string
 	headers map[string]string
+	// vibeDetected reports whether a Vibe presence is visible on this host
+	// (VIBE_HOME set or the Vibe home directory present). Unavailable states
+	// surface only to operators who opted in or actually use Vibe.
+	vibeDetected bool
 }
 
 // mistralResolver resolves the existing Vibe login read-only. Every source is
 // a seam so tests can script them without touching the real environment.
 type mistralResolver struct {
-	getenv   func(string) string
-	keyring  func(service, account string) (string, error)
-	readFile func(path string) ([]byte, error)
-	homeDir  func() (string, error)
-	now      func() time.Time
+	getenv    func(string) string
+	keyring   func(service, account string) (string, error)
+	readFile  func(path string) ([]byte, error)
+	homeDir   func() (string, error)
+	dirExists func(path string) bool
+	now       func() time.Time
 }
 
 // resolve walks Vibe's precedence and returns the first usable credential.
@@ -114,9 +119,24 @@ func (r *mistralResolver) resolve() mistralCredential {
 	}
 
 	if keyringErr != nil {
-		return mistralCredential{state: mistralCredUnavailable}
+		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
 	}
-	return mistralCredential{state: mistralCredSetup}
+	return mistralCredential{state: mistralCredSetup, vibeDetected: r.vibeDetected()}
+}
+
+// vibeDetected reports whether a Vibe presence is visible on this host:
+// VIBE_HOME set in the environment or the Vibe home directory present. A
+// keyring failure says nothing about users who never had Vibe, so callers use
+// this to keep unavailable states silent for them.
+func (r *mistralResolver) vibeDetected() bool {
+	if strings.TrimSpace(r.getenv("VIBE_HOME")) != "" {
+		return true
+	}
+	home, err := r.homeDir()
+	if err != nil || r.dirExists == nil {
+		return false
+	}
+	return r.dirExists(home + "/.vibe")
 }
 
 // resolveDotEnv reads MISTRAL_API_KEY from $VIBE_HOME/.env (default
@@ -341,7 +361,11 @@ func defaultMistralResolver() *mistralResolver {
 		keyring:  secretToolLookup,
 		readFile: os.ReadFile,
 		homeDir:  os.UserHomeDir,
-		now:      time.Now,
+		dirExists: func(path string) bool {
+			info, err := os.Stat(path)
+			return err == nil && info.IsDir()
+		},
+		now: time.Now,
 	}
 }
 
@@ -349,7 +373,7 @@ func defaultMistralResolver() *mistralResolver {
 // binary or a failing lookup service maps to errMistralKeyringUnsupported; an
 // empty result maps to errMistralKeyringNotFound.
 func secretToolLookup(service, account string) (string, error) {
-	out, err := exec.Command("secret-tool", "lookup", "service", service, "account", account).Output()
+	out, err := exec.Command("secret-tool", secretToolLookupArgs(service, account)...).Output()
 	if err != nil {
 		return "", classifySecretToolError(err)
 	}
@@ -358,6 +382,15 @@ func secretToolLookup(service, account string) (string, error) {
 		return "", errMistralKeyringNotFound
 	}
 	return v, nil
+}
+
+// secretToolLookupArgs builds the secret-tool lookup argv. Python keyring's
+// SecretService backend stores the account name under the "username"
+// attribute (the default scheme in keyring's backend.py), which is what
+// `vibe login` writes on Linux; looking up "account" never matches those
+// items, so keyring-only logins were missed.
+func secretToolLookupArgs(service, account string) []string {
+	return []string{"lookup", "service", service, "username", account}
 }
 
 // classifySecretToolError maps a secret-tool failure to a keyring error. A
