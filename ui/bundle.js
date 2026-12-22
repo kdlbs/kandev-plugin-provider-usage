@@ -187,6 +187,7 @@ var PROVIDER_LABELS = {
   opencodego: "OpenCode",
   amp: "Amp",
   augment: "Augment",
+  mistral: "Mistral Vibe",
 };
 
 function providerLabel(id) {
@@ -207,6 +208,7 @@ var PROVIDER_ICON = {
   cursor: { mono: "Cu", bg: "#111827" },
   devin: { mono: "Dv", bg: "#3765e6" },
   augment: { mono: "Au", bg: "#6152d9" },
+  mistral: { mono: "Mv", bg: "#fa500f" },
   amp: { mono: "Am", bg: "#8b5cf6" },
 };
 
@@ -414,7 +416,7 @@ function gaugeIcon(h, size, color) {
 }
 
 // ---- one utilization window: label, thin bar, "X% used · resets …" --------
-function cleanWindow(h, w, warn, high, pace, showLimitReached) {
+function cleanWindow(h, w, warn, high, pace, showLimitReached, scopedNote) {
   var pct = typeof w.utilization_pct === "number" ? w.utilization_pct : 0;
   var color = tierColor(pct, warn, high);
   var reset = fmtReset(w);
@@ -438,6 +440,7 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
     ),
     w.detail ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
     pace ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, pace) : null,
+    scopedNote && w.scoped ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)", opacity: 0.8 } }, "Scoped to a separate allowance") : null,
   );
 }
 
@@ -448,21 +451,21 @@ function providerWindows(h, p, warn, high, translation) {
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
       var pace = p.provider === "codex" ? w.pace : i < 2 ? paceFor[i] : null;
-      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace)));
+      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace), false, p.provider === "mistral"));
     });
   }
   // Missing plan-specific metrics are distinct from a reported 0% usage.
   var labels = ["Total Usage", "Auto Usage", "API Usage"];
   var rows = labels.map(function (label, index) {
     var w = windows.find(function (entry) { return entry.label === label; });
-    return h("div", { key: label }, w ? cleanWindow(h, w, warn, high, paceText(paceFor[index]), true) : h(
+    return h("div", { key: label }, w ? cleanWindow(h, w, warn, high, paceText(paceFor[index]), true, false) : h(
       "div", { style: { display: "flex", justifyContent: "space-between", gap: "8px", fontSize: "12px" } },
       h("span", { style: { fontWeight: 600 } }, label),
       h("span", { style: { color: "var(--muted-foreground)" } }, "Not reported"),
     ));
   });
   windows.forEach(function (w) {
-    if (labels.indexOf(w.label) < 0) rows.push(h("div", { key: w.label }, cleanWindow(h, w, warn, high, "", true)));
+    if (labels.indexOf(w.label) < 0) rows.push(h("div", { key: w.label }, cleanWindow(h, w, warn, high, "", true, false)));
   });
   return rows;
 }
@@ -2129,6 +2132,7 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
       label: signIn ? "Sign-in needed" : "Unavailable", tone: "warning",
       summary: signIn ? "Check your " + name + " sign-in" : "Usage could not be read",
       hint: id === "augment" ? "Check the Analytics token and account email below, then refresh usage." :
+        id === "mistral" ? "Sign in with `vibe login` on the machine running Kandev — this plugin reuses that login read-only. Then refresh usage." :
         id === "cursor" ? "Check Connection details below. For encrypted Desktop sessions on macOS, use Desktop Safe Storage or Session cookie. Agent CLI Keychain applies only to agent login. Then reload teams and refresh usage." :
         signIn ? "Check your " + name + " sign-in on the machine running Kandev, then refresh usage. CodexBar diagnostics and updates are in Shared settings → Advanced." :
         "Refresh usage to retry. Check Connection details for service, network, or source errors. CodexBar diagnostics and updates are in Shared settings → Advanced.",

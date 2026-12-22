@@ -5,8 +5,10 @@ utilization** for your agent providers — how much of each rate-limit window
 (5-hour / weekly / monthly …) is used, with reset times — in the shared page-wide
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
-Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
-plus Augment's own Analytics API.
+Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …),
+plus Augment's own Analytics API and the Mistral billing API (Vibe Code plan
+and scoped API budget windows, resolved read-only from the existing Vibe
+login).
 
 ## Screenshots
 
@@ -154,6 +156,16 @@ the UI Refresh action when a fresh provider read is needed.
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
+- **Mistral Vibe** is fetched directly from the Mistral billing API, read-only,
+  reusing the existing Vibe login (environment, keyring, `$VIBE_HOME/.env`, or
+  OIDC tokens — never written or refreshed by the plugin). Shows the Vibe Code
+  plan window and, when present, a separate scoped API budget window with used
+  of amount, reset time, and PAYG state. An expired login always shows an
+  explicit re-login state; a missing login is shown once the provider is
+  enabled in settings, and an unavailable credential store once the provider
+  is enabled or Vibe is detected on the host. Billing failures surface as
+  explicit unavailable states, never zero usage, and never block other
+  providers.
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can

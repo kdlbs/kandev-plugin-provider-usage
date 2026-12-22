@@ -112,6 +112,7 @@ func (s providerScanner) scan(cfg map[string]any) []detectedProvider {
 		{"opencodego", []string{"opencode"}, []string{filepath.Join(configHome, "opencode", "opencode.json"), filepath.Join(s.home, ".local", "share", "opencode", "auth.json")}},
 		{"amp", []string{"amp", "amp-acp"}, []string{filepath.Join(configHome, "amp", "settings.json")}},
 		{"augment", []string{"auggie"}, nil},
+		{"mistral", []string{"vibe", "vibe-acp"}, []string{filepath.Join(s.home, ".vibe", ".env"), filepath.Join(s.home, ".vibe", "config.toml")}},
 	}
 	found := map[string]string{}
 	for _, rule := range rules {
