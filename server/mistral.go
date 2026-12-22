@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -188,11 +189,14 @@ func (r *mistralResolver) resolveDotEnv() (mistralCredential, bool) {
 // mistralOIDCEntry is the stored cli-oidc:v1:tokens payload. Vibe writes
 // OidcTokens.model_dump_json() (vibe/setup/auth/_oidc_credentials.py):
 // expires_at is a unix epoch float and no headers are stored — the billing
-// call derives the Authorization header from the access token. Unknown fields
-// are ignored so additive Vibe changes keep parsing.
+// call derives the Authorization header from the access token. id_token is
+// stored too; its JWT iat claim drives the recency comparison (see
+// mistralTokensSupersede). Unknown fields are ignored so additive Vibe
+// changes keep parsing.
 type mistralOIDCEntry struct {
 	Version     *int            `json:"version"`
 	AccessToken string          `json:"access_token"`
+	IDToken     string          `json:"id_token"`
 	ExpiresAt   json.RawMessage `json:"expires_at"`
 }
 
@@ -244,6 +248,44 @@ func mistralExpiryOf(entry mistralOIDCEntry) float64 {
 	return f
 }
 
+// issuedAt returns the iat claim of the entry's id_token and whether it is a
+// usable number, mirroring Vibe's _jwt_issued_at: a missing, malformed, or
+// non-numeric iat is absent.
+func (e mistralOIDCEntry) issuedAt() (float64, bool) {
+	parts := strings.Split(e.IDToken, ".")
+	if len(parts) != 3 || parts[1] == "" {
+		return 0, false
+	}
+	segment := parts[1] + strings.Repeat("=", (4-len(parts[1])%4)%4)
+	raw, err := base64.URLEncoding.DecodeString(segment)
+	if err != nil {
+		return 0, false
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return 0, false
+	}
+	iat, ok := payload["iat"].(float64)
+	if !ok {
+		return 0, false
+	}
+	return iat, true
+}
+
+// mistralTokensSupersede reports whether candidate is strictly newer than
+// baseline, mirroring Vibe 3.2.7's _tokens_supersede: the JWT iat decides
+// first when both entries carry a readable, differing iat; otherwise
+// expires_at decides. Vibe's tenant tie-break is not mirrored — this entry
+// struct carries no tenant field.
+func mistralTokensSupersede(candidate, baseline mistralOIDCEntry) bool {
+	candidateIat, candidateOK := candidate.issuedAt()
+	baselineIat, baselineOK := baseline.issuedAt()
+	if candidateOK && baselineOK && candidateIat != baselineIat {
+		return candidateIat > baselineIat
+	}
+	return mistralExpiryOf(candidate) > mistralExpiryOf(baseline)
+}
+
 // oidcCredFromEntry maps a parsed entry to a credential state: expired, or an
 // expiry that cannot be proven, means the login must be re-established.
 func (r *mistralResolver) oidcCredFromEntry(entry mistralOIDCEntry) mistralCredential {
@@ -256,18 +298,24 @@ func (r *mistralResolver) oidcCredFromEntry(entry mistralOIDCEntry) mistralCrede
 
 // resolveOIDC reads the stored OIDC login. A readable keyring entry is
 // compared against the file store's :fallback entry and the newer session
-// wins, as Vibe 3.2.7 does (_read_keyring_with_linux_fallback); recency is
-// compared by expiry here, where Vibe also compares JWT iat. With no readable
-// keyring entry, the file store at $VIBE_HOME/oidc_tokens.json is the
-// auto-mode fallback for hosts without a usable keyring backend. Like a
-// corrupt keyring entry, an unreadable store reads as "no login found"
-// (setup) in this plugin. The file fallback is read on every platform (Vibe
+// wins, as Vibe 3.2.7 does (_read_keyring_with_linux_fallback); recency
+// mirrors Vibe's _tokens_supersede, comparing JWT iat first and expires_at
+// second. With no readable keyring entry, the file store at
+// $VIBE_HOME/oidc_tokens.json is the auto-mode fallback for hosts without a
+// usable keyring backend. Like a corrupt keyring entry, an unreadable store
+// reads as "no login found" (setup) in this plugin; a keyring failure other
+// than not-found is remembered and, when nothing else yields a login, reads
+// as unavailable rather than setup, mirroring how resolve records keyringErr
+// for the API-key lookups. The file fallback is read on every platform (Vibe
 // restricts its auto fallback to Linux and macOS over SSH; explicit
 // VIBE_TOKEN_STORE=file is honored everywhere).
 func (r *mistralResolver) resolveOIDC() mistralCredential {
 	switch store := strings.ToLower(strings.TrimSpace(r.getenv(mistralTokenStoreEnv))); store {
 	case "keyring":
-		entry, _ := r.readOIDCKeyringEntry()
+		entry, err := r.readOIDCKeyringEntry()
+		if err != nil {
+			return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+		}
 		if entry == nil {
 			return mistralCredential{state: mistralCredSetup}
 		}
@@ -282,29 +330,42 @@ func (r *mistralResolver) resolveOIDC() mistralCredential {
 		// Vibe raises on an invalid VIBE_TOKEN_STORE; fail closed the same way.
 		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
 	}
-	entry, _ := r.readOIDCKeyringEntry()
+	entry, keyringErr := r.readOIDCKeyringEntry()
 	if entry == nil {
-		return r.resolveOIDCFile()
+		cred := r.resolveOIDCFile()
+		if cred.state == mistralCredSetup && keyringErr != nil {
+			return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+		}
+		return cred
 	}
-	if fallback, ok := r.readOIDCFileFallbackEntry(); ok && mistralExpiryOf(fallback) > mistralExpiryOf(*entry) {
+	if fallback, ok := r.readOIDCFileFallbackEntry(); ok && mistralTokensSupersede(fallback, *entry) {
 		return r.oidcCredFromEntry(fallback)
 	}
 	return r.oidcCredFromEntry(*entry)
 }
 
-// readOIDCKeyringEntry returns the parsed cli-oidc:v1:tokens keyring entry
-// with ok=true, or nil when no usable entry exists (lookup failure, or an
-// entry that cannot be read — this plugin maps those to "no login found").
-func (r *mistralResolver) readOIDCKeyringEntry() (*mistralOIDCEntry, bool) {
+// readOIDCKeyringEntry returns the parsed cli-oidc:v1:tokens keyring entry,
+// or nil when no usable entry exists. A not-found lookup, an empty value, or
+// an entry that cannot be read keeps the "no login found" mapping; any other
+// lookup failure (an unconsultable or unsupported store) is returned as the
+// error so the caller can resolve the login as unavailable, mirroring how
+// resolve records keyringErr for the API-key lookups.
+func (r *mistralResolver) readOIDCKeyringEntry() (*mistralOIDCEntry, error) {
 	raw, err := r.keyring(mistralOIDCService, mistralOIDCAccount)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return nil, false
+	if err != nil {
+		if errors.Is(err, errMistralKeyringNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
 	entry, ok := parseMistralOIDCEntry(raw)
 	if !ok {
-		return nil, false
+		return nil, nil
 	}
-	return &entry, true
+	return &entry, nil
 }
 
 // readOIDCFileStore reads and validates $VIBE_HOME/oidc_tokens.json
@@ -342,7 +403,8 @@ func (r *mistralResolver) readOIDCFileFallbackEntry() (mistralOIDCEntry, bool) {
 }
 
 // resolveOIDCFile reads the file store as the login source. When both the
-// plain and the :fallback entry parse, the newer expiry wins and ties favor
+// plain and the :fallback entry parse, the newer entry wins — JWT iat first,
+// then expires_at, as Vibe's _tokens_supersede does — and ties favor
 // :fallback, as Vibe's auto mode does; unreadable entries read as "no login
 // found" in this plugin.
 func (r *mistralResolver) resolveOIDCFile() mistralCredential {
@@ -354,7 +416,7 @@ func (r *mistralResolver) resolveOIDCFile() mistralCredential {
 	fallbackEntry, fallbackOK := parseMistralOIDCEntry(entries[mistralOIDCAccount+":fallback"])
 	switch {
 	case plainOK && fallbackOK:
-		if mistralExpiryOf(plainEntry) > mistralExpiryOf(fallbackEntry) {
+		if mistralTokensSupersede(plainEntry, fallbackEntry) {
 			return r.oidcCredFromEntry(plainEntry)
 		}
 		return r.oidcCredFromEntry(fallbackEntry)

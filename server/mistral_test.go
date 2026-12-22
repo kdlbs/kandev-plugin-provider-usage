@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"os/exec"
@@ -18,9 +19,14 @@ import (
 type fakeKeyring struct {
 	entries map[string]string // service + "\x00" + account -> value
 	err     error             // non-nil: every lookup fails with this error
+	// serviceErrs scripts per-service lookup failures, checked before err.
+	serviceErrs map[string]error
 }
 
 func (f *fakeKeyring) lookup(service, account string) (string, error) {
+	if err, ok := f.serviceErrs[service]; ok {
+		return "", err
+	}
 	if f.err != nil {
 		return "", f.err
 	}
@@ -434,9 +440,21 @@ func mistralEpochJSON(f float64) string {
 }
 
 func mistralOIDCPayload(token string, expiresAt float64) string {
+	return mistralOIDCPayloadWithIDToken(token, expiresAt, "idt")
+}
+
+func mistralOIDCPayloadWithIDToken(token string, expiresAt float64, idToken string) string {
 	return `{"version":1,"issuer":"https://auth.mistral.ai","client_id":"cid","audience":"aud","subject":"u1","access_token":` +
-		strconv.Quote(token) + `,"refresh_token":"rt","id_token":"idt","expires_at":` +
+		strconv.Quote(token) + `,"refresh_token":"rt","id_token":` + strconv.Quote(idToken) + `,"expires_at":` +
 		mistralEpochJSON(expiresAt) + `,"nonce":null,"id_token_expires_at":null,"tenant":null,"session_id":"s1"}`
+}
+
+// mistralIDToken builds a JWT-shaped id_token whose payload carries the given
+// iat, the claim Vibe 3.2.7's _tokens_supersede compares before expires_at.
+func mistralIDToken(iat float64) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"iat":` + mistralEpochJSON(iat) + `}`))
+	return header + "." + payload + ".sig"
 }
 
 func mistralTokenStoreFile(entries map[string]string) string {
@@ -629,4 +647,129 @@ func TestMistralResolver_HexEncodedLegacyEntryParses(t *testing.T) {
 	cred := r.resolve()
 	require.Equal(t, mistralCredReady, cred.state)
 	require.Equal(t, "oidc-token", cred.token)
+}
+
+// --- keyring error classification: an unconsultable OIDC keyring must not
+// read as "no login found" -----------------------------------------------------
+
+func TestMistralResolver_OIDCKeyringErrorIsUnavailable(t *testing.T) {
+	for _, keyringErr := range []error{errMistralKeyringUnconsultable, errMistralKeyringUnsupported} {
+		kr := &fakeKeyring{
+			entries:     map[string]string{},
+			serviceErrs: map[string]error{"ai.mistral.vibe.oidc": keyringErr},
+		}
+		r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+		cred := r.resolve()
+		require.Equal(t, mistralCredUnavailable, cred.state, "keyring error %v must not read as setup_required", keyringErr)
+		require.Empty(t, cred.token)
+	}
+}
+
+func TestMistralResolver_TokenStoreEnvKeyringErrorIsUnavailable(t *testing.T) {
+	for _, keyringErr := range []error{errMistralKeyringUnconsultable, errMistralKeyringUnsupported} {
+		kr := &fakeKeyring{
+			entries:     map[string]string{},
+			serviceErrs: map[string]error{"ai.mistral.vibe.oidc": keyringErr},
+		}
+		r := fakeResolver(map[string]string{"VIBE_TOKEN_STORE": "keyring"}, kr, "", "/home/u", mistralTestNow)
+		cred := r.resolve()
+		require.Equal(t, mistralCredUnavailable, cred.state, "keyring error %v must not read as setup_required", keyringErr)
+		require.Empty(t, cred.token)
+	}
+}
+
+func TestMistralResolver_OIDCKeyringErrorKeepsFileFallback(t *testing.T) {
+	// A keyring error must not mask a readable file store: the fallback is
+	// preserved exactly, only the nothing-found classification changes.
+	kr := &fakeKeyring{
+		entries:     map[string]string{},
+		serviceErrs: map[string]error{"ai.mistral.vibe.oidc": errMistralKeyringUnconsultable},
+	}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayload("file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "file-token", cred.token)
+}
+
+// --- recency matches Vibe 3.2.7's _tokens_supersede: JWT iat first, then
+// expires_at -------------------------------------------------------------------
+
+func TestMistralResolver_FileFallbackNewerIatSupersedesKeyring(t *testing.T) {
+	// The file :fallback entry has the older expires_at but the newer JWT
+	// iat; Vibe compares iat first, so the fallback wins.
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayloadWithIDToken(
+			"keyring-token", mistralEpoch(mistralTestNow.Add(2*time.Hour)),
+			mistralIDToken(mistralEpoch(mistralTestNow.Add(-2*time.Hour)))),
+	}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayloadWithIDToken(
+				"file-token", mistralEpoch(mistralTestNow.Add(time.Hour)),
+				mistralIDToken(mistralEpoch(mistralTestNow))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "file-token", cred.token, "newer iat must win over newer expires_at")
+}
+
+func TestMistralResolver_KeyringNewerIatBeatsFileFallbackNewerExpiry(t *testing.T) {
+	// Reverse direction: the keyring entry has the older expires_at but the
+	// newer iat, so the file fallback must not supersede it.
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayloadWithIDToken(
+			"keyring-token", mistralEpoch(mistralTestNow.Add(time.Hour)),
+			mistralIDToken(mistralEpoch(mistralTestNow))),
+	}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayloadWithIDToken(
+				"file-token", mistralEpoch(mistralTestNow.Add(2*time.Hour)),
+				mistralIDToken(mistralEpoch(mistralTestNow.Add(-2*time.Hour)))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "keyring-token", cred.token, "newer iat must win over newer expires_at")
+}
+
+func TestMistralResolver_FileStoreIatDecidesPlainVsFallback(t *testing.T) {
+	// Inside the file store Vibe also compares plain vs :fallback with
+	// _tokens_supersede: the fallback's newer iat beats the plain entry's
+	// newer expires_at.
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayloadWithIDToken(
+				"plain-token", mistralEpoch(mistralTestNow.Add(2*time.Hour)),
+				mistralIDToken(mistralEpoch(mistralTestNow.Add(-2*time.Hour)))),
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayloadWithIDToken(
+				"fallback-token", mistralEpoch(mistralTestNow.Add(time.Hour)),
+				mistralIDToken(mistralEpoch(mistralTestNow))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "fallback-token", cred.token, "newer iat must win over newer expires_at")
+}
+
+func TestMistralResolver_EqualIatFallsBackToExpiry(t *testing.T) {
+	// With equal iat claims the expires_at comparison decides, as before.
+	kr := &fakeKeyring{entries: map[string]string{}}
+	iat := mistralEpoch(mistralTestNow.Add(-time.Hour))
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayloadWithIDToken(
+				"plain-token", mistralEpoch(mistralTestNow.Add(2*time.Hour)), mistralIDToken(iat)),
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayloadWithIDToken(
+				"fallback-token", mistralEpoch(mistralTestNow.Add(time.Hour)), mistralIDToken(iat)),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, "plain-token", cred.token, "equal iat must fall back to the expires_at comparison")
 }
