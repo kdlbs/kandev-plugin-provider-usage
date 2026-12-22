@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +100,7 @@ func TestMistralResolver_LegacyKeyringService(t *testing.T) {
 
 func TestMistralResolver_DotEnvBeatsOIDC(t *testing.T) {
 	kr := &fakeKeyring{entries: map[string]string{
-		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"access_token":"oidc-token","expires_at":"2027-01-01T00:00:00Z"}`,
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("oidc-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
 	}}
 	r := fakeResolver(nil, kr, "MISTRAL_API_KEY=dotenv-token\n", "/home/u", mistralTestNow)
 	cred := r.resolve()
@@ -109,19 +111,18 @@ func TestMistralResolver_DotEnvBeatsOIDC(t *testing.T) {
 
 func TestMistralResolver_OIDCLastResort(t *testing.T) {
 	kr := &fakeKeyring{entries: map[string]string{
-		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"access_token":"oidc-token","expires_at":"2027-01-01T00:00:00Z","headers":{"x-tenant":"t1"}}`,
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("oidc-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
 	}}
 	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
 	cred := r.resolve()
 	require.Equal(t, mistralCredReady, cred.state)
 	require.Equal(t, mistralCredOIDC, cred.kind)
 	require.Equal(t, "oidc-token", cred.token)
-	require.Equal(t, "t1", cred.headers["x-tenant"])
 }
 
 func TestMistralResolver_ExpiredOIDCRequiresReauth(t *testing.T) {
 	kr := &fakeKeyring{entries: map[string]string{
-		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"access_token":"oidc-token","expires_at":"2020-01-01T00:00:00Z"}`,
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("oidc-token", mistralEpoch(mistralTestNow.Add(-time.Hour))),
 	}}
 	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
 	cred := r.resolve()
@@ -170,7 +171,7 @@ const mistralBudgetSample = `{
 
 // fakeGetter answers by URL suffix; unmatched paths 404.
 func fakeGetter(calls *int, byPath map[string]postResp) jsonGetter {
-	return func(_ context.Context, url, _ string, _ map[string]string) (int, []byte, error) {
+	return func(_ context.Context, url, _ string) (int, []byte, error) {
 		if calls != nil {
 			*calls++
 		}
@@ -348,7 +349,9 @@ func TestMistralResolver_UnconsultableKeyringIsUnavailable(t *testing.T) {
 	require.Empty(t, cred.token)
 }
 
-func TestMistralResolver_UnparseableOIDCExpiryRequiresReauth(t *testing.T) {
+func TestMistralResolver_NonNumericExpiryRequiresReauth(t *testing.T) {
+	// A present but non-numeric expiry cannot be proven: the login must be
+	// re-established (reauth), not treated as absent.
 	kr := &fakeKeyring{entries: map[string]string{
 		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"access_token":"oidc-token","expires_at":"not-a-date"}`,
 	}}
@@ -412,4 +415,218 @@ func TestMistralBilling_EmptyWindowsEntryFallsBackToPercentage(t *testing.T) {
 	require.InDelta(t, 25.0, u.Windows[0].UtilizationPct, 0.001)
 	require.Contains(t, u.Windows[0].Detail, "10", "25% of 40 EUR = 10 EUR used")
 	require.Contains(t, u.Windows[0].Detail, "40", "initial budget 40 EUR")
+}
+
+// --- real Vibe payload shape (verified against the mistral-vibe 3.1.4 and
+// 3.2.7 source distributions: OidcTokens.model_dump_json() stores expires_at
+// as a unix epoch float and no headers) -------------------------------------
+
+func mistralEpoch(t time.Time) float64 { return float64(t.Unix()) }
+
+// mistralEpochJSON renders a unix epoch float the way pydantic serializes
+// it: integral floats keep a trailing ".0".
+func mistralEpochJSON(f float64) string {
+	s := strconv.FormatFloat(f, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
+func mistralOIDCPayload(token string, expiresAt float64) string {
+	return `{"version":1,"issuer":"https://auth.mistral.ai","client_id":"cid","audience":"aud","subject":"u1","access_token":` +
+		strconv.Quote(token) + `,"refresh_token":"rt","id_token":"idt","expires_at":` +
+		mistralEpochJSON(expiresAt) + `,"nonce":null,"id_token_expires_at":null,"tenant":null,"session_id":"s1"}`
+}
+
+func mistralTokenStoreFile(entries map[string]string) string {
+	quoted := make([]string, 0, len(entries))
+	for k, v := range entries {
+		quoted = append(quoted, strconv.Quote(k)+":"+strconv.Quote(v))
+	}
+	return `{"version":1,"entries":{` + strings.Join(quoted, ",") + `}}`
+}
+
+// fakeResolverWithFiles adds scripted files (e.g. oidc_tokens.json) on top of
+// the standard fake resolver.
+func fakeResolverWithFiles(env map[string]string, kr *fakeKeyring, dotenv string, files map[string]string, home string, now time.Time) *mistralResolver {
+	r := fakeResolver(env, kr, dotenv, home, now)
+	base := r.readFile
+	r.readFile = func(path string) ([]byte, error) {
+		if v, ok := files[path]; ok {
+			return []byte(v), nil
+		}
+		return base(path)
+	}
+	return r
+}
+
+func TestMistralResolver_RealVibePayloadParses(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("oidc-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+	}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, mistralCredOIDC, cred.kind)
+	require.Equal(t, "oidc-token", cred.token)
+}
+
+func TestMistralResolver_RealVibePayload314Shape(t *testing.T) {
+	// 3.1.4 predates the session_id field; the payload must still parse.
+	payload := `{"version":1,"issuer":"https://auth.mistral.ai","client_id":"cid","audience":"aud","subject":"u1","access_token":"oidc-token","refresh_token":"rt","id_token":"idt","expires_at":` +
+		mistralEpochJSON(mistralEpoch(mistralTestNow.Add(time.Hour))) + `,"nonce":null,"id_token_expires_at":null,"tenant":null}`
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): payload,
+	}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "oidc-token", cred.token)
+}
+
+func TestMistralResolver_MissingExpiryIsReauth(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): `{"version":1,"access_token":"oidc-token"}`,
+	}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReauth, cred.state)
+	require.Empty(t, cred.token)
+}
+
+func TestMistralResolver_OIDCFileStoreFallback(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayload("file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, mistralCredOIDC, cred.kind)
+	require.Equal(t, "file-token", cred.token)
+}
+
+func TestMistralResolver_FileStoreFallbackEntryWinsTie(t *testing.T) {
+	expiry := mistralEpoch(mistralTestNow.Add(time.Hour))
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens":          mistralOIDCPayload("plain-token", expiry),
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayload("fallback-token", expiry),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, "fallback-token", cred.token, "Vibe's auto mode prefers :fallback on ties")
+}
+
+func TestMistralResolver_FileStoreNewerPlainEntryWins(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens":          mistralOIDCPayload("plain-token", mistralEpoch(mistralTestNow.Add(2*time.Hour))),
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayload("fallback-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, "plain-token", cred.token)
+}
+
+func TestMistralResolver_TokenStoreEnvFileSkipsKeyring(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("keyring-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+	}}
+	r := fakeResolverWithFiles(map[string]string{"VIBE_TOKEN_STORE": "file"}, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayload("file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, "file-token", cred.token)
+}
+
+func TestMistralResolver_TokenStoreEnvKeyringSkipsFile(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(map[string]string{"VIBE_TOKEN_STORE": "keyring"}, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens": mistralOIDCPayload("file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredSetup, cred.state)
+}
+
+func TestMistralResolver_TokenStoreEnvMemoryIsUnavailable(t *testing.T) {
+	// A memory store persists nothing another process can consult, so the
+	// store is unconsultable rather than empty.
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("keyring-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+	}}
+	r := fakeResolver(map[string]string{"VIBE_TOKEN_STORE": "memory"}, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredUnavailable, cred.state)
+	require.Empty(t, cred.token)
+}
+
+func TestMistralResolver_NewerFileFallbackSupersedesExpiredKeyring(t *testing.T) {
+	// Vibe 3.2.7 writes the file :fallback entry when a keyring write fails
+	// during refresh, so it can hold a newer session than the keyring entry.
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("stale-keyring-token", mistralEpoch(mistralTestNow.Add(-time.Hour))),
+	}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayload("fresh-file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "fresh-file-token", cred.token)
+}
+
+func TestMistralResolver_OlderFileFallbackDoesNotSupersedeKeyring(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("keyring-token", mistralEpoch(mistralTestNow.Add(2*time.Hour))),
+	}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": mistralTokenStoreFile(map[string]string{
+			"cli-oidc:v1:tokens:fallback": mistralOIDCPayload("older-file-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+		}),
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, "keyring-token", cred.token)
+}
+
+func TestMistralResolver_InvalidTokenStoreEnvIsUnavailable(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): mistralOIDCPayload("keyring-token", mistralEpoch(mistralTestNow.Add(time.Hour))),
+	}}
+	r := fakeResolver(map[string]string{"VIBE_TOKEN_STORE": "bogus"}, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredUnavailable, cred.state)
+	require.Empty(t, cred.token)
+}
+
+func TestMistralResolver_CorruptTokenStoreFileIsSetup(t *testing.T) {
+	// This plugin maps an unreadable entry to "no login found", as it does
+	// for a corrupt keyring entry.
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithFiles(nil, kr, "", map[string]string{
+		"/home/u/.vibe/oidc_tokens.json": "not-json",
+	}, "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredSetup, cred.state)
+	require.Empty(t, cred.token)
+}
+
+func TestMistralResolver_HexEncodedLegacyEntryParses(t *testing.T) {
+	payload := mistralOIDCPayload("oidc-token", mistralEpoch(mistralTestNow.Add(time.Hour)))
+	kr := &fakeKeyring{entries: map[string]string{
+		keyringKey("ai.mistral.vibe.oidc", "cli-oidc:v1:tokens"): hex.EncodeToString([]byte(payload)),
+	}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredReady, cred.state)
+	require.Equal(t, "oidc-token", cred.token)
 }

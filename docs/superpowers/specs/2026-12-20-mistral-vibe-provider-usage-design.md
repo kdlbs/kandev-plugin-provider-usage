@@ -49,7 +49,13 @@ Resolve in this order and return only source kind and usability state:
    `MISTRAL_API_KEY`.
 3. `MISTRAL_API_KEY` in `$VIBE_HOME/.env`, defaulting to `~/.vibe/.env`.
 4. Unexpired OIDC tokens from keyring service `ai.mistral.vibe.oidc`, entry
-   `cli-oidc:v1:tokens`, with required tenant headers.
+   `cli-oidc:v1:tokens`, compared by recency against the `:fallback` entry of
+   Vibe 3.2.7's file store `$VIBE_HOME/oidc_tokens.json` (auto-mode fallback
+   on hosts without a usable keyring backend; newer session wins, ties favor
+   `:fallback`). The stored payload is Vibe's `OidcTokens` JSON: `expires_at`
+   is a unix epoch float and no headers are stored — the billing call derives
+   the Authorization header from the access token. `VIBE_TOKEN_STORE`
+   (keyring/file/memory) is honored.
 
 The plugin must not log or persist credential values, write credential stores,
 or refresh/rotate OIDC tokens. Expired OIDC credentials produce
@@ -126,7 +132,7 @@ output.
 
 - Linux SecretService access may require `secret-tool` or a new dependency;
   implementation must choose the smallest existing-pattern option and test it.
-- OIDC billing acceptance and tenant headers require a live or recorded proof;
-  the plugin must not refresh tokens to obtain it.
+- OIDC billing acceptance requires a live or recorded proof; the plugin must
+  not refresh tokens to obtain it.
 - Invoice reconciliation, currency conversion, automatic OIDC refresh, remote
   credential sharing, and merging API with Vibe Code usage are out of scope.

@@ -95,7 +95,7 @@ func newTestPlugin(t *testing.T, config map[string]any, sessions []pluginsdk.Ses
 	}
 	// Default: Mistral billing is never reached and no Vibe login resolves,
 	// so existing tests see no mistral reading unless they opt in.
-	p.httpGet = func(context.Context, string, string, map[string]string) (int, []byte, error) {
+	p.httpGet = func(context.Context, string, string) (int, []byte, error) {
 		return 0, nil, errors.New("no mistral network in tests")
 	}
 	p.mistralResolve = func() mistralCredential { return mistralCredential{state: mistralCredSetup} }
