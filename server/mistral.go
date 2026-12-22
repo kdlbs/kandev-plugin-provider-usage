@@ -308,7 +308,7 @@ func (c *mistralClient) call(ctx context.Context, path string, out any) error {
 		}
 		msg := fmt.Sprintf("%s: HTTP %d", path, status)
 		if status == 403 {
-			msg += " (missing see_org_inference_usage permission)"
+			msg += " (may be a missing see_org_inference_usage permission)"
 		}
 		return &mistralError{state: state, status: status, msg: msg}
 	}
@@ -389,7 +389,8 @@ func secretToolLookup(service, account string) (string, error) {
 
 // secretToolLookupArgs builds the secret-tool lookup argv using the
 // "username" attribute, the scheme Python keyring's SecretService backend
-// writes for the account name.
+// writes for the account name; the "account" attribute never matches those
+// items.
 func secretToolLookupArgs(service, account string) []string {
 	return []string{"lookup", "service", service, "username", account}
 }
