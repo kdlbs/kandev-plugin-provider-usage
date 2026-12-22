@@ -57,8 +57,6 @@ var mistralTestNow = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
 const mistralTestToken = "sk-test-token-value"
 
-// --- RED 1: precedence ---------------------------------------------------------
-
 func TestMistralResolver_EnvBeatsEverything(t *testing.T) {
 	kr := &fakeKeyring{entries: map[string]string{
 		keyringKey("ai.mistral.vibe", "MISTRAL_API_KEY"): "keyring-token",
@@ -120,8 +118,6 @@ func TestMistralResolver_OIDCLastResort(t *testing.T) {
 	require.Equal(t, "oidc-token", cred.token)
 	require.Equal(t, "t1", cred.headers["x-tenant"])
 }
-
-// --- RED 5: expired OIDC --------------------------------------------------------
 
 func TestMistralResolver_ExpiredOIDCRequiresReauth(t *testing.T) {
 	kr := &fakeKeyring{entries: map[string]string{
@@ -196,8 +192,6 @@ func newMistralClient(getter jsonGetter) *mistralClient {
 	}
 }
 
-// --- RED 3: billing mapping -----------------------------------------------------
-
 func TestMistralBilling_VibeCodeAndAPIWindows(t *testing.T) {
 	c := newMistralClient(fakeGetter(nil, map[string]postResp{
 		"/v1/billing/subscription": {200, mistralSubscriptionSample},
@@ -244,8 +238,6 @@ func TestMistralBilling_PercentageFallbackAmount(t *testing.T) {
 	require.InDelta(t, 25.0, u.Windows[0].UtilizationPct, 0.001)
 	require.Contains(t, u.Windows[0].Detail, "10", "25% of 40 EUR = 10 EUR used")
 }
-
-// --- RED 7: failure states never become zero ------------------------------------
 
 func TestMistralBilling_AuthFailuresAreExplicit(t *testing.T) {
 	for _, status := range []int{401, 403, 404} {
@@ -333,8 +325,6 @@ func TestMistralBilling_NeverLeaksCredential(t *testing.T) {
 	}
 }
 
-// --- RED: secret-tool failure classification ------------------------------------
-
 func TestClassifySecretToolError_SilentExitIsNotFound(t *testing.T) {
 	err := classifySecretToolError(&exec.ExitError{})
 	require.ErrorIs(t, err, errMistralKeyringNotFound)
@@ -368,10 +358,6 @@ func TestMistralResolver_UnparseableOIDCExpiryRequiresReauth(t *testing.T) {
 	require.Empty(t, cred.token)
 }
 
-// Python keyring's SecretService backend stores the account name under the
-// "username" attribute (keyring backend.py default scheme), which is what
-// `vibe login` writes on Linux. Looking up the "account" attribute never
-// matches those items, so keyring-only logins were missed.
 func TestSecretToolLookupArgsUsesUsernameAttribute(t *testing.T) {
 	args := secretToolLookupArgs("ai.mistral.vibe", "MISTRAL_API_KEY")
 	require.Equal(t, []string{"lookup", "service", "ai.mistral.vibe", "username", "MISTRAL_API_KEY"}, args)
@@ -401,4 +387,29 @@ func TestMistralResolver_NoVibePresenceNotDetected(t *testing.T) {
 	cred := r.resolve()
 	require.Equal(t, mistralCredSetup, cred.state)
 	require.False(t, cred.vibeDetected)
+}
+
+func TestMistralBilling_EmptyWindowsEntryFallsBackToPercentage(t *testing.T) {
+	// A windows[] entry that supplies no amount must not zero the reading:
+	// the used amount derives from percentage x initial budget instead.
+	budget := `{
+	  "vibe_budget": {
+	    "usage_percentage": 25.0,
+	    "initial_budget": 40.0,
+	    "currency": "EUR",
+	    "reset_at": "2027-01-01T00:00:00Z",
+	    "payg_enabled": false,
+	    "windows": [{"used": 0, "amount": 0}]
+	  }
+	}`
+	c := newMistralClient(fakeGetter(nil, map[string]postResp{
+		"/v1/billing/subscription": {200, mistralSubscriptionSample},
+		"/v1/billing/budget":       {200, budget},
+	}))
+	u, err := c.fetchUsage(context.Background())
+	require.NoError(t, err)
+	require.Len(t, u.Windows, 1)
+	require.InDelta(t, 25.0, u.Windows[0].UtilizationPct, 0.001)
+	require.Contains(t, u.Windows[0].Detail, "10", "25% of 40 EUR = 10 EUR used")
+	require.Contains(t, u.Windows[0].Detail, "40", "initial budget 40 EUR")
 }

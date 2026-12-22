@@ -113,6 +113,8 @@ convention.
 
 ## Delivery boundary
 
-This change set is the design package only: plugin design doc, this plan, and
-its work orders. Production code, commits, pushes, and PR publication require
-a separate explicit request.
+This change set started as the design package only: plugin design doc, this
+plan, and its work orders. Production code, commits, pushes, and PR
+publication required a separate explicit request, which was given; the
+implementation now ships on this branch and the work-order statuses below
+record what was delivered.

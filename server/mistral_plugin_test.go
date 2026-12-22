@@ -50,8 +50,6 @@ func findUnavailable(report *AllProvidersReport, id string) *ProviderError {
 	return nil
 }
 
-// --- RED 1: Mistral appears beside Augment in both collection paths -----------
-
 func TestHandleWebhook_ProvidersIncludesMistral(t *testing.T) {
 	cfg := codexbarConfig(map[string]any{
 		"codexbar_providers": "codex",
@@ -106,8 +104,6 @@ func TestHandleWebhook_DegradedPathIncludesMistral(t *testing.T) {
 	require.Len(t, m.Windows, 2)
 }
 
-// --- RED 1b: Mistral never reaches the codexbar provider list ------------------
-
 func TestProviderList_ExcludesMistral(t *testing.T) {
 	p := newTestPlugin(t, codexbarConfig(map[string]any{
 		"codexbar_providers": "mistral,codex,augment",
@@ -116,8 +112,6 @@ func TestProviderList_ExcludesMistral(t *testing.T) {
 	require.Equal(t, []string{"codex"}, providers,
 		"mistral and augment are independent-API providers, never codexbar targets")
 }
-
-// --- RED 5: a Mistral failure does not block other providers -------------------
 
 func TestHandleWebhook_MistralFailureDoesNotBlockOthers(t *testing.T) {
 	cfg := codexbarConfig(map[string]any{
@@ -188,8 +182,6 @@ func TestHandleWebhook_MistralExpiredLoginShowsReauth(t *testing.T) {
 	require.Contains(t, un.Message, "re-login")
 	require.NotContains(t, un.Message, mistralTestToken)
 }
-
-// --- RED 3: agent-tool projection keeps the windows separate --------------------
 
 func TestMistralProjection_ScopedAPIWindowStaysOutOfPeak(t *testing.T) {
 	usage := ProviderUsage{
