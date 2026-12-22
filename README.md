@@ -156,6 +156,13 @@ the UI Refresh action when a fresh provider read is needed.
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
+- **Mistral Vibe** is fetched directly from the Mistral billing API, read-only,
+  reusing the existing Vibe login (environment, keyring, `$VIBE_HOME/.env`, or
+  OIDC tokens — never written or refreshed by the plugin). Shows the Vibe Code
+  plan window and, when present, a separate scoped API budget window with used
+  of amount, reset time, and PAYG state. Missing or expired login and billing
+  failures surface as explicit unavailable or re-login states, never zero
+  usage; they never block other providers.
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can

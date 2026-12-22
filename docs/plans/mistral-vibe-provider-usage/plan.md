@@ -114,7 +114,6 @@ convention.
 ## Delivery boundary
 
 This change set started as the design package only: plugin design doc, this
-plan, and its work orders. Production code, commits, pushes, and PR
-publication required a separate explicit request, which was given; the
-implementation now ships on this branch and the work-order statuses below
-record what was delivered.
+plan, and its work orders, with production code requiring a separate explicit
+request. Status: implemented on this branch and published as PR #54; the
+work-order statuses below record what was delivered.
