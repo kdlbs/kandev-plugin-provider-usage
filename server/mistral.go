@@ -306,7 +306,11 @@ func (c *mistralClient) call(ctx context.Context, path string, out any) error {
 		if status == 401 {
 			state = mistralCredReauth
 		}
-		return &mistralError{state: state, status: status, msg: fmt.Sprintf("%s: HTTP %d", path, status)}
+		msg := fmt.Sprintf("%s: HTTP %d", path, status)
+		if status == 403 {
+			msg += " (missing see_org_inference_usage permission)"
+		}
+		return &mistralError{state: state, status: status, msg: msg}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return &mistralError{state: mistralCredUnavailable, status: status, msg: fmt.Sprintf("%s: malformed response", path)}
@@ -315,19 +319,18 @@ func (c *mistralClient) call(ctx context.Context, path string, out any) error {
 }
 
 // mistralWindow maps one budget block to a utilization window. Amounts come
-// from the monthly windows[] entry when present; the percentage-derived
-// amount is only a fallback. PAYG state stays text in Detail.
+// from the windows[] entry when it supplies an amount; the percentage-derived
+// amount is the fallback. PAYG state stays text in Detail.
 func mistralWindow(label string, scoped bool, b *mistralBudgetBlock) UtilizationWindow {
 	pct := b.UsagePercentage
-	used, amount := 0.0, b.InitialBudget
-	if len(b.Windows) > 0 {
+	used := b.UsagePercentage / 100 * b.InitialBudget
+	amount := b.InitialBudget
+	if len(b.Windows) > 0 && b.Windows[0].Amount > 0 {
 		used = b.Windows[0].Used
 		amount = b.Windows[0].Amount
-		if pct == 0 && amount > 0 {
+		if pct == 0 {
 			pct = used / amount * 100
 		}
-	} else if b.InitialBudget > 0 {
-		used = b.UsagePercentage / 100 * b.InitialBudget
 	}
 
 	payg := "PAYG off"
@@ -384,11 +387,9 @@ func secretToolLookup(service, account string) (string, error) {
 	return v, nil
 }
 
-// secretToolLookupArgs builds the secret-tool lookup argv. Python keyring's
-// SecretService backend stores the account name under the "username"
-// attribute (the default scheme in keyring's backend.py), which is what
-// `vibe login` writes on Linux; looking up "account" never matches those
-// items, so keyring-only logins were missed.
+// secretToolLookupArgs builds the secret-tool lookup argv using the
+// "username" attribute, the scheme Python keyring's SecretService backend
+// writes for the account name.
 func secretToolLookupArgs(service, account string) []string {
 	return []string{"lookup", "service", service, "username", account}
 }

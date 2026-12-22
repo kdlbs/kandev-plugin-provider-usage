@@ -11,6 +11,7 @@
 
 ### Added
 
+- Mistral Vibe provider usage: Vibe Code plan and scoped API budget windows from the Mistral billing API, resolved read-only from the existing Vibe login (environment, keyring, `$VIBE_HOME/.env`, OIDC).
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
 
 ## [0.22.0] - 2026-12-17

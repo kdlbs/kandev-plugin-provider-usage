@@ -5,8 +5,10 @@ utilization** for your agent providers — how much of each rate-limit window
 (5-hour / weekly / monthly …) is used, with reset times — in the shared page-wide
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
-Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
-plus Augment's own Analytics API.
+Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …),
+plus Augment's own Analytics API and the Mistral billing API (Vibe Code plan
+and scoped API budget windows, resolved read-only from the existing Vibe
+login).
 
 ## Screenshots
 
