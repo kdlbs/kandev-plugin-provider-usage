@@ -21,6 +21,10 @@ func stateMistralResolver(state mistralCredState) func() mistralCredential {
 	return func() mistralCredential { return mistralCredential{state: state} }
 }
 
+func stateMistralResolverVibeDetected(state mistralCredState, detected bool) func() mistralCredential {
+	return func() mistralCredential { return mistralCredential{state: state, vibeDetected: detected} }
+}
+
 func mistralBillingGetter(status int) jsonGetter {
 	return fakeGetter(nil, map[string]postResp{
 		"/v1/billing/subscription": {200, mistralSubscriptionSample},
@@ -220,4 +224,47 @@ func TestMistralProjection_ScopedAPIWindowStaysOutOfPeak(t *testing.T) {
 	require.Equal(t, true, api["scoped"])
 	warnings, _ := record["warnings"].([]any)
 	require.Contains(t, warnings, "A scoped usage window is exhausted.")
+}
+
+func TestHandleWebhook_MistralUnavailableSilentWithoutOptInOrVibe(t *testing.T) {
+	// Keyring store unconsultable, operator never enabled mistral, and no
+	// Vibe presence on the host: the reading stays silent instead of nagging
+	// every plugin user.
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
+	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, false)
+
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	var report AllProvidersReport
+	require.NoError(t, json.Unmarshal(resp.Body, &report))
+	require.Nil(t, findProvider(&report, "mistral"))
+	require.Nil(t, findUnavailable(&report, "mistral"))
+}
+
+func TestHandleWebhook_MistralUnavailableShownWhenVibeDetected(t *testing.T) {
+	// The host visibly runs Vibe, so a credential store failure is
+	// actionable and stays visible without an explicit opt-in.
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
+	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, true)
+
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	var report AllProvidersReport
+	require.NoError(t, json.Unmarshal(resp.Body, &report))
+	un := findUnavailable(&report, "mistral")
+	require.NotNil(t, un, "a Vibe host shows its credential store failure")
+	require.Equal(t, "provider_unavailable", un.Kind)
+}
+
+func TestHandleWebhook_MistralUnavailableShownWhenEnabled(t *testing.T) {
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "mistral,codex"}), nil, perProviderRunner(nil))
+	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, false)
+
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	var report AllProvidersReport
+	require.NoError(t, json.Unmarshal(resp.Body, &report))
+	un := findUnavailable(&report, "mistral")
+	require.NotNil(t, un, "an explicitly enabled mistral shows its unavailable state")
+	require.Equal(t, "provider_unavailable", un.Kind)
 }

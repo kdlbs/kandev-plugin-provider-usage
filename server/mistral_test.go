@@ -31,8 +31,13 @@ func (f *fakeKeyring) lookup(service, account string) (string, error) {
 
 func keyringKey(service, account string) string { return service + "\x00" + account }
 
-// fakeResolver builds a resolver whose every source is scripted.
+// fakeResolver builds a resolver whose every source is scripted. The Vibe
+// home directory is reported as absent unless dirExists says otherwise.
 func fakeResolver(env map[string]string, kr *fakeKeyring, dotenv string, home string, now time.Time) *mistralResolver {
+	return fakeResolverWithDirExists(env, kr, dotenv, home, now, func(string) bool { return false })
+}
+
+func fakeResolverWithDirExists(env map[string]string, kr *fakeKeyring, dotenv string, home string, now time.Time, dirExists func(string) bool) *mistralResolver {
 	return &mistralResolver{
 		getenv:  func(k string) string { return env[k] },
 		keyring: kr.lookup,
@@ -42,8 +47,9 @@ func fakeResolver(env map[string]string, kr *fakeKeyring, dotenv string, home st
 			}
 			return nil, errors.New("not found")
 		},
-		homeDir: func() (string, error) { return home, nil },
-		now:     func() time.Time { return now },
+		homeDir:   func() (string, error) { return home, nil },
+		dirExists: dirExists,
+		now:       func() time.Time { return now },
 	}
 }
 
@@ -360,4 +366,39 @@ func TestMistralResolver_UnparseableOIDCExpiryRequiresReauth(t *testing.T) {
 	cred := r.resolve()
 	require.Equal(t, mistralCredReauth, cred.state)
 	require.Empty(t, cred.token)
+}
+
+// Python keyring's SecretService backend stores the account name under the
+// "username" attribute (keyring backend.py default scheme), which is what
+// `vibe login` writes on Linux. Looking up the "account" attribute never
+// matches those items, so keyring-only logins were missed.
+func TestSecretToolLookupArgsUsesUsernameAttribute(t *testing.T) {
+	args := secretToolLookupArgs("ai.mistral.vibe", "MISTRAL_API_KEY")
+	require.Equal(t, []string{"lookup", "service", "ai.mistral.vibe", "username", "MISTRAL_API_KEY"}, args)
+}
+
+func TestMistralResolver_VibeDetectedWhenHomeExists(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolverWithDirExists(nil, kr, "", "/home/u", mistralTestNow, func(path string) bool {
+		return path == "/home/u/.vibe"
+	})
+	cred := r.resolve()
+	require.Equal(t, mistralCredSetup, cred.state)
+	require.True(t, cred.vibeDetected, "a present Vibe home directory marks the host as a Vibe host")
+}
+
+func TestMistralResolver_VibeDetectedFromEnv(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolver(map[string]string{"VIBE_HOME": "/custom/vibe"}, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredSetup, cred.state)
+	require.True(t, cred.vibeDetected, "VIBE_HOME in the environment marks the host as a Vibe host")
+}
+
+func TestMistralResolver_NoVibePresenceNotDetected(t *testing.T) {
+	kr := &fakeKeyring{entries: map[string]string{}}
+	r := fakeResolver(nil, kr, "", "/home/u", mistralTestNow)
+	cred := r.resolve()
+	require.Equal(t, mistralCredSetup, cred.state)
+	require.False(t, cred.vibeDetected)
 }
