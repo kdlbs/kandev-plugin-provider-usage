@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +19,10 @@ import (
 // Mistral Vibe Code subscription utilization, read with the existing Vibe
 // login. The resolver follows Vibe's own credential precedence read-only:
 // process env, then the keyring (current then legacy service), then
-// $VIBE_HOME/.env, then unexpired OIDC tokens. Nothing is written, rotated,
-// or refreshed, and the credential value never appears in errors, logs, or
-// retained data — only its source kind and usability state are reported.
+// $VIBE_HOME/.env, then unexpired OIDC tokens from the keyring or Vibe 3.2.7's
+// file store. Nothing is written, rotated, or refreshed, and the credential
+// value never appears in errors, logs, or retained data — only its source
+// kind and usability state are reported.
 //
 // Billing endpoints (GET, Bearer token, bounded timeout, no redirects):
 //   - /v1/billing/subscription → plan name
@@ -36,6 +38,9 @@ const (
 	mistralOIDCService          = "ai.mistral.vibe.oidc"
 	mistralOIDCAccount          = "cli-oidc:v1:tokens"
 	mistralEnvKey               = "MISTRAL_API_KEY"
+	// mistralTokenStoreEnv is Vibe 3.2.7's store override
+	// (vibe/utils/token_store.py: keyring, file, or memory; unset means auto).
+	mistralTokenStoreEnv = "VIBE_TOKEN_STORE"
 )
 
 // mistralCredKind identifies where a credential came from. It is safe to
@@ -65,14 +70,13 @@ var (
 	errMistralKeyringUnsupported   = errors.New("mistral: keyring unsupported on this platform")
 )
 
-// mistralCredential is the resolved login. token and headers are transient:
-// they exist only to authorize the billing call and must never be logged,
-// persisted, or included in error strings.
+// mistralCredential is the resolved login. token is transient: it exists only
+// to authorize the billing call and must never be logged, persisted, or
+// included in error strings.
 type mistralCredential struct {
-	kind    mistralCredKind
-	state   mistralCredState
-	token   string
-	headers map[string]string
+	kind  mistralCredKind
+	state mistralCredState
+	token string
 	// vibeDetected reports whether a Vibe presence is visible on this host
 	// (VIBE_HOME set or the Vibe home directory present). Unavailable states
 	// surface only to operators who opted in or actually use Vibe.
@@ -114,7 +118,7 @@ func (r *mistralResolver) resolve() mistralCredential {
 		return cred
 	}
 
-	if cred := r.resolveOIDC(); cred.state == mistralCredReady || cred.state == mistralCredReauth {
+	if cred := r.resolveOIDC(); cred.state != mistralCredSetup {
 		return cred
 	}
 
@@ -132,23 +136,32 @@ func (r *mistralResolver) vibeDetected() bool {
 	if strings.TrimSpace(r.getenv("VIBE_HOME")) != "" {
 		return true
 	}
-	home, err := r.homeDir()
-	if err != nil || r.dirExists == nil {
+	dir, ok := r.vibeHomeDir()
+	if !ok || r.dirExists == nil {
 		return false
 	}
-	return r.dirExists(home + "/.vibe")
+	return r.dirExists(dir)
+}
+
+// vibeHomeDir resolves $VIBE_HOME, defaulting to ~/.vibe.
+func (r *mistralResolver) vibeHomeDir() (string, bool) {
+	dir := strings.TrimSpace(r.getenv("VIBE_HOME"))
+	if dir != "" {
+		return dir, true
+	}
+	home, err := r.homeDir()
+	if err != nil {
+		return "", false
+	}
+	return home + "/.vibe", true
 }
 
 // resolveDotEnv reads MISTRAL_API_KEY from $VIBE_HOME/.env (default
 // ~/.vibe/.env). VIBE_HOME itself comes from the process environment.
 func (r *mistralResolver) resolveDotEnv() (mistralCredential, bool) {
-	dir := strings.TrimSpace(r.getenv("VIBE_HOME"))
-	if dir == "" {
-		home, err := r.homeDir()
-		if err != nil {
-			return mistralCredential{}, false
-		}
-		dir = home + "/.vibe"
+	dir, ok := r.vibeHomeDir()
+	if !ok {
+		return mistralCredential{}, false
 	}
 	raw, err := r.readFile(dir + "/.env")
 	if err != nil {
@@ -172,51 +185,193 @@ func (r *mistralResolver) resolveDotEnv() (mistralCredential, bool) {
 	return mistralCredential{}, false
 }
 
-// mistralOIDCEntry is the cli-oidc:v1:tokens keyring payload. The exact shape
-// is owned by the core login contract; the resolver reads it defensively:
-// unparseable JSON or a missing token means no entry, while an unparseable
-// expiry means the login must be re-established.
+// mistralOIDCEntry is the stored cli-oidc:v1:tokens payload. Vibe writes
+// OidcTokens.model_dump_json() (vibe/setup/auth/_oidc_credentials.py):
+// expires_at is a unix epoch float and no headers are stored — the billing
+// call derives the Authorization header from the access token. Unknown fields
+// are ignored so additive Vibe changes keep parsing.
 type mistralOIDCEntry struct {
-	AccessToken string            `json:"access_token"`
-	ExpiresAt   string            `json:"expires_at"`
-	Headers     map[string]string `json:"headers"`
+	Version     *int            `json:"version"`
+	AccessToken string          `json:"access_token"`
+	ExpiresAt   json.RawMessage `json:"expires_at"`
 }
 
-// resolveOIDC returns the OIDC credential when unexpired, a reauth state when
-// expired or when the expiry cannot be parsed, and a setup state when no
-// usable entry exists.
+// expiry returns the unix epoch expiry and whether it is a usable number. A
+// missing, null, or non-numeric expiry is unproven.
+func (e mistralOIDCEntry) expiry() (float64, bool) {
+	if len(e.ExpiresAt) == 0 || string(e.ExpiresAt) == "null" {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(string(e.ExpiresAt), 64)
+	if err != nil {
+		return 0, false
+	}
+	return f, true
+}
+
+// decodeMistralStoredJSON mirrors Vibe's _decode_stored_json: macOS
+// security(1) prints legacy entries as hex, so a body not starting with '{'
+// is tried as hex before being used as-is.
+func decodeMistralStoredJSON(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "{") {
+		return raw
+	}
+	if decoded, err := hex.DecodeString(raw); err == nil && strings.HasPrefix(string(decoded), "{") {
+		return string(decoded)
+	}
+	return raw
+}
+
+// parseMistralOIDCEntry decodes one stored payload. An unparseable body, an
+// unsupported version, or a missing token means the entry cannot be read.
+func parseMistralOIDCEntry(raw string) (mistralOIDCEntry, bool) {
+	var entry mistralOIDCEntry
+	if err := json.Unmarshal([]byte(decodeMistralStoredJSON(raw)), &entry); err != nil {
+		return mistralOIDCEntry{}, false
+	}
+	if entry.Version != nil && *entry.Version != 1 {
+		return mistralOIDCEntry{}, false
+	}
+	if entry.AccessToken == "" {
+		return mistralOIDCEntry{}, false
+	}
+	return entry, true
+}
+
+func mistralExpiryOf(entry mistralOIDCEntry) float64 {
+	f, _ := entry.expiry()
+	return f
+}
+
+// oidcCredFromEntry maps a parsed entry to a credential state: expired, or an
+// expiry that cannot be proven, means the login must be re-established.
+func (r *mistralResolver) oidcCredFromEntry(entry mistralOIDCEntry) mistralCredential {
+	expires, ok := entry.expiry()
+	if !ok || float64(r.now().UnixNano())/1e9 >= expires {
+		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}
+	}
+	return mistralCredential{kind: mistralCredOIDC, state: mistralCredReady, token: entry.AccessToken}
+}
+
+// resolveOIDC reads the stored OIDC login. A readable keyring entry is
+// compared against the file store's :fallback entry and the newer session
+// wins, as Vibe 3.2.7 does (_read_keyring_with_linux_fallback); recency is
+// compared by expiry here, where Vibe also compares JWT iat. With no readable
+// keyring entry, the file store at $VIBE_HOME/oidc_tokens.json is the
+// auto-mode fallback for hosts without a usable keyring backend. Like a
+// corrupt keyring entry, an unreadable store reads as "no login found"
+// (setup) in this plugin. The file fallback is read on every platform (Vibe
+// restricts its auto fallback to Linux and macOS over SSH; explicit
+// VIBE_TOKEN_STORE=file is honored everywhere).
 func (r *mistralResolver) resolveOIDC() mistralCredential {
+	switch store := strings.ToLower(strings.TrimSpace(r.getenv(mistralTokenStoreEnv))); store {
+	case "keyring":
+		entry, _ := r.readOIDCKeyringEntry()
+		if entry == nil {
+			return mistralCredential{state: mistralCredSetup}
+		}
+		return r.oidcCredFromEntry(*entry)
+	case "file":
+		return r.resolveOIDCFile()
+	case "memory":
+		// A memory store persists nothing another process can consult.
+		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+	case "":
+	default:
+		// Vibe raises on an invalid VIBE_TOKEN_STORE; fail closed the same way.
+		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+	}
+	entry, _ := r.readOIDCKeyringEntry()
+	if entry == nil {
+		return r.resolveOIDCFile()
+	}
+	if fallback, ok := r.readOIDCFileFallbackEntry(); ok && mistralExpiryOf(fallback) > mistralExpiryOf(*entry) {
+		return r.oidcCredFromEntry(fallback)
+	}
+	return r.oidcCredFromEntry(*entry)
+}
+
+// readOIDCKeyringEntry returns the parsed cli-oidc:v1:tokens keyring entry
+// with ok=true, or nil when no usable entry exists (lookup failure, or an
+// entry that cannot be read — this plugin maps those to "no login found").
+func (r *mistralResolver) readOIDCKeyringEntry() (*mistralOIDCEntry, bool) {
 	raw, err := r.keyring(mistralOIDCService, mistralOIDCAccount)
 	if err != nil || strings.TrimSpace(raw) == "" {
-		return mistralCredential{state: mistralCredSetup}
+		return nil, false
 	}
-	var entry mistralOIDCEntry
-	if err := json.Unmarshal([]byte(raw), &entry); err != nil || entry.AccessToken == "" {
-		return mistralCredential{state: mistralCredSetup}
+	entry, ok := parseMistralOIDCEntry(raw)
+	if !ok {
+		return nil, false
 	}
-	expires, err := time.Parse(time.RFC3339, entry.ExpiresAt)
+	return &entry, true
+}
+
+// readOIDCFileStore reads and validates $VIBE_HOME/oidc_tokens.json
+// (FileTokenStore format). ok is false when the file is absent, the home is
+// unresolvable, or the file is corrupt or an unsupported version.
+func (r *mistralResolver) readOIDCFileStore() (map[string]string, bool) {
+	dir, ok := r.vibeHomeDir()
+	if !ok {
+		return nil, false
+	}
+	raw, err := r.readFile(dir + "/oidc_tokens.json")
 	if err != nil {
-		// The entry exists with a token but its validity cannot be proven:
-		// the login needs to be re-established, not set up from scratch.
-		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}
+		return nil, false
 	}
-	if !expires.After(r.now()) {
-		return mistralCredential{kind: mistralCredOIDC, state: mistralCredReauth}
+	var store struct {
+		Version int               `json:"version"`
+		Entries map[string]string `json:"entries"`
 	}
-	return mistralCredential{
-		kind:    mistralCredOIDC,
-		state:   mistralCredReady,
-		token:   entry.AccessToken,
-		headers: entry.Headers,
+	if err := json.Unmarshal(raw, &store); err != nil || store.Version != 1 || store.Entries == nil {
+		return nil, false
+	}
+	return store.Entries, true
+}
+
+// readOIDCFileFallbackEntry reads only the :fallback entry of the file store,
+// for recency comparison against a readable keyring entry. A missing,
+// corrupt, or unreadable store yields ok=false: Vibe ignores an invalid
+// fallback file while the keyring is readable.
+func (r *mistralResolver) readOIDCFileFallbackEntry() (mistralOIDCEntry, bool) {
+	entries, ok := r.readOIDCFileStore()
+	if !ok {
+		return mistralOIDCEntry{}, false
+	}
+	return parseMistralOIDCEntry(entries[mistralOIDCAccount+":fallback"])
+}
+
+// resolveOIDCFile reads the file store as the login source. When both the
+// plain and the :fallback entry parse, the newer expiry wins and ties favor
+// :fallback, as Vibe's auto mode does; unreadable entries read as "no login
+// found" in this plugin.
+func (r *mistralResolver) resolveOIDCFile() mistralCredential {
+	entries, ok := r.readOIDCFileStore()
+	if !ok {
+		return mistralCredential{state: mistralCredSetup}
+	}
+	plainEntry, plainOK := parseMistralOIDCEntry(entries[mistralOIDCAccount])
+	fallbackEntry, fallbackOK := parseMistralOIDCEntry(entries[mistralOIDCAccount+":fallback"])
+	switch {
+	case plainOK && fallbackOK:
+		if mistralExpiryOf(plainEntry) > mistralExpiryOf(fallbackEntry) {
+			return r.oidcCredFromEntry(plainEntry)
+		}
+		return r.oidcCredFromEntry(fallbackEntry)
+	case plainOK:
+		return r.oidcCredFromEntry(plainEntry)
+	case fallbackOK:
+		return r.oidcCredFromEntry(fallbackEntry)
+	default:
+		return mistralCredential{state: mistralCredSetup}
 	}
 }
 
 // --- billing adapter ------------------------------------------------------------
 
-// jsonGetter GETs url with a bearer token and extra headers, returning status
-// and body. exec-free seam: real HTTP in production (realJSONGet), scripted in
-// tests.
-type jsonGetter func(ctx context.Context, url, token string, headers map[string]string) (int, []byte, error)
+// jsonGetter GETs url with a bearer token, returning status and body.
+// exec-free seam: real HTTP in production (realJSONGet), scripted in tests.
+type jsonGetter func(ctx context.Context, url, token string) (int, []byte, error)
 
 // mistralError is a typed failure state. msg never contains credential
 // material; status is the HTTP status when one was received.
@@ -297,7 +452,7 @@ func (c *mistralClient) fetchUsage(ctx context.Context) (*ProviderUsage, error) 
 // call GETs one billing path and decodes the response. Non-2xx statuses and
 // malformed bodies are typed errors; neither ever yields a zero reading.
 func (c *mistralClient) call(ctx context.Context, path string, out any) error {
-	status, raw, err := c.get(ctx, c.base+path, c.cred.token, c.cred.headers)
+	status, raw, err := c.get(ctx, c.base+path, c.cred.token)
 	if err != nil {
 		return &mistralError{state: mistralCredUnavailable, msg: fmt.Sprintf("%s: transport: %v", path, err)}
 	}
@@ -412,7 +567,7 @@ func classifySecretToolError(err error) error {
 }
 
 // realJSONGet is the production jsonGetter: bounded timeout, no redirects.
-func realJSONGet(ctx context.Context, url, token string, headers map[string]string) (int, []byte, error) {
+func realJSONGet(ctx context.Context, url, token string) (int, []byte, error) {
 	client := &http.Client{
 		Timeout: 15 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -424,9 +579,6 @@ func realJSONGet(ctx context.Context, url, token string, headers map[string]stri
 		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
