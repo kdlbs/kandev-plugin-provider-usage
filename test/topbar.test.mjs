@@ -328,6 +328,27 @@ test("Providers shown filters providers together with each section's Show usage 
   app.unmount();
 });
 
+test("Providers shown understands CodexBar's CLI spelling of a provider", async () => {
+  const report = { ...snapshot, detected_providers: ["alibabatokenplan", "codex"].map(provider => ({ provider, via: "usage" })) };
+  const saveAfter = async (config, id, checked) => {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, report, config);
+    const box = () => nodes(settingsInput(tree, "shown_providers"), n => n.props.value === id)[0];
+    assert.equal(box().props.checked, !checked);
+    box().props.onChange({ target: { checked } }); tree = app.render();
+    saveSettings(tree).props.onClick();
+    app.requests.at(-1).resolve({ config }); await flush();
+    const saved = JSON.parse(app.requests.at(-1).init.body).config;
+    app.unmount();
+    return saved;
+  };
+  const allowed = { codexbar_providers: "alibaba-token-plan" };
+  assert.deepEqual(await saveAfter(allowed, "alibabatokenplan", false), { ...allowed, disabled_providers: "alibabatokenplan" });
+  assert.deepEqual(await saveAfter({ ...allowed, disabled_providers: "alibaba-token-plan" }, "alibabatokenplan", true), allowed);
+  assert.deepEqual(await saveAfter(allowed, "codex", true), { codexbar_providers: "alibaba-token-plan,codex" });
+  assert.deepEqual(await saveAfter({ codexbar_providers: "codex" }, "alibabatokenplan", true), { codexbar_providers: "codex,alibaba-token-plan" });
+});
+
 test("providers found only by usage stay in Settings when the scan finished first", async () => {
   const app = mount("plugin-settings"); app.render();
   app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "codex", via: "cli" }] });

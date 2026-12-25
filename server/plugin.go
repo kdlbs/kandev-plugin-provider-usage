@@ -559,6 +559,9 @@ type AllProvidersReport struct {
 	// Every known omp account by provider, with its last reading. Kept apart
 	// from Providers because a card can come from another source.
 	ompAccounts map[string][]ompAccount
+	// CodexBar's cards before omp changed them, including earlier ones that it
+	// failed to refresh.
+	codexbarCards map[string]ProviderUsage
 	// Providers listed in Unavailable only because of omp. CodexBar did not
 	// fail for these, so its earlier card must not return.
 	ompOnlyFailures []string

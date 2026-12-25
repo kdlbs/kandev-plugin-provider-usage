@@ -352,20 +352,24 @@ function statusMeterDetail(usage, skipExpired, translation) {
   var selected = null;
   var selectedPct = -1;
   var now = skipExpired ? Date.now() : 0;
-  function consider(window, allowScoped) {
-    if (!window || window.usage_unknown || (!allowScoped && window.scoped)) return;
-    var pct = window.utilization_pct;
-    if (!Number.isFinite(pct)) return;
-    if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return;
-    if (pct > selectedPct) {
-      selected = window;
-      selectedPct = pct;
-    }
+  function peak(account, allowScoped) {
+    return windows.reduce(function (best, window) {
+      if (!window || (window.account || 0) !== account || window.usage_unknown || (!allowScoped && window.scoped)) return best;
+      if (!Number.isFinite(window.utilization_pct)) return best;
+      if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return best;
+      return !best || window.utilization_pct > best.utilization_pct ? window : best;
+    }, null);
   }
-  for (var i = 0; i < windows.length; i++) consider(windows[i], false);
-  if (!selected) {
-    for (var j = 0; j < windows.length; j++) consider(windows[j], true);
-  }
+  // Scoped windows count only for an account that has nothing else.
+  windows.map(function (window) { return (window && window.account) || 0; })
+    .filter(function (account, i, all) { return all.indexOf(account) === i; })
+    .forEach(function (account) {
+      var window = peak(account, false) || peak(account, true);
+      if (window && window.utilization_pct > selectedPct) {
+        selected = window;
+        selectedPct = window.utilization_pct;
+      }
+    });
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
   var used = fmtPct(pct);
   // A spent balance can be known without a percentage.
@@ -2010,8 +2014,13 @@ var PROVIDER_SETTING_FIELDS = {
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
 };
 
+// CodexBar's CLI spells this id differently from its output. The allowlist is
+// passed to the CLI, so it keeps the CLI's spelling.
+var CODEXBAR_CLI_NAMES = { alibabatokenplan: "alibaba-token-plan" };
+var PROVIDER_ID_ALIASES = { opencode: "opencodego", "alibaba-token-plan": "alibabatokenplan" };
+
 function settingsList(value) {
-  return String(value || "").toLowerCase().split(",").map(function (id) { return id.trim() === "opencode" ? "opencodego" : id.trim(); }).filter(Boolean);
+  return String(value || "").toLowerCase().split(",").map(function (id) { return PROVIDER_ID_ALIASES[id.trim()] || id.trim(); }).filter(Boolean);
 }
 
 function settingsProviderEnabled(config, id) {
@@ -2049,7 +2058,7 @@ function applySettingsChanges(config, changed) {
       else delete next.disabled_providers;
       var allowed = settingsList(next.codexbar_providers);
       if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
-        next.codexbar_providers = allowed.concat(id).join(",");
+        next.codexbar_providers = allowed.concat(id).map(function (other) { return CODEXBAR_CLI_NAMES[other] || other; }).join(",");
       }
       return;
     }

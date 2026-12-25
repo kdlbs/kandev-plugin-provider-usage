@@ -382,21 +382,24 @@ func TestOmpVerdictDecidesExhaustion(t *testing.T) {
 	for name, tc := range map[string]struct {
 		provider, id, limits, state string
 	}{
-		"codex paid overage":        {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "warning"), "available"},
-		"codex spent":               {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "exhausted"), "quota_exhausted"},
-		"codex cap beside a plan":   {"openai-codex", "codex", limit("openai-codex:primary", ``, "0.1", "ok") + "," + limit("openai-codex:spend-cap", `"tier":"credits"`, "1", "exhausted"), "available"},
-		"codex cap on its own":      {"openai-codex", "codex", limit("openai-codex:spend-cap", `"tier":"credits"`, "0.9", "exhausted"), "quota_exhausted"},
-		"devin daily quota":         {"devin", "devin", limit("devin:quota:daily", `"tier":"Free"`, "1", "exhausted"), "quota_exhausted"},
-		"devin flex credits":        {"devin", "devin", limit("devin:quota:daily", `"tier":"Pro"`, "0.1", "ok") + "," + limit("devin:credits:flex", `"tier":"Pro"`, "1", "exhausted"), "available"},
-		"cursor on-demand":          {"cursor", "cursor", limit("cursor:usd:individual-overall", ``, "0.2", "ok") + "," + limit("cursor:usd:individual-ondemand", ``, "1", "exhausted"), "available"},
-		"cursor requests per model": {"cursor", "cursor", limit("cursor:usd:individual-overall", ``, "0.2", "ok") + "," + limit("cursor:requests:gpt-4", ``, "1", "exhausted"), "available"},
-		"cursor older plan":         {"cursor", "cursor", limit("cursor:usd:planusage", ``, "1", "exhausted"), "quota_exhausted"},
-		"neuralwatt spent credits":  {"neuralwatt", "neuralwatt", limit("neuralwatt:subscription", ``, "0.25", "ok") + "," + limit("neuralwatt:credits", ``, "1", "exhausted"), "available"},
-		"neuralwatt all spent":      {"neuralwatt", "neuralwatt", limit("neuralwatt:subscription", ``, "1", "exhausted") + "," + limit("neuralwatt:credits", ``, "1", "exhausted"), "quota_exhausted"},
-		"grok product":              {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "0.2", "ok") + "," + limit("xai-oauth:product:api:1w", ``, "1", "exhausted"), "available"},
-		"grok credits spent":        {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "1", "exhausted"), "quota_exhausted"},
-		"grok on-demand headroom":   {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "1", "exhausted") + "," + limit("xai-oauth:on-demand", ``, "0.5", "ok"), "available"},
-		"claude extra usage":        {"anthropic", "claude", limit("anthropic:5h", ``, "0.2", "ok") + "," + limit("anthropic:extra", ``, "1", "exhausted"), "available"},
+		"codex paid overage":                    {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "warning"), "available"},
+		"codex spent":                           {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "exhausted"), "quota_exhausted"},
+		"codex cap beside a plan":               {"openai-codex", "codex", limit("openai-codex:primary", ``, "0.1", "ok") + "," + limit("openai-codex:spend-cap", `"tier":"credits"`, "1", "exhausted"), "available"},
+		"codex cap on its own":                  {"openai-codex", "codex", limit("openai-codex:spend-cap", `"tier":"credits"`, "0.9", "exhausted"), "quota_exhausted"},
+		"devin daily quota":                     {"devin", "devin", limit("devin:quota:daily", `"tier":"Free"`, "1", "exhausted"), "quota_exhausted"},
+		"devin flex credits":                    {"devin", "devin", limit("devin:quota:daily", `"tier":"Pro"`, "0.1", "ok") + "," + limit("devin:credits:flex", `"tier":"Pro"`, "1", "exhausted"), "available"},
+		"cursor on-demand":                      {"cursor", "cursor", limit("cursor:usd:individual-overall", ``, "0.2", "ok") + "," + limit("cursor:usd:individual-ondemand", ``, "1", "exhausted"), "available"},
+		"cursor requests per model":             {"cursor", "cursor", limit("cursor:usd:individual-overall", ``, "0.2", "ok") + "," + limit("cursor:requests:gpt-4", ``, "1", "exhausted"), "available"},
+		"cursor older plan":                     {"cursor", "cursor", limit("cursor:usd:planusage", ``, "1", "exhausted"), "quota_exhausted"},
+		"neuralwatt spent credits":              {"neuralwatt", "neuralwatt", limit("neuralwatt:subscription", ``, "0.25", "ok") + "," + limit("neuralwatt:credits", ``, "1", "exhausted"), "available"},
+		"neuralwatt all spent":                  {"neuralwatt", "neuralwatt", limit("neuralwatt:subscription", ``, "1", "exhausted") + "," + limit("neuralwatt:credits", ``, "1", "exhausted"), "quota_exhausted"},
+		"cursor older plan beside split quotas": {"cursor", "cursor", limit("cursor:usd:planusage", ``, "1", "exhausted") + "," + limit("cursor:usd:individual-auto", ``, "0.2", "ok") + "," + limit("cursor:usd:individual-api", ``, "0.1", "ok"), "available"},
+		"kimi purchased quota":                  {"kimi-code", "kimi", `{"id":"kimi-code:0","label":"Weekly","window":{"id":"7d"},"amount":{"usedFraction":0.28},"status":"ok"},{"id":"kimi-code:1","label":"Total quota","window":{"id":"30d"},"scope":{"shared":true},"amount":{"usedFraction":1},"status":"exhausted"}`, "available"},
+		"kimi weekly quota":                     {"kimi-code-global", "kimi", `{"id":"kimi-code-global:0","label":"Weekly","window":{"id":"7d"},"amount":{"usedFraction":1},"status":"exhausted"}`, "quota_exhausted"},
+		"grok product":                          {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "0.2", "ok") + "," + limit("xai-oauth:product:api:1w", ``, "1", "exhausted"), "available"},
+		"grok credits spent":                    {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "1", "exhausted"), "quota_exhausted"},
+		"grok on-demand headroom":               {"xai-oauth", "grok", limit("xai-oauth:credits:1w", ``, "1", "exhausted") + "," + limit("xai-oauth:on-demand", ``, "0.5", "ok"), "available"},
+		"claude extra usage":                    {"anthropic", "claude", limit("anthropic:5h", ``, "0.2", "ok") + "," + limit("anthropic:extra", ``, "1", "exhausted"), "available"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := ompDoc(`{"provider":"` + tc.provider + `","fetchedAt":1798113600000,"limits":[` + tc.limits + `]}`)
@@ -722,8 +725,13 @@ func TestOmpSameAccount(t *testing.T) {
 		require.Equal(t, tc.same, tc.other.same(login), name)
 	}
 	require.False(t, ompIdentity{provider: "zai"}.same(ompIdentity{provider: "zai"}), "unnamed keys")
-	require.True(t, ompIdentity{provider: "x", accountID: "1"}.same(ompIdentity{provider: "x", accountID: "1"}))
-	require.False(t, ompIdentity{provider: "x", accountID: "1", unclear: true}.same(ompIdentity{provider: "x", accountID: "1"}))
+	seat := ompIdentity{provider: "openai-codex", accountID: "workspace", orgID: "workspace"}
+	require.False(t, seat.same(seat), "team members share the workspace id")
+	github := ompIdentity{provider: "github-copilot", accountID: "octocat"}
+	require.True(t, github.same(github))
+	unclear := github
+	unclear.unclear = true
+	require.False(t, unclear.same(github))
 }
 
 func TestOmpReadingKeepsItsLoginAcrossAnUnreadPoll(t *testing.T) {
@@ -829,6 +837,99 @@ func TestOmpNewerCodexbarCardSurvivesItsOwnFailure(t *testing.T) {
 	}
 	doc = ompDoc(ompSimple("anthropic", "a@example.com", "0.3"))
 	require.Equal(t, []float64{30}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
+}
+
+func TestOmpPlanStaysPrivateOnAMixedCard(t *testing.T) {
+	doc := ompDoc(`{"provider":"github-copilot","fetchedAt":1798113600000,"metadata":{"accountId":"a"},"limits":[{"id":"copilot:premium","label":"Premium Requests","scope":{"tier":"business"},"amount":{"unit":"requests"},"status":"ok"}]}`,
+		`{"provider":"copilot","fetchedAt":1798113600000,"metadata":{"planType":"octo-login's plan"},"limits":[{"id":"x","label":"octo-login","amount":{"usedFraction":0.5}}]}`)
+	p := ompPlugin(t, nil, nil, &doc)
+	p.pollOnce(context.Background(), 0)
+	overview, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyOverview, ""))
+	require.NoError(t, err)
+	require.NotContains(t, string(overview.Body), "octo-login")
+	signedIn, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	require.Contains(t, string(signedIn.Body), "octo-login's plan")
+}
+
+func TestOmpCodexbarEvidenceOutlivesItsFailure(t *testing.T) {
+	const failed = `[{"provider":"claude","error":{"message":"service unavailable"}}]`
+	a, b := ompSimple("anthropic", "a@example.com", "1"), ompAt(ompSimple("anthropic", "b@example.com", "1"), 3*time.Minute)
+	unreadB := fmt.Sprintf(ompUnreadLogin, "b@example.com")
+	start := func(first []byte, used int) (*plugin, map[string][]byte, *[]byte) {
+		codexbar := map[string][]byte{"claude": ompCodexbar("claude", "b@example.com", used)}
+		doc := first
+		p := ompPlugin(t, map[string]any{"codexbar_providers": "claude"}, codexbar, &doc)
+		p.pollOnce(context.Background(), 0)
+		return p, codexbar, &doc
+	}
+
+	// CodexBar had newer usage of B when it failed. A fresh A does not erase that.
+	p, codexbar, doc := start(ompDoc(b), 12)
+	*doc = ompUnreadDoc(unreadB)
+	require.Equal(t, []float64{12}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
+	codexbar["claude"], *doc = []byte(failed), ompUnreadDoc(unreadB, a)
+	for range 2 {
+		report := p.pollOnce(context.Background(), 0)
+		require.Equal(t, []float64{100, 100}, ompShown(ompCard(t, report, "claude")))
+		record, _ := ompRecord(t, report, "claude")
+		require.Equal(t, "available", record["availability_state"])
+	}
+
+	// Both read B at once, CodexBar later than omp. Then both fail.
+	p, codexbar, doc = start(ompDoc(b), 12)
+	codexbar["claude"], *doc = []byte(failed), nil
+	for range 2 {
+		report := p.pollOnce(context.Background(), 0)
+		require.Equal(t, []float64{12}, ompShown(ompCard(t, report, "claude")))
+		record, partial := ompRecord(t, report, "claude")
+		require.Equal(t, "available", record["availability_state"])
+		require.True(t, partial)
+	}
+	codexbar["claude"] = []byte(`[{"provider":"claude","error":{"message":"not signed in"}}]`)
+	require.Equal(t, []float64{100}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")), "signing out of CodexBar removes its reading")
+}
+
+func TestOmpReadingFromBeforeALoginIsNotKept(t *testing.T) {
+	for minutes, kept := range map[time.Duration]bool{-time.Minute: true, time.Minute: false} {
+		doc := ompDoc(ompAt(ompSimple("anthropic", "a@example.com", "1"), 4*time.Minute))
+		p := ompPlugin(t, nil, nil, &doc)
+		p.pollOnce(context.Background(), 0)
+		login := ompNow.Add(-4 * time.Minute).Add(minutes).UnixMilli()
+		doc = ompUnreadDoc(fmt.Sprintf(`{"provider":"anthropic","type":"oauth","email":"a@example.com","authorizedAt":%d}`, login))
+		require.Equal(t, kept, ompCard(t, p.pollOnce(context.Background(), 0), "claude") != nil)
+	}
+}
+
+func TestOmpComparesCopilotLogins(t *testing.T) {
+	doc := ompDoc(`{"provider":"github-copilot","fetchedAt":1798113600000,"metadata":{"accountId":"octocat","email":"octo@example.com"},"limits":[{"id":"copilot:premium","label":"Premium Requests","amount":{"usedFraction":0.3}}]}`)
+	for label, kept := range map[string]bool{"octocat": true, "Octocat (Business)": true, "hubot": false, "octo@example.com": true, "hubot@example.com": false, "": true} {
+		codexbar := map[string][]byte{"copilot": []byte(`[{"provider":"copilot","usage":{"copilotMeteredZeroCredits":true,"identity":{"accountEmail":"` + label + `"},"updatedAt":"2026-12-24T11:59:00Z"}}]`)}
+		card := ompCard(t, ompPlugin(t, map[string]any{"codexbar_providers": "copilot"}, codexbar, &doc).pollOnce(context.Background(), 0), "copilot")
+		require.Equal(t, []float64{30}, ompShown(card), label)
+		require.Equal(t, kept, card.CopilotCredits != nil, label)
+	}
+}
+
+func TestOmpReplacesAntigravityGroups(t *testing.T) {
+	card := ompProvider{id: "antigravity", accounts: []ompAccount{{ompIdentity: ompIdentity{provider: "antigravity"}, windows: []UtilizationWindow{{Label: "Limit 1", UtilizationPct: 10}}}}}.card()
+	usage := ProviderUsage{Provider: "antigravity", AntigravityQuotaGroups: []*antigravityQuotaGroup{{}}, AntigravityLastReported: &antigravityQuotaReading{UtilizationPct: 83}}
+	usage.applyOmp(card)
+	require.Equal(t, []float64{10}, ompShown(&usage))
+	require.Nil(t, usage.AntigravityQuotaGroups)
+	require.Nil(t, usage.AntigravityLastReported)
+}
+
+func TestOmpPlanLeavesWithItsAccount(t *testing.T) {
+	codexbar := map[string][]byte{"codex": []byte(strings.Replace(ompCodexbarCodex, "Dev@example.com", "", 1))}
+	doc := ompDoc(ompCodexReport)
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "codex"}, codexbar, &doc)
+	require.Equal(t, "pro", ompCard(t, p.pollOnce(context.Background(), 0), "codex").Plan)
+	codexbar["codex"], doc = []byte(`[{"provider":"codex","error":{"message":"service unavailable"}}]`), ompDoc(ompSimple("openai-codex", "b@example.com", "0.4"))
+	card := ompCard(t, p.pollOnce(context.Background(), 0), "codex")
+	require.Equal(t, []float64{40}, ompShown(card))
+	require.NotNil(t, card.ResetCredits)
+	require.Equal(t, "plus", card.Plan, "CodexBar's own plan, not that of the omp login that left")
 }
 
 func TestOmpCursorLoginsWithholdExhaustion(t *testing.T) {

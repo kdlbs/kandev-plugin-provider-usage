@@ -81,6 +81,8 @@ type ompOutput struct {
 		ProjectID string `json:"projectId"`
 		OrgID     string `json:"orgId"`
 		OrgName   string `json:"orgName"`
+		// When this login was made, in epoch ms.
+		AuthorizedAt float64 `json:"authorizedAt"`
 	} `json:"accountsWithoutUsage"`
 }
 
@@ -103,6 +105,7 @@ type ompLimit struct {
 		Shared    bool   `json:"shared"` // covers the whole account
 	} `json:"scope"`
 	Window struct {
+		ID         string  `json:"id"`
 		Label      string  `json:"label"`
 		DurationMs float64 `json:"durationMs"`
 		ResetsAt   float64 `json:"resetsAt"`   // epoch ms
@@ -183,8 +186,8 @@ func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.
 
 // same reports whether two omp identities are certainly one account. A wrong
 // match would show one account's usage under another, so anything unclear is a
-// different account: the organization must match even when absent, an account ID
-// alone does not count once an email is known (team members share it), and an
+// different account. The organization must match even when absent. An account ID
+// alone can name a workspace that several members share, except on GitHub. An
 // API key without a login has nothing to match.
 func (a ompIdentity) same(b ompIdentity) bool {
 	if a.unclear || b.unclear || a.provider != b.provider || !strings.EqualFold(a.orgID, b.orgID) || !strings.EqualFold(a.orgName, b.orgName) ||
@@ -198,7 +201,7 @@ func (a ompIdentity) same(b ompIdentity) bool {
 	case a.email != "" || b.email != "":
 		return a.email != "" && b.email != ""
 	}
-	return a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
+	return a.provider == "github-copilot" && a.accountID != "" && b.accountID != ""
 }
 
 // ompAccount is one signed-in account and its latest known reading.
@@ -210,6 +213,7 @@ type ompAccount struct {
 	readFrom  ompIdentity         // the account as it was when windows were read
 	unread    bool                // not read this time; windows, if any, are an earlier reading
 	apiKey    bool
+	loginAt   time.Time // when an unread account signed in, if known
 }
 
 // identity combines the report's metadata with the scopes of its limits.
@@ -319,13 +323,16 @@ func (l ompLimit) scoped(r ompReport) bool {
 		case "cursor:usd:individual-auto", "cursor:usd:individual-api", "cursor:usd:individual-ondemand":
 			return true
 		}
-		// Older plans count requests per model. An overall quota replaces them.
-		return strings.HasPrefix(l.ID, "cursor:requests:") ||
-			r.limit("cursor:usd:individual-plan") != nil || r.limit("cursor:usd:individual-overall") != nil
+		// Older plans count requests per model. The current quotas replace them.
+		return strings.HasPrefix(l.ID, "cursor:requests:") || slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+			return strings.HasPrefix(other.ID, "cursor:usd:individual-") && other.ID != "cursor:usd:individual-ondemand"
+		})
 	case "xai-oauth":
 		return l.ID != "xai-oauth:credits:1w" && l.ID != "xai-oauth:included:1mo"
 	case "kiro":
 		return l.ID != "kiro:credits"
+	case "kimi-code", "kimi-code-global":
+		return l.Window.ID != "5h" && l.Window.ID != "7d" // purchased and total amounts
 	case "umans":
 		return l.ID == "umans:concurrency"
 	}
@@ -445,7 +452,7 @@ func (d ompOutput) providers(now time.Time) []ompProvider {
 	for _, a := range d.AccountsWithoutUsage {
 		add(a.Provider, ompAccount{
 			ompIdentity: ompIdentity{provider: a.Provider, email: a.Email, accountID: a.AccountID, projectID: a.ProjectID, orgID: a.OrgID, orgName: a.OrgName},
-			unread:      true, apiKey: a.Type == "api_key",
+			unread:      true, apiKey: a.Type == "api_key", loginAt: ompTime(a.AuthorizedAt),
 		})
 	}
 	return providers
@@ -483,7 +490,7 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 	for i, account := range p.accounts {
 		position := positions[i]
 		if account.unread {
-			if position >= 0 && ompHasReading(earlier[position]) &&
+			if position >= 0 && ompHasReading(earlier[position]) && !account.loginAt.After(earlier[position].fetchedAt) &&
 				(!ompHasReading(account) || earlier[position].fetchedAt.After(account.fetchedAt)) {
 				account.windows, account.plan, account.fetchedAt = earlier[position].windows, earlier[position].plan, earlier[position].fetchedAt
 				account.readFrom = earlier[position].readFrom
@@ -556,7 +563,7 @@ func (p ompProvider) card() (card ProviderUsage) {
 	}
 	several, planSet := len(p.accounts) > 1, false
 	defer func() {
-		if !slices.Contains(ompBuiltinProviders, p.accounts[0].provider) {
+		if p.any(func(a ompAccount) bool { return !slices.Contains(ompBuiltinProviders, a.provider) }) {
 			card.privatePlan, card.Plan = card.Plan, ""
 		}
 	}()
@@ -689,11 +696,16 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 	return result
 }
 
+// codexbarCLINames lists the ids that CodexBar's CLI spells differently from
+// its output. Settings use the CLI's spelling in the allowlist.
+var codexbarCLINames = map[string]string{"alibabatokenplan": "alibaba-token-plan"}
+
 func ompAllowed(cfg map[string]any, id string) bool {
 	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
-	return len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
-		return name == providersAll || ompProviderID(name) == id // CodexBar's CLI spells some ids differently
-	})
+	return !providerDisabled(cfg, id) && !providerDisabled(cfg, codexbarCLINames[id]) &&
+		(len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
+			return name == providersAll || name == id || name == codexbarCLINames[id]
+		}))
 }
 
 // ompUnreadAfter is the age at which a reading counts as unread. omp returns an
@@ -713,6 +725,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 	if earlier == nil {
 		earlier = &AllProvidersReport{}
 	}
+	r.keepCodexbarCards(cfg, earlier)
 	providers, reason := result.providers, "omp could not read usage for this provider"
 	if !result.status.Installed {
 		reason = "omp usage failed: " + result.status.Error
@@ -738,66 +751,76 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 		// Listed in Settings even when the allowlist excludes it, so its Show
 		// usage switch can add it.
 		r.ompDetected = append(r.ompDetected, id)
-		if !ompAllowed(cfg, id) || providerDisabled(cfg, id) || providerDisabled(cfg, provider.accounts[0].provider) {
+		if !ompAllowed(cfg, id) {
 			continue
 		}
 		if id == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
 			continue // the operator pinned which login to report
 		}
 		r.ompAccounts[id] = provider.accounts
-		var current *ProviderUsage
-		if i := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id }); i >= 0 {
-			current = &r.Providers[i]
-		}
-		if id == "cursor" && (current != nil || r.cursorVerificationFailed) {
+		live := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id })
+		if id == "cursor" && (live >= 0 || r.cursorVerificationFailed) {
 			// Cursor's own integration has more detail and honors the selected
 			// team. omp only fills in when it has no usage and no team failed.
-			if current != nil {
-				current.hideAccounts(provider.accounts)
+			if live >= 0 {
+				r.Providers[live].hideAccounts(provider.accounts)
 			}
 			continue
 		}
-		if current != nil {
-			// The two sources' quotas are never combined: codexbar rarely says
-			// enough to prove which of several logins it read.
-			card, measured := provider.card(), len(current.Windows) > 0
-			if !provider.any(ompFreshReading) {
-				if len(card.Windows) == 0 || measured && !current.FetchedAt.Before(card.FetchedAt) {
-					current.hideAccounts(provider.accounts)
-					continue
-				}
+		card, fresh := provider.card(), provider.any(ompFreshReading)
+		codexbar, known := r.codexbarCards[id]
+		if !known {
+			codexbarFailed := r.codexbarFailed(id)
+			if fresh {
+				r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
+			} else if provider.any(ompUnread) && r.addFailure(id, reason) && !codexbarFailed {
+				r.ompOnlyFailures = append(r.ompOnlyFailures, id)
+			}
+			if len(card.Windows) > 0 {
+				r.Providers = append(r.Providers, card)
+			}
+			continue
+		}
+		// The two sources' quotas are never combined: codexbar rarely says enough
+		// to prove which of several logins it read.
+		measured := len(codexbar.Windows) > 0
+		if !fresh && (len(card.Windows) == 0 || measured && !codexbar.FetchedAt.Before(card.FetchedAt)) {
+			codexbar.hideAccounts(provider.accounts)
+		} else {
+			if !fresh {
 				r.addFailure(id, reason)
 			}
-			current.applyOmp(card)
+			codexbar.applyOmp(card)
 			if measured {
 				// Codexbar may have newer usage of an unread account.
-				current.accountsHidden = max(current.accountsHidden, current.accountsUnread)
-			}
-			continue
-		}
-		fresh, codexbarFailed := provider.any(ompFreshReading), r.codexbarFailed(id)
-		if !fresh && provider.any(ompUnread) && r.addFailure(id, reason) && !codexbarFailed {
-			r.ompOnlyFailures = append(r.ompOnlyFailures, id)
-		}
-		if !provider.any(ompHasReading) {
-			continue
-		}
-		card := provider.card()
-		if i := slices.IndexFunc(earlier.Providers, func(u ProviderUsage) bool { return u.Provider == id }); i >= 0 && codexbarFailed {
-			if details := earlier.Providers[i]; !fresh && details.Source != sourceOmp && len(details.Windows) > 0 && !details.FetchedAt.Before(card.FetchedAt) {
-				continue // pollOnce brings back codexbar's newer card
-			} else if details.hasCodexbarDetails() {
-				details.applyOmp(card)
-				card = details
+				codexbar.accountsHidden = max(codexbar.accountsHidden, codexbar.accountsUnread)
 			}
 		}
-		if card.hasCodexbarDetails() {
-			// The failure entry marks these details as an earlier reading.
-			r.addFailure(id, "CodexBar could not refresh this provider's extra details")
-		} else if fresh {
+		if live >= 0 {
+			r.Providers[live] = codexbar
+			continue
+		}
+		if fresh && !codexbar.hasCodexbarDetails() {
 			r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
+		} else {
+			r.addFailure(id, "CodexBar could not refresh this provider") // marks what it supplied as earlier
 		}
-		r.Providers = append(r.Providers, card)
+		r.Providers = append(r.Providers, codexbar)
+	}
+}
+
+// keepCodexbarCards records codexbar's own cards before omp changes them, and
+// keeps the earlier ones that codexbar failed to refresh.
+func (r *AllProvidersReport) keepCodexbarCards(cfg map[string]any, earlier *AllProvidersReport) {
+	r.codexbarCards = map[string]ProviderUsage{}
+	for _, card := range r.Providers {
+		r.codexbarCards[card.Provider] = card
+	}
+	for id, card := range earlier.codexbarCards {
+		// Cursor and OpenCode can switch accounts, and handle their own failures.
+		if _, live := r.codexbarCards[id]; !live && id != "cursor" && id != "opencodego" && ompAllowed(cfg, id) && r.codexbarFailed(id) {
+			r.codexbarCards[id] = card
+		}
 	}
 }
 
@@ -836,7 +859,15 @@ func (u *ProviderUsage) hideAccounts(accounts []ompAccount) {
 
 // codexbarConflicts reports whether codexbar read a different account than a.
 func (u *ProviderUsage) codexbarConflicts(a ompAccount) bool {
-	return identityConflict(u.accountEmail, a.email) ||
+	email, login := u.accountEmail, ""
+	if !strings.Contains(email, "@") {
+		// CodexBar puts an account's label here when it has no email. For Copilot
+		// that is the GitHub login, sometimes followed by the plan.
+		login, _, _ = strings.Cut(email, " (")
+		email = ""
+	}
+	return identityConflict(email, a.email) ||
+		u.Provider == "copilot" && identityConflict(login, a.accountID) ||
 		u.Provider == "codex" && identityConflict(u.accountID, a.accountID) || // both use the ChatGPT account id
 		identityConflict(u.accountOrganization, a.orgName) && !strings.EqualFold(u.accountOrganization, a.orgID)
 }
@@ -856,4 +887,5 @@ func (u *ProviderUsage) applyOmp(card ProviderUsage) {
 	u.accountsHidden, u.accountsUnread = card.accountsHidden, card.accountsUnread
 	// These described codexbar's windows. omp's windows carry their own pace.
 	u.PacePrime, u.PaceSec = nil, nil
+	u.AntigravityQuotaGroups, u.AntigravityLastReported = nil, nil
 }

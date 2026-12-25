@@ -841,6 +841,11 @@ test("several accounts share a provider panel under their own names", () => {
       assert.equal(/last refresh was incomplete/.test(rendered), incomplete);
     }
   }
+  const split = [{ account: 1, label: "Auto Usage", utilization_pct: 90, scoped: true }, { account: 1, label: "API Usage", utilization_pct: 30, scoped: true }];
+  const peak = (windows) => statusMeterDetail({ provider: "cursor", windows }, true).pct;
+  assert.equal(peak(split), 90);
+  assert.equal(peak([...split, { account: 2, label: "Total Usage", utilization_pct: 10 }]), 90, "another account does not lower the headline");
+  assert.equal(peak([...split, { account: 1, label: "Total Usage", utilization_pct: 10 }]), 10, "scoped windows yield to the same account's total");
   const spent = { provider: "venice", windows: [{ label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" }] };
   const detail = statusMeterDetail(spent, true);
   assert.equal(detail.window, null);
