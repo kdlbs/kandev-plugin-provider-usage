@@ -368,18 +368,42 @@ test("providers found only by usage stay in Settings when the scan finished firs
   app.unmount();
 });
 
-test("omp usage is off by default and asks for a path only when on", async () => {
+test("omp has its own provider section, off by default", async () => {
+  const sections = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]);
+  const omp = tree => nodes(tree, n => n.props["data-provider-settings"] === "omp")[0];
+  const toggle = tree => nodes(omp(tree), n => n.props.type === "checkbox")[0];
   const app = mount("plugin-settings");
-  let tree = await loadSettings(app, snapshot);
-  assert.equal(settingsInput(tree, "omp_usage_enabled").props.value, "off");
-  assert.equal(settingsInput(tree, "omp_usage_command"), undefined);
-  settingsInput(tree, "omp_usage_enabled").props.onChange({ target: { value: "on" } });
+  const report = { ...snapshot, detected_providers: [{ provider: "zai", via: "usage" }, { provider: "codex", via: "cli" }] };
+  let tree = await loadSettings(app, report);
+  assert.deepEqual(sections(tree).filter(id => ["codex", "omp", "zai"].includes(id)), ["codex", "omp", "zai"], "listed among the providers by name");
+  assert.equal(toggle(tree).props.checked, false);
+  assert.match(text(omp(tree)), /Off/);
+  assert.equal(nodes(tree, n => n.props.id === "provider-setting-omp_usage_command").length, 1, "the path is only in the omp section");
+  assert.ok(settingsInput(omp(tree), "omp_usage_command"));
+  assert.ok(!nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").some(n => n.props.value === "omp"));
+
+  toggle(tree).props.onChange({ target: { checked: true } });
   tree = app.render();
-  assert.ok(settingsInput(tree, "omp_usage_command"));
+  assert.match(text(omp(tree)), /Save settings to read accounts/);
   saveSettings(tree).props.onClick();
   app.requests.at(-1).resolve({ config: {} }); await flush();
   assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { omp_usage_enabled: "on" });
   app.unmount();
+});
+
+test("the omp section shows what omp supplied or why it failed", async () => {
+  for (const [omp_usage, expected] of [
+    [{ installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" }, /Connected.*Supplies Codex.*v19\.8\.11/s],
+    [{ installed: false, stage: "fetch", source: "path", error: "exit status 1", hint: "Run `omp usage`" }, /Unavailable.*exit status 1.*Run `omp usage`/s],
+  ]) {
+    const app = mount("plugin-settings"); app.render();
+    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [] });
+    app.requests.find(r => r.url === "config").resolve({ config: { omp_usage_enabled: "on" } });
+    app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, omp_usage, providers: [{ provider: "codex", source: "omp", windows: [] }] }); await flush();
+    const section = nodes(app.render(), n => n.props["data-provider-settings"] === "omp")[0];
+    assert.match(text(section), expected);
+    app.unmount();
+  }
 });
 
 test("a failed CLI update clears an interrupted usage check and allows retry", async () => {
@@ -392,7 +416,7 @@ test("a failed CLI update clears an interrupted usage check and allows retry", a
   const tree = app.render();
   assert.equal(nodes(tree, n => n.type === "button" && text(n) === "Refresh usage")[0].props.disabled, false);
   pendingUsage.resolve({ providers: [] }); await flush();
-  assert.equal(nodes(app.render(), n => n.props["data-provider-settings"]).length, 2);
+  assert.equal(nodes(app.render(), n => n.props["data-provider-settings"]).length, 3, "both providers and omp");
   app.unmount();
 });
 
@@ -403,7 +427,7 @@ test("settings groups only discovered providers, keeping a signed-out installed 
     unavailable: [{ provider: "copilot", message: "Sign in to Copilot" }, { provider: "augment", message: "Not installed" }],
   }, { cursor_cookie_header: "********" });
   const sections = nodes(tree, n => n.props["data-provider-settings"]);
-  assert.deepEqual(sections.map(n => n.props["data-provider-settings"]), ["claude", "codex", "cursor", "copilot"]);
+  assert.deepEqual(sections.map(n => n.props["data-provider-settings"]), ["claude", "codex", "cursor", "copilot", "omp"]);
   assert.equal(nodes(tree, n => n.type === "function").length, 0);
   assert.ok(settingsInput(sections.find(n => n.props["data-provider-settings"] === "cursor"), "cursor_cookie_header"));
   assert.equal(settingsInput(sections.find(n => n.props["data-provider-settings"] === "cursor"), "cursor_agent_keychain").props.value, "off");

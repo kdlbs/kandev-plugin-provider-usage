@@ -154,7 +154,7 @@ the UI Refresh action when a fresh provider read is needed.
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
-- **omp usage (opt-in)**: turn on **Shared settings → omp usage** to also read
+- **omp usage (opt-in)**: turn on **Show usage** in the **omp** section to also read
   the accounts signed in to the [omp](https://github.com/can1357/oh-my-pi) CLI on the machine running Kandev.
   See [omp usage](#omp-usage).
 - **A background poller** refreshes a single snapshot of every provider every
@@ -360,8 +360,10 @@ leaves the other's readings in place.
   keeps OpenCode on the selected login, and Augment always uses its Analytics API.
 - `codexbar_providers` and **Providers shown** also apply to omp.
 
-**Shared settings → Advanced** shows the omp version, command and the providers
-it supplied, or why it could not run.
+Turn it on in the **omp** section, which is listed with the other providers. The
+section also holds the CLI path, and shows the omp version, command and the
+providers it supplied, or why it could not run. The limits themselves appear in
+each provider's own section.
 
 ### Switching OpenCode Go accounts
 

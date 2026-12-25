@@ -176,6 +176,7 @@ function statusBarParts(value) {
 }
 
 var PROVIDER_LABELS = {
+  omp: "omp",
   claude: "Claude",
   codex: "Codex / OpenAI",
   gemini: "Gemini",
@@ -198,6 +199,7 @@ function providerLabel(id) {
 // Monogram fallback only — used for a provider with no real brand mark in
 // PROVIDER_SVG below. A small rounded square in a brand-ish hue.
 var PROVIDER_ICON = {
+  omp: { mono: "om", bg: "#7c5cd6" },
   claude: { mono: "Cl", bg: "#d97757" },
   codex: { mono: "Cx", bg: "#10a37f" },
   gemini: { mono: "Ge", bg: "#4285f4" },
@@ -1770,6 +1772,10 @@ function codexbarRow(h, st) {
   });
 }
 
+function ompSupplied(providers) {
+  return (providers || []).filter(function (p) { return p.source === "omp"; }).map(function (p) { return providerLabel(p.provider); });
+}
+
 // ompRow: the omp source's health and which providers it supplied. The backend
 // omits the status while the source is off, and so does this row.
 function ompRow(h, d) {
@@ -1784,8 +1790,7 @@ function ompRow(h, d) {
       badge: st.stage === "resolve" ? "missing" : "not working",
     });
   }
-  var supplied = (d.providers || []).filter(function (p) { return p.source === "omp"; })
-    .map(function (p) { return providerLabel(p.provider); });
+  var supplied = ompSupplied(d.providers);
   return statusRow(h, {
     ok: true,
     title: "omp usage",
@@ -1877,7 +1882,6 @@ function settingsStatusBody(host, state, reload, update, updateState) {
       updateState.error ? h("div", { role: "alert", style: { fontSize: "12px", color: COLOR.high } },
         "Couldn't update CodexBar: " + updateState.error) : null,
       updateState.message ? h("div", { role: "status", style: { fontSize: "12px" } }, updateState.message) : null,
-      ompRow(h, d),
     );
   }
   return h("div", null, header, body);
@@ -2004,7 +2008,7 @@ var SETTINGS_FIELDS = {
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
   display_threshold_high: { label: "High usage at (%)", type: "number", min: 0, max: 100, default: 90 },
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
-  omp_usage_enabled: { label: "omp usage", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Also read usage for the accounts signed in to the omp CLI on the machine running Kandev. Its limits replace CodexBar's for the same provider." },
+  omp_usage_enabled: { label: "omp usage", default: "off" },
   omp_usage_command: { label: "omp CLI path", hint: "Leave empty to use the omp command on PATH." },
 };
 var PROVIDER_SETTING_FIELDS = {
@@ -2231,6 +2235,35 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
     };
   }
   return { label: "Detected", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "No usage has been reported yet. Check your " + name + " connection on this machine, then refresh usage." };
+}
+
+// ompConnection describes the omp section. Unlike other providers, omp has no
+// quota of its own: it reads usage for the providers its accounts belong to.
+function ompConnection(status, providers, enabled, pending) {
+  if (!enabled) return { label: "Off", tone: "neutral", summary: "Usage from omp accounts is not shown" };
+  if (status && !status.installed) return { label: "Unavailable", tone: "warning", summary: "omp usage could not be read" };
+  if (status) {
+    var names = ompSupplied(providers);
+    return { label: "Connected", tone: "good", summary: names.length ? "Supplies " + names.join(", ") : "Supplies none of the providers shown" };
+  }
+  return pending ? { label: "Checking usage", tone: "neutral", summary: "Reading accounts signed in to omp" }
+    : { label: "Not checked yet", tone: "neutral", summary: "Save settings to read accounts signed in to omp" };
+}
+
+function ompSettings(host, data, enabled, pending, busy, change, commandField) {
+  var h = host.jsx, provider = { provider: "omp" };
+  var connection = ompConnection(data.omp_usage, data.providers, enabled, pending);
+  return h(host.ui.Card, { key: "omp", style: { padding: 0, minWidth: 0, gap: 0 } }, h("details", { "data-provider-settings": "omp" },
+    settingsProviderSummary(host, provider, null, connection, enabled),
+    h("div", { className: "provider-settings-body" },
+      h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" } },
+        h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("omp_usage_enabled", event.target.checked ? "on" : "off"); } }), "Show usage"),
+      h("div", { className: "provider-settings-notice" },
+        "Reads usage for every account signed in to the omp CLI on the machine running Kandev. The limits appear in each provider's own section and replace CodexBar's for that provider."),
+      enabled ? ompRow(h, data) : null,
+      commandField,
+    ),
+  ));
 }
 
 function settingsProviderSummary(host, provider, usage, connection, enabled, warn, high) {
@@ -2644,7 +2677,8 @@ function makeSettingsStatus(host) {
       configState.error ? h("div", { role: "alert" }, configState.error, " ", h(ui.Button, { type: "button", onClick: loadConfig }, "Retry settings")) : null,
       state.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, state.error) : null,
       !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? translatedText(translation, "loadingSettings", "Loading settings…") : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-        providers.map(function (provider) {
+        providers.concat({ provider: "omp" }).sort(function (a, b) { return providerLabel(a.provider).localeCompare(providerLabel(b.provider)); }).map(function (provider) {
+          if (provider.provider === "omp") return ompSettings(host, state.data || {}, value("omp_usage_enabled") === "on", state.loading, busy, change, field("omp_usage_command"));
           var id = provider.provider, enabled = value("enabled:" + id);
           var usage = ((state.data && state.data.providers) || []).find(function (p) { return p.provider === id; });
           var failure = ((state.data && state.data.unavailable) || []).find(function (p) { return p.provider === id; });
@@ -2665,7 +2699,6 @@ function makeSettingsStatus(host) {
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
           h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
-            field("omp_usage_enabled"), value("omp_usage_enabled") === "on" ? field("omp_usage_command") : null,
             field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
