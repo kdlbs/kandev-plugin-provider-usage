@@ -48,6 +48,14 @@ func ompProviderID(id string) string {
 
 // --- `omp usage --json` wire types (subset) ------------------------------------
 
+type ompOutput struct {
+	Reports []ompReport `json:"reports"`
+	// Signed-in accounts whose usage omp could not read this time.
+	AccountsWithoutUsage []struct {
+		Provider string `json:"provider"`
+	} `json:"accountsWithoutUsage"`
+}
+
 type ompReport struct {
 	Provider  string         `json:"provider"`
 	FetchedAt float64        `json:"fetchedAt"` // epoch ms
@@ -271,31 +279,29 @@ func (p *plugin) probeOmp(ctx context.Context, cmd resolvedCommand) InstallStatu
 	return status
 }
 
-func runOmpUsage(ctx context.Context, cmd resolvedCommand, run runner) ([]ompReport, error) {
+func runOmpUsage(ctx context.Context, cmd resolvedCommand, run runner) (doc ompOutput, err error) {
 	ctx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 	defer cancel()
 	out, runErr := run(ctx, cmd.Argv[0], append(argvTail(cmd), "usage", "--json")...)
-	var doc struct {
-		Reports []ompReport `json:"reports"`
-	}
 	parseErr := json.Unmarshal(out, &doc)
 	switch {
 	case parseErr == nil && (runErr == nil || len(doc.Reports) > 0):
-		return doc.Reports, nil
+		return doc, nil
 	case ctx.Err() != nil:
-		return nil, fmt.Errorf("omp usage timed out: %w", ctx.Err())
+		return doc, fmt.Errorf("omp usage timed out: %w", ctx.Err())
 	case runErr != nil:
-		return nil, runErr
+		return doc, runErr
 	default:
-		return nil, fmt.Errorf("parsing omp usage output: %w", parseErr)
+		return doc, fmt.Errorf("parsing omp usage output: %w", parseErr)
 	}
 }
 
 // --- merging into the report -----------------------------------------------------
 
 type ompResult struct {
-	status InstallStatus
-	cards  []ProviderUsage
+	status  InstallStatus
+	cards   []ProviderUsage
+	pending []string // providers with a signed-in account but no reading
 }
 
 // startOmp reads omp in the background so it shares the report deadline with
@@ -314,9 +320,12 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 	cmd := p.resolveOmpCommand(cfg)
 	result := &ompResult{status: p.probeOmp(ctx, cmd)}
 	if result.status.Installed {
-		reports, err := runOmpUsage(ctx, cmd, p.run)
+		doc, err := runOmpUsage(ctx, cmd, p.run)
 		if err == nil {
-			result.cards = ompProviderCards(reports, p.now())
+			result.cards = ompProviderCards(doc.Reports, p.now())
+			for _, account := range doc.AccountsWithoutUsage {
+				result.pending = append(result.pending, ompProviderID(account.Provider))
+			}
 			return result
 		}
 		result.status.Installed = false
@@ -327,13 +336,45 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 	return result
 }
 
+func ompAllowed(cfg map[string]any, id string) bool {
+	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
+	return len(allowed) == 0 || slices.Contains(allowed, providersAll) || slices.Contains(allowed, id)
+}
+
+// expireOmp drops earlier omp readings that must not stand in for a missing
+// one, such as those of a signed-out account. A reading stays only while omp
+// itself fails or still has the account but could not read its usage. It then
+// gets a failure entry, which marks it stale.
+func (r *AllProvidersReport) expireOmp(cfg map[string]any, prior map[string]ProviderUsage) {
+	for id, usage := range prior {
+		if usage.Source != sourceOmp {
+			continue
+		}
+		var reason string
+		switch {
+		case r.OmpUsage == nil || providerDisabled(cfg, id) || !ompAllowed(cfg, id):
+		case !r.OmpUsage.Installed:
+			reason = "omp usage failed: " + r.OmpUsage.Error
+		case slices.Contains(r.ompPending, id):
+			reason = "omp could not read usage for this provider"
+		}
+		if reason == "" {
+			delete(prior, id)
+			continue
+		}
+		if !slices.ContainsFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id }) &&
+			!slices.ContainsFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id }) {
+			r.Unavailable = append(r.Unavailable, ProviderError{Provider: id, Kind: "provider_unavailable", Message: reason})
+		}
+	}
+}
+
 // mergeOmp adds omp's readings to a report that the other sources have filled.
 func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult) {
 	if result == nil {
 		return
 	}
-	r.OmpUsage = &result.status
-	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
+	r.OmpUsage, r.ompPending = &result.status, result.pending
 	for _, card := range result.cards {
 		id := card.Provider
 		if id == "augment" || id == "auggie" {
@@ -342,7 +383,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult) {
 		// Listed in Settings even when the allowlist excludes it, so its Show
 		// usage switch can add it.
 		r.ompDetected = append(r.ompDetected, id)
-		if len(allowed) > 0 && !slices.Contains(allowed, providersAll) && !slices.Contains(allowed, id) {
+		if !ompAllowed(cfg, id) {
 			continue
 		}
 		existing := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id })

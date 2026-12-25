@@ -223,6 +223,42 @@ func TestOmpFailuresKeepOtherReadings(t *testing.T) {
 	require.Contains(t, report.OmpUsage.Error, "parsing omp usage output")
 }
 
+func TestOmpSignedOutAccountsLeaveTheirCards(t *testing.T) {
+	failing := map[string][]byte{"claude": []byte(`[{"provider":"claude","error":{"message":"not signed in"}}]`)}
+	pending := []byte(strings.Replace(string(ompDoc()), `"accountsWithoutUsage":[]`, `"accountsWithoutUsage":[{"provider":"anthropic","type":"oauth"}]`, 1))
+	for name, tc := range map[string]struct {
+		codexbar map[string][]byte
+		next     []byte
+		cfg      map[string]any
+		kept     bool
+	}{
+		"signed out, codexbar failing for the provider": {codexbar: failing, next: ompDoc()},
+		"signed out, codexbar missing":                  {next: ompDoc()},
+		"signed in but unreadable":                      {next: pending, kept: true},
+		"omp failing":                                   {codexbar: failing, kept: true},
+		"source turned off":                             {codexbar: failing, next: ompDoc(), cfg: map[string]any{"omp_usage_enabled": "off"}},
+		"provider paused while omp fails":               {cfg: map[string]any{"disabled_providers": "claude"}},
+		"provider not allowed while omp fails":          {cfg: map[string]any{"codexbar_providers": "codex"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := ompDoc(ompClaudeReport)
+			p := ompPlugin(t, nil, tc.codexbar, &doc)
+			require.NotNil(t, ompCard(t, p.pollOnce(context.Background(), 0), "claude"))
+
+			doc = tc.next
+			next := ompPlugin(t, tc.cfg, tc.codexbar, &doc)
+			next.snapshot = p.snapshot
+			for range 2 { // a retained card must not outlive its reason on later polls
+				report := next.pollOnce(context.Background(), 0)
+				require.Equal(t, tc.kept, ompCard(t, report, "claude") != nil)
+				if tc.kept {
+					require.True(t, slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == "claude" }))
+				}
+			}
+		})
+	}
+}
+
 func TestOmpReplacesACodexbarFailure(t *testing.T) {
 	doc := ompDoc(ompCodexReport)
 	report := ompPlugin(t, nil, map[string][]byte{

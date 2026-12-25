@@ -333,6 +333,8 @@ leaves the other's readings in place.
   exhausted.
 - A provider that omp reports without any usage reading leaves the existing card
   unchanged.
+- When omp fails, or cannot read an account that is still signed in, its last
+  reading stays on the card. Signing out of omp removes that reading.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage
   only when that integration has none. A **Login source** other than Automatic
   keeps OpenCode on the selected login, and Augment always uses its Analytics API.

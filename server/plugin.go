@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -228,6 +227,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		// previous poll. Retain it alongside the failure so agent-tool consumers
 		// receive a partial snapshot without triggering new provider I/O.
 		if prior != nil {
+			report.expireOmp(cfg, prior)
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.
@@ -271,16 +271,6 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 						}
 					}
 					report.Unavailable = failures
-				}
-			}
-			// Likewise keep usage that only omp supplied when omp itself failed.
-			if report.OmpUsage != nil && !report.OmpUsage.Installed {
-				for id, usage := range prior {
-					if usage.Source != sourceOmp || present[id] ||
-						slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == id }) {
-						continue
-					}
-					report.Unavailable = append(report.Unavailable, ProviderError{Provider: id, Kind: "provider_unavailable", Message: "omp usage failed: " + report.OmpUsage.Error})
 				}
 			}
 			for _, unavailable := range report.Unavailable {
@@ -556,6 +546,8 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Providers omp has usage for, including ones the allowlist leaves out.
 	ompDetected []string
+	// Providers omp is signed in to but could not read.
+	ompPending []string
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }
