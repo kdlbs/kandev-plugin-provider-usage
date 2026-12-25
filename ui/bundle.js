@@ -444,8 +444,6 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   var reached = limitReached(w, pct);
   var color = tierColor(reached ? 100 : pct, warn, high);
   var reset = fmtReset(w);
-  // Without a percentage, the detail already says so.
-  if (typeof w.limit_reached === "boolean") showLimitReached = !w.usage_unknown;
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "6px" } },
@@ -461,7 +459,7 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
     h(
       "div",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px", fontSize: "11px" } },
-      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, w.usage_unknown ? w.detail || "Usage unknown" : fmtPct(pct) + " used"),
+      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, w.usage_unknown ? w.detail || (showLimitReached && reached ? null : "Usage unknown") : fmtPct(pct) + " used"),
       reset ? h("span", { style: { opacity: 0.5 } }, reset) : null,
     ),
     w.detail && !w.usage_unknown ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
@@ -498,7 +496,7 @@ function ompWindows(h, p, warn, high) {
           h("span", { style: { fontWeight: 600, color: "var(--foreground)" } }, name[0]),
           rest.length ? " · " + rest.join(" · ") : null)),
       windows.map(function (w, i) {
-        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace)));
+        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace), true));
       }),
       resetCreditsSection(h, (p.account_reset_credits || [])[account - 1]));
   });

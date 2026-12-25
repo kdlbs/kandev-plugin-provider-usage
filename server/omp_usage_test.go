@@ -497,10 +497,39 @@ func TestOmpReachedLimitKeepsItsAmount(t *testing.T) {
 	p := ompPlugin(t, nil, nil, &doc)
 	report := p.pollOnce(context.Background(), 0)
 	windows := ompSignedIn(t, p)[0].Windows
-	for i, want := range []string{"Limit reached · $10.00 left", "Limit reached · $1.50 debt", "Limit reached"} {
+	yes, no := true, false
+	for i, want := range []string{"$10.00 left", "$1.50 debt", ""} {
 		require.Equal(t, want, windows[i].Detail)
-		require.Equal(t, "Limit reached", ompCard(t, report, providerOmp).Windows[i].Detail, "amounts stay behind sign-in")
+		require.Equal(t, &yes, windows[i].LimitReached)
+		require.Empty(t, ompCard(t, report, providerOmp).Windows[i].Detail, "amounts stay behind sign-in")
 	}
+
+	doc = ompDoc(`{"provider":"venice","fetchedAt":1798113600000,"limits":[{"id":"venice:diem","label":"DIEM","window":{"resetsAt":` +
+		fmt.Sprint(ompNow.Add(time.Minute).UnixMilli()) + `},"amount":{"remaining":0,"unit":"credits"},"status":"exhausted"}]}`)
+	p = ompPlugin(t, nil, nil, &doc)
+	require.Equal(t, &yes, ompSignedIn(t, p)[0].Windows[0].LimitReached)
+	p.now = func() time.Time { return ompNow.Add(2 * time.Minute) }
+	kept := ompSignedIn(t, p)[0].Windows[0]
+	require.Equal(t, &no, kept.LimitReached)
+	require.Equal(t, "0 credits left", kept.Detail, "the text does not repeat a verdict that has ended")
+}
+
+func TestOmpKeepsLimitsWithoutAReading(t *testing.T) {
+	doc := ompDoc(
+		`{"provider":"openai-codex","fetchedAt":1798113600000,"limits":[{"id":"openai-codex:primary","label":"5 hours","window":{"durationMs":18000000,"resetsAt":1798124400000},"amount":{"unit":"percent"},"status":"unknown"}]}`,
+		`{"provider":"umans","fetchedAt":1798113600000,"limits":[{"id":"umans:concurrency","label":"Concurrency","amount":{"limit":4,"unit":"requests"}}]}`,
+		`{"provider":"github-copilot","fetchedAt":1798113600000,"limits":[{"id":"copilot:premium","label":"Premium","notes":["Unlimited"],"amount":{"unit":"requests"},"status":"ok"}]}`)
+	p := ompPlugin(t, nil, nil, &doc)
+	report := p.pollOnce(context.Background(), 0)
+	windows := ompSignedIn(t, p)[0].Windows
+	require.Len(t, windows, 3)
+	for i, want := range [][2]string{{"5-hour", ""}, {"Concurrency", "Limit of 4 requests"}, {"Premium", "Unlimited"}} {
+		require.Equal(t, want, [2]string{windows[i].AccountLabel, windows[i].Detail})
+		require.True(t, windows[i].UsageUnknown)
+	}
+	require.Equal(t, time.UnixMilli(1798124400000).UTC(), windows[0].ResetAt)
+	record, _ := ompRecord(t, report)
+	require.Equal(t, "available", record["availability_state"])
 }
 
 func TestOmpUsedPercentAcceptsEveryAmountShape(t *testing.T) {
@@ -765,10 +794,11 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 		  {"status":"available","remainingCount":2,"expiresAt":"2027-03-09T07:59:00.000Z"},
 		  {"status":"unavailable","remainingCount":1}]}`),
 		with("github-copilot", `"malformed"`),
-		with("venice", `{"availableCount":2}`))
+		with("venice", `{"availableCount":2}`),
+		with("anthropic", `{"availableCount":2,"credits":[{"status":"unavailable","remainingCount":2,"expiresAt":"2026-12-24T11:59:59Z"}]}`))
 	p := ompPlugin(t, nil, nil, &doc)
 	report := p.pollOnce(context.Background(), 0)
-	require.Len(t, ompCard(t, report, providerOmp).accountNames, 5, "resets never hide an account")
+	require.Len(t, ompCard(t, report, providerOmp).accountNames, 6, "resets never hide an account")
 	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
 	require.NoError(t, err)
 	var body struct {
@@ -782,7 +812,8 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 	  null,
 	  {"available_count":3,"credits":[{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available"}]},
 	  null,
-	  {"available_count":2}]`, string(body.Providers[0].Resets))
+	  {"available_count":2},
+	  {"available_count":0}]`, string(body.Providers[0].Resets))
 	public, err := json.Marshal(report)
 	require.NoError(t, err)
 	require.NotContains(t, string(public), "available_count")

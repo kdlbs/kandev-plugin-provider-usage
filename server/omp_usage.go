@@ -221,11 +221,10 @@ func (r ompReport) windows(fetchedAt time.Time) []UtilizationWindow {
 	labels := map[string]int{}
 	var durations []string
 	for _, limit := range r.Limits {
-		if window, ok := limit.toWindow(r, fetchedAt); ok {
-			windows = append(windows, window)
-			durations = append(durations, limit.Window.Label)
-			labels[window.accountLabel]++
-		}
+		window := limit.toWindow(r, fetchedAt)
+		windows = append(windows, window)
+		durations = append(durations, limit.Window.Label)
+		labels[window.accountLabel]++
 	}
 	name := ompProviderNames[r.Provider]
 	if len(windows) == 0 {
@@ -450,7 +449,7 @@ var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly ref
 // ompDurationLabel matches omp's own duration names: "Claude 5 Hour", "7 days".
 var ompDurationLabel = regexp.MustCompile(`^(Claude )?\d+ (?i:hour|day)s?$`)
 
-func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
+func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) UtilizationWindow {
 	window := UtilizationWindow{
 		accountLabel: l.Label,
 		ResetAt:      ompTime(l.Window.ResetsAt),
@@ -471,12 +470,10 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 			window.accountDetail = ompAmountText(*remaining, l.Amount.Unit) + " left"
 		case used != nil:
 			window.accountDetail = ompAmountText(*used, l.Amount.Unit) + " used"
-		}
-		if window.limitReached != nil && *window.limitReached {
-			window.Detail = "Limit reached"
-			window.accountDetail = strings.TrimSuffix("Limit reached · "+window.accountDetail, " · ")
-		} else if window.accountDetail == "" {
-			return UtilizationWindow{}, false
+		case slices.Contains(l.Notes, "Unlimited"):
+			window.accountDetail = "Unlimited"
+		case l.Amount.Limit != nil && l.Amount.Unit != "percent":
+			window.accountDetail = "Limit of " + ompAmountText(*l.Amount.Limit, l.Amount.Unit)
 		}
 	}
 	window.UtilizationPct = pct
@@ -495,7 +492,7 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 			window.accountLabel = label
 		}
 	}
-	return window, true
+	return window
 }
 
 // --- command -------------------------------------------------------------------
