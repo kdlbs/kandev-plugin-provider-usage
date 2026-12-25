@@ -572,10 +572,8 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 			for i := range windows {
 				w := &windows[i]
 				w.AccountLabel, w.Label, w.Detail = w.accountLabel, w.privateLabel, cmp.Or(w.accountDetail, w.Detail)
-				if w.limitReached != nil {
-					reached := w.exhausted(w.FetchedAt, p.now())
-					w.LimitReached = &reached
-				}
+				reached := w.exhausted(w.FetchedAt, p.now())
+				w.LimitReached = &reached
 			}
 		}
 		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: usage.accountResets, Windows: windows}

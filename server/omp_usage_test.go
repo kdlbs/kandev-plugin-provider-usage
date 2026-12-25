@@ -282,10 +282,10 @@ func TestOmpVerdictReachesTheSignedInCard(t *testing.T) {
 		return verdicts
 	}
 	yes, no := true, false
-	require.Equal(t, []*bool{&yes, &no, nil}, reached())
+	require.Equal(t, []*bool{&yes, &no, &yes}, reached(), "the percentage decides when omp does not")
 	p.now = func() time.Time { return ompNow.Add(2 * time.Hour) }
 	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("offline") }
-	require.Equal(t, &no, reached()[0], "a kept reading says nothing after the reset")
+	require.Equal(t, []*bool{&no, &no, &no}, reached(), "a kept reading says nothing after the reset")
 }
 
 func TestOmpKeepsCustomNamesOfAReplacedProvider(t *testing.T) {
@@ -795,10 +795,11 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 		  {"status":"unavailable","remainingCount":1}]}`),
 		with("github-copilot", `"malformed"`),
 		with("venice", `{"availableCount":2}`),
-		with("anthropic", `{"availableCount":2,"credits":[{"status":"unavailable","remainingCount":2,"expiresAt":"2026-12-24T11:59:59Z"}]}`))
+		with("anthropic", `{"availableCount":2,"credits":[{"status":"unavailable","remainingCount":2,"expiresAt":"2026-12-24T11:59:59Z"}]}`),
+		with("anthropic", `{"availableCount":2,"credits":[{"status":"available","expiresAt":"2026-12-24T11:59:59Z"},{"status":"unavailable"}]}`))
 	p := ompPlugin(t, nil, nil, &doc)
 	report := p.pollOnce(context.Background(), 0)
-	require.Len(t, ompCard(t, report, providerOmp).accountNames, 6, "resets never hide an account")
+	require.Len(t, ompCard(t, report, providerOmp).accountNames, 7, "resets never hide an account")
 	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
 	require.NoError(t, err)
 	var body struct {
@@ -813,7 +814,8 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 	  {"available_count":3,"credits":[{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available"}]},
 	  null,
 	  {"available_count":2},
-	  {"available_count":0}]`, string(body.Providers[0].Resets))
+	  {"available_count":0},
+	  {"available_count":1,"credits":[{"status":"available"}]}]`, string(body.Providers[0].Resets))
 	public, err := json.Marshal(report)
 	require.NoError(t, err)
 	require.NotContains(t, string(public), "available_count")

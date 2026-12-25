@@ -50,9 +50,10 @@ func ompResetCredits(raw json.RawMessage, now time.Time) *ResetCredits {
 			out.Credits = append(out.Credits, ResetCredit{Status: "available", ExpiresAt: expires})
 		}
 	}
-	if len(snapshot.Credits) > 0 && len(out.Credits) == 0 {
-		// omp can repeat an earlier count after its last reset has expired.
-		out.AvailableCount = new(int)
+	if len(snapshot.Credits) > 0 {
+		// omp can repeat an earlier count after some of its resets have expired.
+		left := len(out.Credits)
+		out.AvailableCount = &left
 	}
 	return out
 }
