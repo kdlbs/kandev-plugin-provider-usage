@@ -293,6 +293,7 @@ func TestOmpRetainsReadingsPerAccount(t *testing.T) {
 	a, b := ompSimple("anthropic", "a@example.com", "0.9"), ompSimple("anthropic", "b@example.com", "0.1")
 	const unreadB = `{"provider":"anthropic","type":"oauth","email":"b@example.com"}`
 	emptyB := b[:strings.Index(b, `"limits"`)] + `"limits":[]}`
+	b = ompAt(b, time.Minute)
 	for name, tc := range map[string]struct {
 		next   []byte
 		names  []string
@@ -678,22 +679,23 @@ func TestOmpAPIKeyDoesNotInheritALogin(t *testing.T) {
 }
 
 func TestOmpCredentialIDDecidesAnonymousReadings(t *testing.T) {
-	report := func(credential, fraction string, age time.Duration) string {
-		return ompAt(strings.Replace(ompSimple("zai", "", fraction), `"email":""`, `"credentialId":`+credential, 1), age)
+	report := func(credential, email, fraction string, age time.Duration) string {
+		return ompAt(strings.Replace(ompSimple("zai", "", fraction), `"email":""`, `"email":"`+email+`","credentialId":`+credential, 1), age)
 	}
 	for name, tc := range map[string]struct {
-		next  string
-		shown []float64
+		email, credential string
+		shown             []float64
 	}{
 		// omp's own last good report is older than the reading kept here.
-		"same credential":  {report("1", "0.2", 15*time.Minute), []float64{100}},
-		"other credential": {report("2", "0.2", 15*time.Minute), []float64{20}},
+		"same login and account": {"a@example.com", "1", []float64{100}},
+		"another login":          {"a@example.com", "2", []float64{20}},
+		"the key can be another": {"", "1", []float64{20}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			doc := ompDoc(report("1", "1", 0))
+			doc := ompDoc(report("1", tc.email, "1", 0))
 			p := ompPlugin(t, nil, nil, &doc)
 			p.pollOnce(context.Background(), 0)
-			doc = ompDoc(tc.next)
+			doc = ompDoc(report(tc.credential, tc.email, "0.2", 15*time.Minute))
 			require.Equal(t, tc.shown, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "zai")))
 		})
 	}
@@ -1020,10 +1022,80 @@ func TestOmpOnlyProviderDoesNotBringCodexbarsDefault(t *testing.T) {
 			doc = polled
 		}
 	}
-	// CodexBar's other names for providers that omp does not read still work.
+	// The extension has signed out, or never ran.
 	doc := ompDoc()
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "claude,my-extension"}, map[string][]byte{"claude": ompCodexbar("claude", "a@example.com", 5), "my-extension": fallback}, &doc)
+	for range 2 {
+		report := p.pollOnce(context.Background(), 0)
+		require.Len(t, report.Providers, 1)
+		require.NotNil(t, ompCard(t, report, "claude"))
+	}
+	// CodexBar's other names for providers that omp does not read still work.
 	report := ompPlugin(t, map[string]any{"codexbar_providers": "groqcloud"}, map[string][]byte{"groqcloud": ompCodexbar("groq", "a@example.com", 7)}, &doc).pollOnce(context.Background(), 0)
 	require.Equal(t, []float64{7}, ompShown(ompCard(t, report, "groq")))
+}
+
+func TestOmpCombinedLoginsMayHideAnOrganization(t *testing.T) {
+	const both, org = `"credentialId":1,"credentialIds":[1,2],`, `"orgId":"o",`
+	for name, tc := range map[string]struct{ provider, id, metadata, state string }{
+		"separate balances":       {"commandcode", "commandcode", both, "available"},
+		"even with one org named": {"commandcode", "commandcode", both + org, "available"},
+		"one login":               {"commandcode", "commandcode", `"credentialId":1,` + org, "quota_exhausted"},
+		"one Claude organization": {"anthropic", "claude", both + org, "quota_exhausted"},
+		"unknown organizations":   {"anthropic", "claude", both, "available"},
+	} {
+		doc := ompDoc(ompWithCredential(ompSimple(tc.provider, "a@example.com", "1"), tc.metadata))
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), tc.id)
+		require.Equal(t, tc.state, record["availability_state"], name)
+	}
+}
+
+func TestOmpClearedLimitStaysCleared(t *testing.T) {
+	spent := ompSimple("anthropic", "a@example.com", "1")
+	empty := spent[:strings.Index(spent, `"limits"`)] + `"limits":[]}`
+	for name, tc := range map[string]struct {
+		next string
+		want []float64
+	}{
+		"the same report without its limits": {ompAt(empty, time.Minute), nil},
+		"a later report without limits":      {empty, []float64{100}},
+	} {
+		doc := ompDoc(ompAt(spent, time.Minute))
+		p := ompPlugin(t, nil, nil, &doc)
+		p.pollOnce(context.Background(), 0)
+		doc = ompDoc(tc.next)
+		for range 2 {
+			card := ompCard(t, p.pollOnce(context.Background(), 0), "claude")
+			if tc.want == nil {
+				require.Nil(t, card, name)
+				continue
+			}
+			require.Equal(t, tc.want, ompShown(card), name)
+		}
+	}
+}
+
+func TestOmpExtensionNamedLikeAnAliasIsItsOwnProvider(t *testing.T) {
+	doc := ompDoc(ompSimple("neural", "a@example.com", "0.1"), ompSimple("neuralwatt", "a@example.com", "0.2"))
+	for name, tc := range map[string]struct {
+		cfg  map[string]any
+		want []string
+	}{
+		"both":     {map[string]any{}, []string{"omp-neural", "neuralwatt"}},
+		"disabled": {map[string]any{"disabled_providers": "omp-neural"}, []string{"neuralwatt"}},
+		"allowed":  {map[string]any{"codexbar_providers": "omp-neural"}, []string{"omp-neural"}},
+	} {
+		report := ompPlugin(t, tc.cfg, nil, &doc).pollOnce(context.Background(), 0)
+		var shown, detected []string
+		for _, card := range report.Providers {
+			shown = append(shown, card.Provider)
+		}
+		for _, provider := range report.DetectedProviders {
+			detected = append(detected, provider.Provider)
+		}
+		require.ElementsMatch(t, tc.want, shown, name)
+		require.ElementsMatch(t, []string{"omp-neural", "neuralwatt"}, detected, name)
+	}
 }
 
 func TestOmpCombinedLoginsKeepNoReading(t *testing.T) {

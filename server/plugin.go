@@ -786,7 +786,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		return report
 	}
 
-	entries := p.dropUnrequested(p.queryProviders(ctx, cmd, p.providerList(ctx), report), waitForOmp)
+	entries := dropUnrequested(cfg, p.queryProviders(ctx, cmd, p.providerList(ctx), report))
 	for _, e := range entries {
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
