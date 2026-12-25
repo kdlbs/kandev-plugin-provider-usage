@@ -338,7 +338,10 @@ leaves the other's readings in place.
   overage keeps working is not exhausted. As with CodexBar, Codex counts as
   exhausted when its main limit is, even if Spark has quota left.
 - When omp fails, or cannot read an account that is still signed in, that
-  account's last reading stays with its age. Signing out of omp removes it.
+  account's last reading stays with its age. Signing out of omp removes it. A
+  reading that omp does return always replaces the last one.
+- A Claude API key without usage is not listed. It can still work when a
+  subscription is used up, so the MCP tool then does not report exhausted quota.
 - Quota from the two sources is never combined, because CodexBar rarely says
   which login it read. If omp could not read any account, a newer CodexBar card
   is shown instead. While an account is unread and CodexBar has quota for the
@@ -348,11 +351,12 @@ leaves the other's readings in place.
 - omp extensions can add providers and name their plans and limits freely. The
   panels show those names. The MCP tool and the `overview` webhook, which needs
   no sign-in, use neutral names such as "Limit 1 · weekly".
-- An extension whose id CodexBar uses as another name for a provider, such as
-  `neural` for Neuralwatt, is listed as `omp-neural`.
-- omp combines logins of one user. Except for Codex and Claude organizations, it
-  does not say when they have separate quotas, so the MCP tool does not report
-  exhausted quota for them.
+- An extension whose id already means something else in the settings, such as
+  `neural` (CodexBar's other name for Neuralwatt) or `all`, is listed with a
+  prefix, as `omp-neural`.
+- omp combines logins of one user. Except for named members of Codex and Claude
+  organizations, it does not say when they have separate quotas, so the MCP tool
+  does not report exhausted quota for them.
 - omp can return an old reading when a provider does not answer. After two
   refresh intervals, and at least 10 minutes, it counts as not read.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage

@@ -2648,11 +2648,14 @@ function makeSettingsStatus(host) {
     var rescanPrimary = !hasProviders || !!discovery.error;
     var rescan = h(ui.Button, { key: "rescan", type: "button", variant: rescanPrimary ? "default" : "outline", onClick: loadDiscovery, disabled: discovery.loading || busy },
       discovery.loading ? "Scanning…" : translatedText(translation, "rescanProviders", "Rescan providers"));
-    var refresh = hasProviders ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
+    // omp can find a login that a local scan cannot.
+    var ompOn = settingsValue(config, "omp_usage_enabled") === "on";
+    var refresh = hasProviders || ompOn ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
       state.loading ? "Checking usage…" : "Refresh usage") : null;
     var providerStatus = "Usage and connections on the machine running Kandev.";
     if (discovery.loading) providerStatus = "Scanning for providers on this machine…";
-    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.";
+    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan." +
+      (ompOn ? " After signing in to omp, refresh usage." : "");
     else if (ready && state.loading) providerStatus = "Checking usage in the background. Settings are ready to edit.";
     var statusRole = !hasProviders || discovery.loading ? "status" : undefined;
     function value(key) { return key in draft ? draft[key] : settingsValue(config, key); }

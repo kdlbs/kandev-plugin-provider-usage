@@ -391,6 +391,17 @@ test("omp has its own provider section, off by default", async () => {
   app.unmount();
 });
 
+test("Settings offers a usage refresh for omp logins that a local scan cannot find", async () => {
+  for (const [config, offered] of [[{ omp_usage_enabled: "on" }, true], [{}, false]]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, { ...snapshot, providers: [] }, config);
+    assert.match(text(tree), /No providers detected/);
+    assert.equal(/After signing in to omp, refresh usage/.test(text(tree)), offered);
+    assert.equal(nodes(tree, n => n.type === "button" && text(n) === "Refresh usage").length, offered ? 1 : 0);
+    app.unmount();
+  }
+});
+
 test("the omp section shows what omp supplied or why it failed", async () => {
   for (const [omp_usage, expected] of [
     [{ installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" }, /Connected.*Supplies Codex.*v19\.8\.11/s],

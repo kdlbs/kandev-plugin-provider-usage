@@ -68,6 +68,9 @@ const (
 	// ~60-provider sweep (slow; most are web-only and error on this host).
 	providersAll = "all"
 
+	// providersBoth is CodexBar's own name for its primary providers.
+	providersBoth = "both"
+
 	statusBarModeOff        = "off"
 	statusBarModePercentage = "percentage"
 	statusBarModeMeter      = "meter"
@@ -660,7 +663,7 @@ func (p *plugin) pillProviders(ctx context.Context, snap *AllProvidersReport, cu
 				add(id)
 			}
 		default:
-			add(tok)
+			add(codexbarOutputID(tok))
 		}
 	}
 	return out
@@ -694,6 +697,13 @@ var codexbarOutputIDs = map[string]string{
 }
 
 func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
+
+func outputIDs(names []string) []string {
+	for i, name := range names {
+		names[i] = codexbarOutputID(name)
+	}
+	return names
+}
 
 // codexbarCLIName names a provider for CodexBar's CLI. The CLI does not accept
 // this output id, and answers an unknown name with another provider's usage.
@@ -745,7 +755,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		WarnThreshold:      warn,
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
-		StatusBarProviders: parseProviderList(statusProviders),
+		StatusBarProviders: outputIDs(parseProviderList(statusProviders)),
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},

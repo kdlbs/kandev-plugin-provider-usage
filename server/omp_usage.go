@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -56,11 +57,15 @@ func ompProviderID(id string) string {
 	if alias := ompProviderAliases[id]; alias != "" {
 		return alias
 	}
-	if codexbarOutputID(id) != id || providerAliases[id] != "" {
-		return "omp-" + id // an extension's own id, which settings read as another provider
+	if codexbarOutputID(id) != id || providerAliases[id] != "" || slices.Contains(codexbarOtherNames, id) || slices.Contains(reservedIDs, id) {
+		return "omp-" + id // an extension's own id, which settings read as something else
 	}
 	return id
 }
+
+// reservedIDs are not providers: settings use them as selectors, and "omp" for
+// the source itself.
+var reservedIDs = []string{providersAll, providersBoth, pillCurrent, sourceOmp}
 
 // ompBuiltinProviders are the usage providers omp itself ships. They name their
 // plans and limits after products, so those names are safe to publish. An omp
@@ -193,11 +198,12 @@ type ompIdentity struct {
 	combined bool
 }
 
-// mayHideOrg reports a reading that omp may have combined from organizations
-// with separate quotas. It keeps one limit of each kind, so the other
-// organization can have some left. omp only tells them apart for these two.
+// mayHideOrg reports a reading that omp may have combined from organizations or
+// members with separate quotas. It keeps one limit of each kind, so another one
+// can have some left. omp only tells organizations apart for these two, and
+// members only by their email.
 func (a ompIdentity) mayHideOrg() bool {
-	return a.combined && (a.orgID == "" || a.provider != "openai-codex" && a.provider != "anthropic")
+	return a.combined && (a.orgID == "" || a.email == "" || a.provider != "openai-codex" && a.provider != "anthropic")
 }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
@@ -220,8 +226,7 @@ func (a ompIdentity) same(b ompIdentity) bool {
 	}
 	switch {
 	case a.credentialID != "" && b.credentialID != "":
-		// The key behind a stored login can change, so the account must match too.
-		return a.email != "" && b.email != "" || a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
+		return true
 	case a.combined || b.combined:
 		return false // part of the usage can belong to a login that is gone
 	case a.reported && b.reported:
@@ -241,6 +246,9 @@ type ompAccount struct {
 	readFrom  ompIdentity         // the account as it was when windows were read
 	unread    bool                // not read this time; windows, if any, are an earlier reading
 	apiKey    bool
+	// unmetered marks a key that is probably billed by use, so it has no quota to
+	// read. It is not listed, but it can still have something left.
+	unmetered bool
 	loginAt   time.Time // when an unread account signed in, if known
 }
 
@@ -520,8 +528,10 @@ func (p ompProvider) earlierPositions(earlier []ompAccount) []int {
 	return positions
 }
 
-// withEarlierReadings gives each unread account its own newest reading, and
-// keeps accounts in their earlier order so their numbers stay stable.
+// withEarlierReadings gives each account that omp could not read its own last
+// reading, and keeps accounts in their earlier order so their numbers stay
+// stable. A report always stands as it is, even without limits: the key behind
+// a stored login can change, and omp removes limits that a saved reset cleared.
 func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 	type placed struct {
 		ompAccount
@@ -531,28 +541,35 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 	positions := p.earlierPositions(earlier)
 	for i, account := range p.accounts {
 		position := positions[i]
-		if account.unread {
-			// omp removes limits from the report it has when a saved reset clears them.
-			cleared := position >= 0 && account.reported && ompNoReading(account) && account.fetchedAt.Equal(earlier[position].fetchedAt)
-			if position >= 0 && !cleared && ompHasReading(earlier[position]) && !account.loginAt.After(earlier[position].fetchedAt) &&
-				(!ompHasReading(account) || earlier[position].fetchedAt.After(account.fetchedAt)) {
+		if account.unread && !account.reported && ompNoReading(account) {
+			if position >= 0 && ompHasReading(earlier[position]) && !account.loginAt.After(earlier[position].fetchedAt) {
 				account.windows, account.plan, account.fetchedAt = earlier[position].windows, earlier[position].plan, earlier[position].fetchedAt
 				account.readFrom = earlier[position].readFrom
-			} else if account.apiKey && account.provider == "anthropic" && !ompHasReading(account) {
-				continue // billed by use, so there is no quota to read
+			} else if account.apiKey && account.provider == "anthropic" {
+				account.unmetered, account.unread = true, false
 			}
 		}
-		if position < 0 {
+		if account.unmetered {
+			position = math.MaxInt // after the listed accounts, which are numbered
+		} else if position < 0 {
 			position = len(earlier) + i
 		}
 		accounts = append(accounts, placed{account, position})
 	}
-	slices.SortStableFunc(accounts, func(a, b placed) int { return a.position - b.position })
+	slices.SortStableFunc(accounts, func(a, b placed) int { return cmp.Compare(a.position, b.position) })
 	p.accounts = make([]ompAccount, len(accounts))
 	for i, account := range accounts {
 		p.accounts[i] = account.ompAccount
 	}
 	return p
+}
+
+// metered returns the accounts to list. The others are always last.
+func (p ompProvider) metered() []ompAccount {
+	if i := slices.IndexFunc(p.accounts, func(a ompAccount) bool { return a.unmetered }); i >= 0 {
+		return p.accounts[:i]
+	}
+	return p.accounts
 }
 
 func countAccounts(accounts []ompAccount, match func(ompAccount) bool) (count int) {
@@ -600,10 +617,12 @@ func ompAccountNames(accounts []ompAccount) []string {
 // card combines the accounts into one provider card. With several accounts each
 // window carries its account's 1-based position; the names stay private.
 func (p ompProvider) card() (card ProviderUsage) {
+	hidden := countAccounts(p.accounts, func(a ompAccount) bool { return ompNoReading(a) || a.mayHideOrg() })
+	p.accounts = p.metered()
 	card = ProviderUsage{
 		Provider: p.id, Source: sourceOmp, accounts: p.accounts,
 		accountsUnread: countAccounts(p.accounts, ompUnread),
-		accountsHidden: countAccounts(p.accounts, func(a ompAccount) bool { return ompNoReading(a) || a.mayHideOrg() }),
+		accountsHidden: hidden,
 	}
 	several, planSet := len(p.accounts) > 1, false
 	defer func() {
@@ -739,7 +758,7 @@ var codexbarOtherNames = strings.Fields(`
 func dropUnrequested(cfg map[string]any, entries []cbEntry) []cbEntry {
 	return slices.DeleteFunc(entries, func(e cbEntry) bool {
 		id := codexbarOutputID(e.requested)
-		if id == "" || e.Provider == "" || e.Provider == id || slices.Contains(codexbarOtherNames, id) {
+		if id == "" || e.Provider == "" || e.Provider == id || id == providersBoth || slices.Contains(codexbarOtherNames, id) {
 			return false
 		}
 		// An omp extension can have any id, so with omp on no other name is trusted.
@@ -768,7 +787,7 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 func ompAllowed(cfg map[string]any, id string) bool {
 	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
 	return !providerDisabled(cfg, id) && (len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
-		return name == providersAll || codexbarOutputID(name) == id
+		return name == providersAll || codexbarOutputID(name) == id || name == providersBoth && (id == "codex" || id == "claude")
 	}))
 }
 
@@ -801,7 +820,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 		for _, id := range slices.Sorted(maps.Keys(earlier.ompAccounts)) {
 			accounts := slices.Clone(earlier.ompAccounts[id])
 			for i := range accounts {
-				accounts[i].unread = true
+				accounts[i].unread = !accounts[i].unmetered
 			}
 			providers = append(providers, ompProvider{id: id, accounts: accounts})
 		}
@@ -819,7 +838,9 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 		}
 		// Listed in Settings even when the allowlist excludes it, so its Show
 		// usage switch can add it.
-		r.ompDetected = append(r.ompDetected, id)
+		if len(provider.metered()) > 0 {
+			r.ompDetected = append(r.ompDetected, id)
+		}
 		if !ompAllowed(cfg, id) {
 			continue
 		}
@@ -859,7 +880,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			if !fresh {
 				r.addFailure(id, reason)
 			}
-			another := !codexbar.sharesAccount(provider.accounts)
+			another := !codexbar.sharesAccount(card.accounts)
 			codexbar.applyOmp(card)
 			if measured {
 				// Codexbar may have newer usage of an unread account.
