@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -234,10 +235,8 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				return usage.Source == sourceOmp || slices.Contains(report.ompOnlyFailures, id)
 			})
 			for id, usage := range prior {
-				if id != "cursor" { // its own integration does not combine with omp
-					usage.hideAccounts(report.ompAccounts[id])
-					prior[id] = usage
-				}
+				usage.hideAccounts(report.ompAccounts[id])
+				prior[id] = usage
 			}
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
@@ -572,12 +571,25 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		*ProviderUsage
 		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
 		Accounts              []string `json:"accounts,omitempty"`
+		// These replace neutral public names with the source's own.
+		Plan    string              `json:"plan,omitempty"`
+		Windows []UtilizationWindow `json:"windows"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames}
+		windows := usage.Windows
+		if slices.ContainsFunc(windows, func(w UtilizationWindow) bool { return w.privateLabel != "" }) {
+			windows = slices.Clone(windows)
+			for i := range windows {
+				windows[i].Label = cmp.Or(windows[i].privateLabel, windows[i].Label)
+			}
+		}
+		providers[i] = providerWithBalance{
+			ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames,
+			Plan: cmp.Or(usage.privatePlan, usage.Plan), Windows: windows,
+		}
 	}
 	report := struct {
 		*AllProvidersReport

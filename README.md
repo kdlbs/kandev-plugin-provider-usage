@@ -339,8 +339,11 @@ leaves the other's readings in place.
   which login it read. If omp could not read any account, a newer CodexBar card
   is shown instead. While an account is unread and CodexBar has quota for the
   provider, the MCP tool does not report exhausted quota.
-- An API key has no account name, so its last reading is not kept when omp stops
-  reporting it.
+- omp does not say which account an unread API key belongs to, so the last
+  reading of that key is not kept.
+- omp extensions can add providers and name their plans and limits freely. The
+  panels show those names. The MCP tool and the `overview` webhook, which needs
+  no sign-in, use neutral names such as "Limit 1 · weekly".
 - omp can return an old reading when a provider does not answer. After two
   refresh intervals, and at least 10 minutes, it counts as not read.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage

@@ -42,6 +42,12 @@ type UtilizationWindow struct {
 	// partOnly marks a window that does not stop the whole account, such as one
 	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool
+	// alternative marks windows that stand in for each other: the account stops
+	// only when all of them are spent.
+	alternative bool
+	// privateLabel is the source's own name for a window whose Label had to be
+	// neutral. Published only by the authenticated providers webhook.
+	privateLabel string
 	// limitReached is the source's own verdict. It wins over UtilizationPct.
 	limitReached *bool
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
@@ -112,6 +118,7 @@ type ProviderUsage struct {
 	// providers webhook.
 	accounts     []ompAccount
 	accountNames []string
+	privatePlan  string // like privateLabel
 	// Known accounts this card has no windows for, and those that could not be
 	// read this time.
 	accountsHidden, accountsUnread int

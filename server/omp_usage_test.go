@@ -723,6 +723,7 @@ func TestOmpSameAccount(t *testing.T) {
 	}
 	require.False(t, ompIdentity{provider: "zai"}.same(ompIdentity{provider: "zai"}), "unnamed keys")
 	require.True(t, ompIdentity{provider: "x", accountID: "1"}.same(ompIdentity{provider: "x", accountID: "1"}))
+	require.False(t, ompIdentity{provider: "x", accountID: "1", unclear: true}.same(ompIdentity{provider: "x", accountID: "1"}))
 }
 
 func TestOmpReadingKeepsItsLoginAcrossAnUnreadPoll(t *testing.T) {
@@ -738,28 +739,164 @@ func TestOmpReadingKeepsItsLoginAcrossAnUnreadPoll(t *testing.T) {
 	require.Equal(t, []float64{20}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "litellm")))
 }
 
-func TestOmpLabelsNeverNameTheAccount(t *testing.T) {
-	doc := ompDoc(`{"provider":"extension","fetchedAt":1798113600000,"metadata":{"email":"Dev@example.com","orgName":"Acme","planType":"Acme Pro"},"limits":[
-	  {"id":"a","label":"Quota for dev@example.com","amount":{"usedFraction":0.1}},
-	  {"id":"b","label":"Daily","window":{"label":"dev@example.com"},"amount":{"usedFraction":0.1}},
-	  {"id":"c","label":"Daily","window":{"label":"Acmeter"},"amount":{"usedFraction":0.1}},
-	  {"id":"d","label":"dev@example.com/dev@example.com","scope":{"accountId":"user-7","projectId":"proj-8","orgId":"org-9"},"amount":{"usedFraction":0.1}},
-	  {"id":"e","label":"user-7 user-7/proj-8 (org-9) other@example.com","amount":{"usedFraction":0.1}}]}`)
+func TestOmpExtensionTextStaysBehindSignIn(t *testing.T) {
+	doc := ompDoc(`{"provider":"extension","fetchedAt":1798113600000,"metadata":{"username":"octo-login","planType":"Acme的 plan"},"limits":[
+	  {"id":"octo-login","label":"Quota for octo-login","window":{"durationMs":604800000},"scope":{"modelId":"octo-login"},"amount":{"usedFraction":0.1}},
+	  {"id":"b","label":"Acme的额度","amount":{"usedFraction":0.2}}]}`)
 	p := ompPlugin(t, nil, nil, &doc)
 	report := p.pollOnce(context.Background(), 0)
 	card := ompCard(t, report, "extension")
-	require.Equal(t, "account Pro", card.Plan)
-	var labels []string
-	for _, window := range card.Windows {
-		labels = append(labels, window.Label)
+	require.Equal(t, []string{"Limit 1 · weekly", "Limit 2"}, []string{card.Windows[0].Label, card.Windows[1].Label})
+
+	read := func(key string) string {
+		resp, err := p.HandleWebhook(context.Background(), webhookGet(key, ""))
+		require.NoError(t, err)
+		return string(resp.Body)
 	}
-	require.Equal(t, []string{"Quota for account", "Daily · account", "Daily · Acmeter", "account/account", "account account/account (account) account"}, labels)
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyOverview, ""))
-	require.NoError(t, err)
 	tool, err := json.Marshal(providerUsageProjection(report, ompNow, ompNow, "w"))
 	require.NoError(t, err)
-	for _, name := range []string{"@example.com", "user-7", "proj-8", "org-9"} {
-		require.NotContains(t, strings.ToLower(string(resp.Body)+string(tool)), name)
+	for _, public := range []string{read(webhookKeyOverview), read(webhookKeyStatus), read(webhookKeySession), string(tool)} {
+		require.NotContains(t, public, "octo-login")
+		require.NotContains(t, public, "Acme")
+	}
+	require.Contains(t, read(webhookKeyOverview), "Limit 1 · weekly")
+
+	var signedIn struct {
+		Providers []struct {
+			Plan    string
+			Windows []UtilizationWindow
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(read(webhookKeyProviders)), &signedIn))
+	require.Equal(t, "Acme的 plan", signedIn.Providers[0].Plan)
+	require.Equal(t, "Quota for octo-login", signedIn.Providers[0].Windows[0].Label)
+	require.InDelta(t, 20, signedIn.Providers[0].Windows[1].UtilizationPct, 0.001)
+	require.Equal(t, "Limit 1 · weekly", card.Windows[0].Label, "the shared snapshot is unchanged")
+}
+
+func TestOmpScopesIdentifyAccounts(t *testing.T) {
+	report := func(org, metadata, fraction string, age time.Duration) string {
+		text := strings.Replace(ompSimple("extension", "a@example.com", fraction), `"scope":{`, `"scope":{"orgId":"`+org+`",`, 1)
+		return ompAt(strings.Replace(text, `"metadata":{`, `"metadata":{`+metadata, 1), age)
+	}
+	for name, tc := range map[string]struct {
+		org, metadata string
+		shown         []float64
+	}{
+		"same organization":                {"org-a", "", []float64{100}},
+		"another organization":             {"org-b", "", []float64{10}},
+		"metadata and scope contradictory": {"org-a", `"orgId":"org-b",`, []float64{10}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := ompDoc(report("org-a", "", "1", 0))
+			p := ompPlugin(t, nil, nil, &doc)
+			p.pollOnce(context.Background(), 0)
+			doc = ompDoc(report(tc.org, tc.metadata, "0.1", time.Hour))
+			require.Equal(t, tc.shown, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "extension")))
+		})
+	}
+}
+
+func TestOmpReadingRemembersWhoItCameFrom(t *testing.T) {
+	entry := func(account string) []byte {
+		return ompUnreadDoc(`{"provider":"anthropic","type":"oauth","email":"a@example.com"` + account + `}`)
+	}
+	for account, kept := range map[string]bool{"A": true, "B": false} {
+		doc := ompDoc(strings.Replace(ompSimple("anthropic", "a@example.com", "1"), `"metadata":{`, `"metadata":{"accountId":"A",`, 1))
+		p := ompPlugin(t, nil, nil, &doc)
+		p.pollOnce(context.Background(), 0)
+		doc = entry("")
+		require.NotNil(t, ompCard(t, p.pollOnce(context.Background(), 0), "claude"))
+		doc = entry(`,"accountId":"` + account + `"`)
+		require.Equal(t, kept, ompCard(t, p.pollOnce(context.Background(), 0), "claude") != nil, account)
+	}
+}
+
+func TestOmpNewerCodexbarCardSurvivesItsOwnFailure(t *testing.T) {
+	codexbar := map[string][]byte{"claude": []byte("[]")}
+	doc := ompDoc(ompAt(ompSimple("anthropic", "a@example.com", "1"), 3*time.Minute))
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "claude"}, codexbar, &doc)
+	p.pollOnce(context.Background(), 0)
+	doc, codexbar["claude"] = nil, ompCodexbar("claude", "a@example.com", 12)
+	require.Equal(t, []float64{12}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
+	codexbar["claude"] = []byte(`[{"provider":"claude","error":{"message":"service unavailable"}}]`)
+	for range 2 {
+		report := p.pollOnce(context.Background(), 0)
+		require.Equal(t, []float64{12}, ompShown(ompCard(t, report, "claude")))
+		record, partial := ompRecord(t, report, "claude")
+		require.Equal(t, "available", record["availability_state"])
+		require.True(t, partial)
+	}
+	doc = ompDoc(ompSimple("anthropic", "a@example.com", "0.3"))
+	require.Equal(t, []float64{30}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
+}
+
+func TestOmpCursorLoginsWithholdExhaustion(t *testing.T) {
+	login := func(email string) string {
+		return `{"provider":"cursor","type":"oauth","email":"` + email + `"}`
+	}
+	for name, tc := range map[string]struct {
+		omp   []byte
+		team  string
+		state string
+	}{
+		"another login":  {ompUnreadDoc(login("b@example.com")), "", "available"},
+		"the same login": {ompUnreadDoc(login("A@example.com")), "", "quota_exhausted"},
+		"selected team":  {ompUnreadDoc(login("b@example.com")), "7", "quota_exhausted"},
+		"no omp login":   {ompDoc(), "", "quota_exhausted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := tc.omp
+			result := ompPlugin(t, nil, nil, &doc).collectOmp(context.Background(), map[string]any{"omp_usage_command": "omp"})
+			report := &AllProvidersReport{Codexbar: InstallStatus{Installed: true}, Providers: []ProviderUsage{{
+				Provider: "cursor", Source: "web", TeamID: tc.team, accountEmail: "a@example.com", FetchedAt: ompNow,
+				Windows: []UtilizationWindow{{Label: "Total Usage", UtilizationPct: 100}},
+			}}}
+			report.mergeOmp(nil, result, nil, ompNow)
+			record, _ := ompRecord(t, report, "cursor")
+			require.Equal(t, tc.state, record["availability_state"])
+			require.Equal(t, "web", ompCard(t, report, "cursor").Source)
+		})
+	}
+}
+
+func TestOmpAlternativesRecoverTogether(t *testing.T) {
+	pool := func(id string, reset time.Duration) string {
+		window := ""
+		if reset > 0 {
+			window = fmt.Sprintf(`"window":{"resetsAt":%d},`, ompNow.Add(reset).UnixMilli())
+		}
+		return `{"id":"` + id + `","label":"` + id + `",` + window + `"amount":{"remaining":0},"status":"exhausted"}`
+	}
+	for provider, limits := range map[string]string{
+		"neuralwatt": pool("neuralwatt:daily-free", time.Minute) + "," + pool("neuralwatt:subscription", time.Hour) + "," + pool("neuralwatt:credits", 0),
+		"venice":     pool("venice:usd", 0) + "," + pool("venice:diem-credits:epoch", time.Minute),
+	} {
+		doc := ompDoc(`{"provider":"` + provider + `","fetchedAt":1798113600000,"limits":[` + limits + `]}`)
+		report := ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0)
+		record, _ := ompRecord(t, report, provider)
+		require.Equal(t, "quota_exhausted", record["availability_state"], provider)
+		require.Equal(t, "2026-12-24T12:01:00Z", record["reason"].(map[string]any)["reset_at"], provider)
+		later := providerUsageProjection(report, ompNow, ompNow.Add(2*time.Minute), "w")
+		for _, entry := range later["providers"].([]any) {
+			if entry := entry.(map[string]any); entry["provider_id"] == provider {
+				require.Equal(t, "available", entry["availability_state"], provider)
+			}
+		}
+	}
+}
+
+func TestOmpAlibabaTokenPlanSharesCodexbarsCard(t *testing.T) {
+	doc := ompDoc(ompSimple("alibaba-token-plan", "", "0.1"))
+	codexbar := map[string][]byte{"alibaba-token-plan": ompCodexbar("alibabatokenplan", "", 100)}
+	poll := func(cfg map[string]any) *AllProvidersReport {
+		return ompPlugin(t, cfg, codexbar, &doc).pollOnce(context.Background(), 0)
+	}
+	report := poll(map[string]any{"codexbar_providers": "alibaba-token-plan"})
+	require.Len(t, report.Providers, 1)
+	require.Equal(t, []float64{10}, ompShown(ompCard(t, report, "alibabatokenplan")))
+	for _, paused := range []string{"alibabatokenplan", "alibaba-token-plan"} {
+		require.Nil(t, ompCard(t, ompPlugin(t, map[string]any{"disabled_providers": paused}, nil, &doc).pollOnce(context.Background(), 0), "alibabatokenplan"), paused)
 	}
 }
 

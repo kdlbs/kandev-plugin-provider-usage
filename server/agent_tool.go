@@ -102,6 +102,17 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	// recovery is when each exhausted account's last blocking window resets,
 	// or zero when one of them does not say.
 	recovery := map[int]time.Time{}
+	block := func(account int, until time.Time) {
+		if at, blocked := recovery[account]; !blocked || until.IsZero() || !at.IsZero() && until.After(at) {
+			recovery[account] = until
+		}
+	}
+	// Alternatives block an account together, until the first of them resets.
+	type alternatives struct {
+		left  bool
+		reset time.Time
+	}
+	pools := map[int]*alternatives{}
 	for i, w := range u.Windows {
 		stale, fetched := stale, fetched
 		if !w.FetchedAt.IsZero() {
@@ -116,10 +127,19 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		} else if full && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
-		if !stale && full && !scoped && u.Provider != "augment" {
-			if at, blocked := recovery[w.Account]; !blocked || w.ResetAt.IsZero() || !at.IsZero() && w.ResetAt.After(at) {
-				recovery[w.Account] = w.ResetAt
+		if w.alternative {
+			pool := pools[w.Account]
+			if pool == nil {
+				pool = &alternatives{}
+				pools[w.Account] = pool
 			}
+			if stale || !full || scoped {
+				pool.left = true
+			} else if !w.ResetAt.IsZero() && (pool.reset.IsZero() || w.ResetAt.Before(pool.reset)) {
+				pool.reset = w.ResetAt
+			}
+		} else if !stale && full && !scoped && u.Provider != "augment" {
+			block(w.Account, w.ResetAt)
 		}
 		if !stale && full && scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")
@@ -143,6 +163,11 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			window["reset_at"] = w.ResetAt.UTC().Format(time.RFC3339)
 		}
 		windows = append(windows, window)
+	}
+	for account, pool := range pools {
+		if !pool.left {
+			block(account, pool.reset)
+		}
 	}
 	// The provider stays usable through any account that is not known to be at
 	// its limit, including accounts without a reading.
