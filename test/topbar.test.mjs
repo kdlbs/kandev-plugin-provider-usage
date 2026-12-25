@@ -86,6 +86,7 @@ function mount(slot = "main-top-bar", slotProps, saved = "", options = {}) {
     cursor = 0;
     const tree = registrations.get(slot)({ slotProps, onSaved: slotProps?.onSaved });
     if (tree?.props.ref) tree.props.ref.current = { getBoundingClientRect: () => ({ top: 20, bottom: 48, right: 380 }) };
+    if (options.effectsAt) { now = options.effectsAt; options.effectsAt = 0; }
     pending.splice(0).forEach(fn => fn());
     return tree;
   }
@@ -1297,6 +1298,46 @@ for (const [slot, props] of [["main-top-bar", {}], ["app-status-bar-right", { pr
     assert.equal(app.timeouts.size, 0);
   });
 }
+
+for (const [slot, props] of [["main-top-bar", {}], ["app-status-bar-right", { presentation: "mobile-drawer" }], ["plugin-settings", {}]]) {
+  test(`${slot} drops a saved omp reset when it expires`, async () => {
+    const noon = Date.parse("2026-12-24T12:00:00Z");
+    const app = mount(slot, props, "omp", { now: noon - 5000 });
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["omp"], detected_providers: [{ provider: "omp", via: "cli" }], providers: [{
+      provider: "omp", source: "omp", accounts: ["Zai", "Codex"], windows: [1, 2].map(account => ({ account, label: "weekly", utilization_pct: 20, reset_at: new Date(noon + 36e5).toISOString() })),
+      account_reset_credits: [null, { available_count: 1, credits: [{ status: "available", expires_at: new Date(noon).toISOString() }] }],
+    }] };
+    let tree;
+    if (slot === "plugin-settings") tree = await loadSettings(app, data, { omp_usage_enabled: "on" });
+    else {
+      app.render(); app.requests[0].resolve(data); await flush(); tree = app.render();
+      if (slot === "main-top-bar") { trigger(tree).props.onFocus(); tree = app.render(); }
+    }
+    assert.match(text(tree), /1 available/);
+    const writes = app.writes;
+    app.advanceTo(noon);
+    assert.ok(app.writes > writes, "the expiry triggers a render");
+    assert.match(text(app.render()), /0 available/);
+    app.unmount();
+  });
+}
+
+test("an omp reset between a render and its effects still updates the view", async () => {
+  const noon = Date.parse("2026-12-24T12:00:00Z");
+  const options = { now: noon - 5 };
+  const app = mount("main-top-bar", {}, "omp", options);
+  app.render();
+  app.requests[0].resolve({ providers: [{ provider: "omp", accounts: ["Codex"], windows: [{ account: 1, label: "weekly", utilization_pct: 100, limit_reached: true, reset_at: new Date(noon).toISOString() }] }] });
+  await flush();
+  options.effectsAt = noon + 11;
+  assert.match(trigger(app.render()).props.label || JSON.stringify(trigger(app.render()).props), /limit reached/);
+  const writes = app.writes;
+  app.advanceTo(noon + 11);
+  assert.ok(app.writes > writes, "the missed reset is caught up at once");
+  assert.doesNotMatch(JSON.stringify(trigger(app.render()).props), /limit reached/);
+  assert.equal([...app.timeouts].length, 0, "and only once");
+  app.unmount();
+});
 
 test("daily spend expiry timer is cancelled on unmount", async () => {
   const app = mount("plugin-settings", {}, "", { now: Date.parse("2026-09-29T23:59:59Z") });

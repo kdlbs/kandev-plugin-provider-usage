@@ -594,26 +594,32 @@ function spendAmount(amount, currency) {
   catch (_err) { return amount.toFixed(2) + " " + currency; }
 }
 
-// Update an open view at Cursor's day boundary and at omp's resets without
-// waiting for a network poll. All usage surfaces share this hook and clean up on
+// Update an open view at Cursor's day boundary, at omp's resets and when a saved
+// omp reset expires, without waiting for a network poll. All usage surfaces share this hook and clean up on
 // unmount.
 function useUsageExpiry(React, report) {
   var tick = React.useState(0);
+  // Effects can run later than the render whose content they keep current.
+  var now = Date.now();
   React.useEffect(function () {
-    var now = Date.now();
     var expiresAt = Infinity;
+    function until(time) {
+      var at = Date.parse(time);
+      if (at > now) expiresAt = Math.min(expiresAt, at);
+    }
     ((report && report.providers) || []).forEach(function (provider) {
-      if (provider.provider === "omp") (provider.windows || []).forEach(function (w) {
-        var reset = Date.parse(w.reset_at);
-        if (reset > now) expiresAt = Math.min(expiresAt, reset);
-      });
+      if (provider.provider === "omp") {
+        (provider.windows || []).forEach(function (w) { until(w.reset_at); });
+        (provider.account_reset_credits || []).forEach(function (resets) {
+          ((resets && resets.credits) || []).forEach(function (credit) { until(credit.expires_at); });
+        });
+      }
       var daily = provider.daily_usage;
       if (provider.provider !== "cursor" || !daily) return;
-      var end = Date.parse(daily.end_at);
-      if (Date.parse(daily.start_at) <= now && end > now) expiresAt = Math.min(expiresAt, end);
+      if (Date.parse(daily.start_at) <= now) until(daily.end_at);
     });
     if (!isFinite(expiresAt)) return;
-    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, Math.min(expiresAt - now, 2147483647)); // the longest delay browsers accept
+    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, Math.max(0, Math.min(expiresAt - Date.now(), 2147483647))); // the longest delay browsers accept
     return function () { clearTimeout(timer); };
   }, [report, tick[0]]);
 }
