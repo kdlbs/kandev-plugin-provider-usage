@@ -27,6 +27,10 @@ func TestWindowBalances(t *testing.T) {
 			&providerBalance{Amount: "$6.14", Status: "available", Rows: []balanceRow{{"Paid", "$5.00"}, {"Granted", "$1.14"}}}},
 		{"CNY", "deepseek", "¥42.25 (Paid: ¥40.00 / Granted: ¥2.25)", "0",
 			&providerBalance{Amount: "¥42.25", Status: "available", Rows: []balanceRow{{"Paid", "¥40.00"}, {"Granted", "¥2.25"}}}},
+		{"granted credit covers a debt", "deepseek", "$1.00 (Paid: $-1.00 / Granted: $2.00)", "0",
+			&providerBalance{Amount: "$1.00", Status: "available", Rows: []balanceRow{{"Paid", "$-1.00"}, {"Granted", "$2.00"}}}},
+		{"below a cent", "deepseek", "$0.00 (Paid: $0.00 / Granted: $0.00)", "0",
+			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Paid", "$0.00"}, {"Granted", "$0.00"}}}},
 		{"empty", "deepseek", "$0.00 — add credits at platform.deepseek.com", "100",
 			&providerBalance{Amount: "$0.00", Status: "empty", Note: "Add credits at platform.deepseek.com"}},
 		{"unusable", "deepseek", "Balance unavailable for API calls", "100",
@@ -164,10 +168,17 @@ func TestBalanceKeepsScopeAndPeriod(t *testing.T) {
 
 func TestWinDeepSeekUnusableBalanceKeepsItsAmount(t *testing.T) {
 	for login, amount := range map[string]string{
-		"USD balance: $1.00": "$1.00", "CNY balance: ¥1.00": "¥1.00", "EUR balance: $1.00": "", "USD balance: $-1.00": "", "": "",
+		"USD balance: $1.00": "$1.00", "CNY balance: ¥1.00": "¥1.00", "USD balance: $-1.00": "$-1.00", "EUR balance: $1.00": "", "": "",
 	} {
 		usage := balanceFrom(t, "deepseek", `{"primary":{"used_percent":100,"reset_description":"Balance unavailable for API calls"},"login_method":"`+login+`"}`)
 		require.Equal(t, &providerBalance{Amount: amount, Status: "unusable", Note: "Balance unavailable for API calls"}, usage.balance, login)
+	}
+}
+
+func TestLithosAIOnHoldIsUnusable(t *testing.T) {
+	for state, want := range map[string]string{"On hold": "unusable", "Active": "available"} {
+		usage := balanceFrom(t, "lithosai", `{"details":[{"rows":[{"label":"Balance","value":"$7.00","usageValue":7},{"label":"Account status","value":"`+state+`"}]}]}`)
+		require.Equal(t, &providerBalance{Amount: "$7.00", Status: want, Rows: []balanceRow{{"Account status", state}}}, usage.balance)
 	}
 }
 
@@ -178,9 +189,13 @@ func TestQuotaProviderWalletIsNotABalance(t *testing.T) {
 }
 
 func TestBarModeStillShowsAnEmptyPoeBalance(t *testing.T) {
-	for points, wantBar := range map[string]bool{"0": false, "1500": true} {
-		text := "Balance: " + points + " points"
-		raw := []byte(`[{"provider":"poe","usage":{"primary":{"used_percent":0,"reset_description":"` + text + `"},"login_method":"` + text + `"}}]`)
+	for _, tt := range []struct {
+		points, exact string
+		wantBar       bool
+	}{{"0", "0", false}, {"0", "0.4", true}, {"1500", "1500", true}} {
+		text := "Balance: " + tt.points + " points"
+		raw := []byte(`[{"provider":"poe","usage":{"primary":{"used_percent":0,"reset_description":"` + text + `"},"login_method":"` + text +
+			`"},"cost":{"used":12,"currency_code":"points","period":"Last 30 days","balance":` + tt.exact + `}}]`)
 		p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all", configKeyBalance: "bar"}), nil, usageRunner(nil, raw, nil))
 		var report struct {
 			Providers []struct {
@@ -190,13 +205,32 @@ func TestBarModeStillShowsAnEmptyPoeBalance(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
 		require.Len(t, report.Providers, 1)
-		if wantBar {
+		if tt.wantBar {
 			require.Nil(t, report.Providers[0].Balance)
 			require.Len(t, report.Providers[0].Windows, 1)
 		} else {
 			require.Equal(t, &providerBalance{Amount: "0 points", Status: "empty"}, report.Providers[0].Balance)
 			require.Empty(t, report.Providers[0].Windows)
 		}
+	}
+}
+
+func TestRoundedPoeAndDeepSeekBalancesDropTheRoundedPlan(t *testing.T) {
+	raw := []byte(`[{"provider":"poe","usage":{"primary":{"used_percent":0,"reset_description":"Balance: 0 points"},"login_method":"Balance: 0 points"},"cost":{"currency_code":"points","balance":0.4}},` +
+		`{"provider":"deepseek","usage":{"primary":{"used_percent":0,"reset_description":"¥0.00 (Paid: ¥0.00 / Granted: ¥0.00)"},"login_method":"CNY balance: ¥0.00"}}]`)
+	p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all"}), nil, usageRunner(nil, raw, nil))
+	var report struct {
+		Providers []struct {
+			ProviderUsage
+			Balance *providerBalance `json:"balance"`
+		} `json:"providers"`
+	}
+	require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
+	require.Len(t, report.Providers, 2)
+	for _, usage := range report.Providers {
+		require.Equal(t, map[string]string{"poe": "<1 points", "deepseek": "<¥0.01"}[usage.Provider], usage.Balance.Amount)
+		require.Equal(t, "available", usage.Balance.Status)
+		require.Empty(t, usage.Plan)
 	}
 }
 

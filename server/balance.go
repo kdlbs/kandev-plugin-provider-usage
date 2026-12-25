@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,9 +71,10 @@ var (
 	moneyPattern = regexp.MustCompile(`^-?(?:[A-Z]{0,3}\p{Sc}|[A-Z]{3}\x{00a0})([0-9][0-9,]*(?:\.[0-9]+)?)$`)
 	countPattern = regexp.MustCompile(`^-?([0-9][0-9,]*(?:\.[0-9]+)?)(?: (HC|points|credits?))?$`)
 
-	deepSeekPattern = regexp.MustCompile(`^(\S+) \(Paid: (\S+) / Granted: (\S+)\)$`)
+	// DeepSeek's text puts a minus sign after the symbol, unlike every other provider.
+	deepSeekPattern = regexp.MustCompile(`^([$¥][0-9]+\.[0-9]{2}) \(Paid: ([$¥]-?[0-9]+\.[0-9]{2}) / Granted: ([$¥]-?[0-9]+\.[0-9]{2})\)$`)
 	// Win-CodexBar names the currency; any other pairing has a guessed symbol.
-	deepSeekLoginPattern = regexp.MustCompile(`^(?:USD balance: \$|(?:CNY|RMB) balance: ¥)[0-9]`)
+	deepSeekLoginPattern = regexp.MustCompile(`^(?:USD balance: \$|(?:CNY|RMB) balance: ¥)-?[0-9]+\.[0-9]{2}$`)
 	zeroPattern          = regexp.MustCompile(`0(?:\.0+)?`)
 
 	deepInfraPattern = regexp.MustCompile(`^(?:(Suspended(?:: .+)?) · )?(\S+) (owed|available) · (\S+) spent this month$`)
@@ -138,7 +140,19 @@ func (e cbEntry) balance() *providerBalance {
 			return nil
 		}
 		text, note, _ := strings.Cut(text, " · ")
-		return newBalance(text, unit, note, nil)
+		balance := newBalance(text, unit, note, nil)
+		if e.Provider == "poe" && balance != nil && balance.Status == balanceEmpty {
+			// Win-CodexBar rounds to whole points, and adds the exact balance to
+			// the usage history when there is one.
+			var cost struct {
+				Currency string  `json:"currency_code"`
+				Balance  float64 `json:"balance"`
+			}
+			if json.Unmarshal(e.Cost, &cost) == nil && cost.Currency == unitPoints && cost.Balance > 0 {
+				balance.markBelow("1")
+			}
+		}
+		return balance
 	}
 	source, ok := detailBalances[e.Provider]
 	// A provider can also report real quota windows, such as Vercel's budgets.
@@ -165,10 +179,15 @@ func (e cbEntry) balance() *providerBalance {
 				return nil
 			}
 			if balance.Status == balanceEmpty && row.UsageValue > 0 {
-				balance.markBelowCent()
+				balance.markBelow("0.01")
 			}
-			if e.Provider == "vercel" {
+			switch e.Provider {
+			case "vercel":
 				balance.addTokenPass(sections)
+			case "lithosai":
+				if slices.Contains(rows, balanceRow{"Account status", "On hold"}) {
+					balance.Status = balanceUnusable
+				}
 			}
 			return balance
 		}
@@ -176,10 +195,9 @@ func (e cbEntry) balance() *providerBalance {
 	return nil
 }
 
-// markBelowCent corrects a positive balance that CodexBar rounded to zero at two
-// decimals.
-func (b *providerBalance) markBelowCent() {
-	b.Amount = "<" + zeroPattern.ReplaceAllString(b.Amount, "0.01")
+// markBelow corrects a positive balance that CodexBar rounded down to zero.
+func (b *providerBalance) markBelow(limit string) {
+	b.Amount = "<" + zeroPattern.ReplaceAllString(b.Amount, limit)
 	b.Status = balanceAvailable
 }
 
@@ -254,9 +272,12 @@ func (u *cbUsage) deepSeekBalance() *providerBalance {
 		} else if amount, found := strings.CutSuffix(w.ResetDescription, deepSeekEmptySuffix); found && moneyPattern.MatchString(amount) {
 			balance = &providerBalance{Amount: amount, Status: balanceEmpty, Note: "Add credits at platform.deepseek.com"}
 		}
-	} else if m := deepSeekPattern.FindStringSubmatch(w.ResetDescription); m != nil && w.UsedPercent == 0 &&
-		moneyPattern.MatchString(m[1]) && moneyPattern.MatchString(m[2]) && moneyPattern.MatchString(m[3]) {
+	} else if m := deepSeekPattern.FindStringSubmatch(w.ResetDescription); m != nil && w.UsedPercent == 0 {
 		balance = &providerBalance{Amount: m[1], Status: balanceAvailable, Rows: []balanceRow{{"Paid", m[2]}, {"Granted", m[3]}}}
+		if !strings.ContainsAny(m[1], "123456789") {
+			// CodexBar reports a true zero as 100%.
+			balance.markBelow("0.01")
+		}
 	}
 	if balance == nil {
 		return nil
@@ -288,7 +309,7 @@ func (u *cbUsage) deepInfraBalance() *providerBalance {
 		balance.Amount += " owed"
 	} else if w.UsedPercent == 0 && balance.Status == balanceEmpty {
 		// CodexBar reports a true zero as 100%.
-		balance.markBelowCent()
+		balance.markBelow("0.01")
 	}
 	if w.UsedPercent == 100 {
 		switch {

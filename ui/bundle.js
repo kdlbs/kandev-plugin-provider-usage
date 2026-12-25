@@ -1486,7 +1486,8 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
       cursorTeamLabel(h, usage),
       quotaGroups ? null : h(
         "div",
-        { className: "min-w-0 truncate text-xs text-muted-foreground" },
+        // A balance has no other place in the drawer for its breakdown.
+        { className: "min-w-0 text-xs text-muted-foreground" + (detail.balance ? "" : " truncate"), style: detail.balance ? { overflowWrap: "anywhere" } : undefined },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
       quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
