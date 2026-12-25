@@ -134,9 +134,11 @@ the UI Refresh action when a fresh provider read is needed.
   Tripo, Meshy and Higgsfield. SiliconFlow, Lumo, Tripo, Meshy and Higgsfield
   need a newer CodexBar than the bundled 0.83.0.
   A balance in a format the plugin does not recognize keeps CodexBar's display.
-  These providers are not polled by default. Add them to `codexbar_providers`,
-  together with every other provider you want, because that list replaces
-  automatic detection.
+  So do providers that CodexBar does not treat as balance-only, such as
+  OpenRouter, Venice and OpenCode Zen.
+  The supported providers are not polled by default. Add them to
+  `codexbar_providers`, together with every other provider you want, because
+  that list replaces automatic detection.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,
