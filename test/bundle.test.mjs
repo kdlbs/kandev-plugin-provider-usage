@@ -24,7 +24,7 @@ function statusMeterHelpers(now) {
       " statusRefreshDelay: typeof statusRefreshDelay === 'function' ? statusRefreshDelay : null," +
       " statusMeterProviders: typeof statusMeterProviders === 'function' ? statusMeterProviders : null," +
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
-      " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
+      " statusMeterBar, statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
@@ -444,7 +444,7 @@ const balances = {
 const balanceUsage = name => ({ provider: "deepseek", windows: [], balance: balances[name] });
 
 test("a balance shows its amount and breakdown in every panel without a meter or percentage", () => {
-  const { providerPanel, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
+  const { providerPanel, statusMeterBar, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
   const host = { jsx: element };
   const views = name => {
     const usage = balanceUsage(name);
@@ -463,11 +463,17 @@ test("a balance shows its amount and breakdown in every panel without a meter or
     }
   }
   for (const mode of ["percentage", "meter", "both"]) {
-    assert.equal(views("positive")[mode].props.style.flex, "0 0 auto");
     const quota = { provider: "codex", windows: [{ label: "weekly", utilization_pct: 100 }] };
-    const styleBeside = besideBalance => statusMeterBarItem(host, quota, 75, 90, "compact", mode, null, besideBalance).props.style;
-    assert.deepEqual([styleBeside(true).minWidth, styleBeside(true).overflow], ["60px", "hidden"]);
-    assert.deepEqual([styleBeside(false).minWidth, styleBeside(false).overflow, styleBeside(false).flex], [0, undefined, undefined]);
+    const bar = (...providers) => statusMeterBar(host, { providers, status_bar_providers: ["all"] }, { density: "compact" }, mode, "");
+    const layout = node => ["flexWrap", "rowGap", "flex", "minWidth", "overflow"].map(key => node.props.style[key]);
+    const items = tree => everyElement(tree, node => node.props.role === "group").map(layout);
+    const mixed = bar(quota, balanceUsage("positive"));
+    assert.match(mixed.props.className, /overflow-hidden/);
+    assert.deepEqual(layout(mixed).slice(0, 2), ["wrap", "24px"]);
+    assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "60px", "hidden"], [undefined, undefined, "0 0 auto", 0, undefined]]);
+    const quotaOnly = bar(quota);
+    assert.deepEqual(layout(quotaOnly).slice(0, 2), [undefined, undefined]);
+    assert.deepEqual(items(quotaOnly), [[undefined, undefined, undefined, 0, undefined]]);
   }
   assert.equal(everyElement(views("positive").drawer, node => /truncate/.test(node.props.className || "") && /Paid/.test(renderedText(node))).length, 0);
   for (const view of ["panel", "drawer"]) {
