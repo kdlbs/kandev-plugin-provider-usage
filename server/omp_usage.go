@@ -112,7 +112,8 @@ type ompLimit struct {
 	Amount ompAmount `json:"amount"`
 	// Status is omp's verdict. It can differ from the percentage, for example
 	// when paid overage keeps a fully used window working.
-	Status string `json:"status"`
+	Status string   `json:"status"`
+	Notes  []string `json:"notes"`
 }
 
 // ompAmount's numbers are all optional: providers report whichever they have.
@@ -149,8 +150,6 @@ func ompAmountText(value float64, unit string) string {
 		return strconv.FormatFloat(math.Round(value*scale)/scale, 'f', -1, 64)
 	}
 	switch {
-	case unit == "usd" && value < 0:
-		return fmt.Sprintf("-$%.2f", -value)
 	case unit == "usd":
 		return fmt.Sprintf("$%.2f", value)
 	case unit == "kwh":
@@ -289,9 +288,6 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 			fetchedAt = now
 		}
 		windows := r.windows(fetchedAt)
-		if r.mayHideQuota() {
-			card.accountsHidden++
-		}
 		shown = append(shown, r)
 		if fetchedAt.After(card.FetchedAt) {
 			card.FetchedAt = fetchedAt
@@ -390,18 +386,34 @@ func (l ompLimit) scoped(r ompReport) bool {
 	})
 }
 
-// partOnly reports whether a limit can be spent while requests still work,
-// although it belongs in the headline percentage.
+// ompOverage names the limit that pays for requests once the plan is spent. The
+// other providers with such a fallback include it in the plan's own status.
+var ompOverage = map[string]string{
+	"anthropic": "anthropic:extra",
+	"cursor":    "cursor:usd:individual-ondemand",
+	"xai-oauth": "xai-oauth:on-demand",
+}
+
+// partOnly reports whether requests can still work, or may, once a limit is
+// spent, although the limit belongs in the headline percentage.
 func (l ompLimit) partOnly(r ompReport, fetchedAt time.Time) bool {
+	hasLeft := func(limit ompLimit) bool {
+		spent := limit.limitReached(fetchedAt)
+		return spent == nil || !*spent
+	}
+	if r.mayHideQuota() || ompAlternatives(r) && slices.ContainsFunc(r.Limits, hasLeft) {
+		return true
+	}
 	switch r.Provider {
 	case "opencode-go":
 		// Paid balance can take over, which omp cannot read.
 		return l.ID == "monthly"
+	case "github-copilot":
+		// omp mentions paid requests only in a note.
+		return slices.ContainsFunc(l.Notes, func(note string) bool { return strings.HasPrefix(note, "Overage") })
 	}
-	return ompAlternatives(r) && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
-		spent := other.limitReached(r, fetchedAt)
-		return spent == nil || !*spent
-	})
+	overage := r.limit(ompOverage[r.Provider])
+	return overage != nil && overage.ID != l.ID && hasLeft(*overage)
 }
 
 // ompAlternatives reports whether the provider's limits stand in for each
@@ -409,7 +421,7 @@ func (l ompLimit) partOnly(r ompReport, fetchedAt time.Time) bool {
 func ompAlternatives(r ompReport) bool { return r.Provider == "neuralwatt" || r.Provider == "venice" }
 
 // limitReached returns omp's verdict, or nil when it gave none.
-func (l ompLimit) limitReached(r ompReport, fetchedAt time.Time) *bool {
+func (l ompLimit) limitReached(fetchedAt time.Time) *bool {
 	if reset := ompTime(l.Window.ResetsAt); !reset.IsZero() && !reset.After(fetchedAt) {
 		// omp can still return a period that has ended. It says nothing about
 		// the current one.
@@ -423,12 +435,6 @@ func (l ompLimit) limitReached(r ompReport, fetchedAt time.Time) *bool {
 		return nil
 	}
 	reached := l.Status == "exhausted"
-	if reached && r.Provider == "xai-oauth" && !l.scoped(r) {
-		// Spent credits keep working while on-demand headroom remains.
-		if onDemand := r.limit("xai-oauth:on-demand"); onDemand != nil && onDemand.Status != "exhausted" {
-			reached = false
-		}
-	}
 	return &reached
 }
 
@@ -443,20 +449,24 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 		Scoped:       l.scoped(r),
 		partOnly:     l.partOnly(r, fetchedAt),
 		alternative:  ompAlternatives(r),
-		limitReached: l.limitReached(r, fetchedAt),
+		limitReached: l.limitReached(fetchedAt),
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
 		// A balance has no percentage, but it can be spent. Neither has open-ended use.
 		window.UsageUnknown = true
-		switch {
-		case window.limitReached != nil && *window.limitReached:
+		switch remaining, used := l.Amount.Remaining, l.Amount.Used; {
+		case remaining != nil && *remaining < 0:
+			window.accountDetail = ompAmountText(-*remaining, l.Amount.Unit) + " debt"
+		case remaining != nil:
+			window.accountDetail = ompAmountText(*remaining, l.Amount.Unit) + " left"
+		case used != nil:
+			window.accountDetail = ompAmountText(*used, l.Amount.Unit) + " used"
+		}
+		if window.limitReached != nil && *window.limitReached {
 			window.Detail = "Limit reached"
-		case l.Amount.Remaining != nil:
-			window.accountDetail = ompAmountText(*l.Amount.Remaining, l.Amount.Unit) + " left"
-		case l.Amount.Used != nil:
-			window.accountDetail = ompAmountText(*l.Amount.Used, l.Amount.Unit) + " used"
-		default:
+			window.accountDetail = strings.TrimSuffix("Limit reached · "+window.accountDetail, " · ")
+		} else if window.accountDetail == "" {
 			return UtilizationWindow{}, false
 		}
 	}

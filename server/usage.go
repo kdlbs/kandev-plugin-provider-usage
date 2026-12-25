@@ -115,8 +115,10 @@ type ProviderUsage struct {
 	// The omp accounts behind the windows, in Account order. Published only by
 	// the authenticated providers webhook.
 	accountNames []string
-	// Accounts that may have quota left beyond what the windows say, and those
-	// that could not be read.
+	// outdated marks a reading that must not tell agents what is exhausted now,
+	// although it is recent.
+	outdated bool
+	// Accounts without windows, and those of them that could not be read.
 	accountsHidden, accountsUnread int
 }
 

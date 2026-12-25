@@ -334,10 +334,10 @@ machine running Kandev. Each refresh then runs `omp usage --json`.
 - As for other providers, the top bar shows the provider you saved, also in a chat
   run by the omp agent. The `session` webhook reports omp for such a chat.
 - The MCP tool reports exhausted quota for omp only when every account is known
-  to be exhausted. It follows omp's own verdict, so a fully used window that
-  paid overage keeps working is not exhausted.
+  to be exhausted. It follows omp's own verdict. A spent plan that paid usage
+  can continue is not exhausted.
 - When omp fails, its last reading stays with its age, as for other providers.
-  The MCP tool then no longer reports exhausted quota for it.
+  The MCP tool then calls it stale, not exhausted.
 - `codexbar_providers` selects CodexBar's providers and does not apply to omp.
 
 ### Switching OpenCode Go accounts

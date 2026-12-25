@@ -94,7 +94,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	if !fetched.IsZero() && now.After(fetched) {
 		age = int64(now.Sub(fetched).Seconds())
 	}
-	stale := age >= staleAfter
+	stale := age >= staleAfter || u.outdated
 	state := "available"
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
@@ -117,7 +117,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		stale, fetched := stale, fetched
 		if !w.FetchedAt.IsZero() {
 			fetched = w.FetchedAt
-			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter
+			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter || u.outdated
 		}
 		accounts[w.Account] = true
 		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly

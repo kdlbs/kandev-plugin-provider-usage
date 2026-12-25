@@ -78,6 +78,14 @@ func ompCard(t *testing.T, report *AllProvidersReport, id string) *ProviderUsage
 	return &report.Providers[i]
 }
 
+func ompWarnings(record map[string]any) (warnings []string) {
+	list, _ := record["warnings"].([]any)
+	for _, warning := range list {
+		warnings = append(warnings, warning.(string))
+	}
+	return warnings
+}
+
 func ompRecordOf(t *testing.T, report *AllProvidersReport, id string) (record map[string]any, partial bool) {
 	t.Helper()
 	content := providerUsageProjection(report, ompNow, ompNow, "w")
@@ -195,7 +203,9 @@ func TestOmpFailureKeepsItsLastReading(t *testing.T) {
 				if i >= 0 {
 					require.Contains(t, report.Unavailable[i].Message, tc.error)
 					record, partial := ompRecord(t, report)
-					require.Equal(t, "available", record["availability_state"], "another account can have signed in")
+					require.Equal(t, "telemetry_stale", record["availability_state"], "another account can have signed in")
+					require.Equal(t, "telemetry_stale", record["windows"].([]any)[0].(map[string]any)["availability_state"])
+					require.Equal(t, []any{"Latest provider refresh failed; cached telemetry is retained."}, record["warnings"])
 					require.True(t, partial)
 				}
 			}
@@ -348,23 +358,23 @@ func TestOmpExhaustionNeedsEveryAccount(t *testing.T) {
 		return ompDoc(strings.Replace(ompSimple(provider, "a@example.com", "1"), `"metadata":{`, `"metadata":{"credentialIds":[1,2],`+metadata, 1))
 	}
 	for name, tc := range map[string]struct {
-		doc     []byte
-		state   string
-		partial bool
+		doc             []byte
+		state           string
+		partial, warned bool
 	}{
-		"every account spent":            {ompDoc(spent, ompSimple("openai-codex", "a@example.com", "1")), "quota_exhausted", false},
-		"another provider has some left": {ompDoc(spent, left), "available", false},
-		"another account is unread":      {unread(`{"provider":"openai-codex","type":"oauth","email":"b@example.com"}`, spent), "available", true},
-		"an API key without a quota":     {unread(`{"provider":"xai-oauth","type":"api_key"}`, spent), "available", false},
-		"an API key with a quota":        {unread(`{"provider":"opencode-go","type":"api_key"}`, spent), "available", true},
-		"a refused API key":              {unread(`{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}`, spent), "available", true},
-		"the same account listed twice":  {unread(`{"provider":"anthropic","type":"oauth","email":"A@example.com"}`, spent), "quota_exhausted", false},
-		"another organization is unread": {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","orgId":"o2"}`, spent), "available", true},
-		"Claude without its limits":      {ompDoc(spent, `{"provider":"anthropic","metadata":{"email":"b@example.com"},"limits":[]}`), "available", false},
-		"an account without a meter":     {ompDoc(spent, `{"provider":"zai","limits":[]}`), "available", false},
-		"combined balances":              {combined("commandcode", `"orgId":"o",`), "available", false},
-		"combined in one organization":   {combined("anthropic", `"orgId":"o",`), "quota_exhausted", false},
-		"extension":                      {ompDoc(ompSimple("my-extension", "a@example.com", "1")), "available", false},
+		"every account spent":            {ompDoc(spent, ompSimple("openai-codex", "a@example.com", "1")), "quota_exhausted", false, false},
+		"another provider has some left": {ompDoc(spent, left), "available", false, true},
+		"another account is unread":      {unread(`{"provider":"openai-codex","type":"oauth","email":"b@example.com"}`, spent), "available", true, true},
+		"an API key without a quota":     {unread(`{"provider":"xai-oauth","type":"api_key"}`, spent), "available", false, true},
+		"an API key with a quota":        {unread(`{"provider":"opencode-go","type":"api_key"}`, spent), "available", true, true},
+		"a refused API key":              {unread(`{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}`, spent), "available", true, true},
+		"the same account listed twice":  {unread(`{"provider":"anthropic","type":"oauth","email":"A@example.com"}`, spent), "quota_exhausted", false, false},
+		"another organization is unread": {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","orgId":"o2"}`, spent), "available", true, true},
+		"Claude without its limits":      {ompDoc(spent, `{"provider":"anthropic","metadata":{"email":"b@example.com"},"limits":[]}`), "available", false, true},
+		"an account without a meter":     {ompDoc(spent, `{"provider":"zai","limits":[]}`), "available", false, true},
+		"combined balances":              {combined("commandcode", `"orgId":"o",`), "available", false, false},
+		"combined in one organization":   {combined("anthropic", `"orgId":"o",`), "quota_exhausted", false, false},
+		"extension":                      {ompDoc(ompSimple("my-extension", "a@example.com", "1")), "available", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := tc.doc
@@ -373,8 +383,51 @@ func TestOmpExhaustionNeedsEveryAccount(t *testing.T) {
 			record, partial := ompRecord(t, report)
 			require.Equal(t, tc.state, record["availability_state"])
 			require.Equal(t, tc.partial, partial)
+			require.Equal(t, tc.warned, slices.Contains(ompWarnings(record), "One or more accounts have exhausted their quota."))
 			require.Equal(t, tc.partial, ompCard(t, report, providerOmp).DetailWarning != "")
 		})
+	}
+}
+
+func TestOmpPaidUsageKeepsASpentPlanWorking(t *testing.T) {
+	plans := map[string]struct{ plan, paid string }{
+		"anthropic": {"anthropic:5h", "anthropic:extra"},
+		"cursor":    {"cursor:usd:individual-overall", "cursor:usd:individual-ondemand"},
+		"xai-oauth": {"xai-oauth:credits:1w", "xai-oauth:on-demand"},
+	}
+	for provider, limits := range plans {
+		for name, tc := range map[string]struct{ paid, state string }{
+			"some left":   {`"amount":{"usedFraction":0.1},"status":"ok"`, "available"},
+			"without cap": {`"amount":{"used":83.46,"unit":"usd"}`, "available"},
+			"also spent":  {`"amount":{"usedFraction":1},"status":"exhausted"`, "quota_exhausted"},
+		} {
+			doc := ompDoc(`{"provider":"` + provider + `","fetchedAt":1798113600000,"limits":[
+			  {"id":"` + limits.plan + `","label":"Plan","scope":{"shared":true},"amount":{"usedFraction":1},"status":"exhausted"},
+			  {"id":"` + limits.paid + `","label":"Paid",` + tc.paid + `}]}`)
+			record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0))
+			require.Equal(t, tc.state, record["availability_state"], provider+" "+name)
+			require.Equal(t, "quota_exhausted", record["windows"].([]any)[0].(map[string]any)["availability_state"], "the plan itself is spent")
+			require.NotContains(t, ompWarnings(record), "One or more accounts have exhausted their quota.")
+		}
+	}
+	for notes, state := range map[string]string{``: "quota_exhausted", `"Overage requests: 5"`: "available"} {
+		doc := ompDoc(`{"provider":"github-copilot","fetchedAt":1798113600000,"limits":[{"id":"copilot:premium","label":"Premium","notes":[` + notes + `],"amount":{"usedFraction":1},"status":"exhausted"}]}`)
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0))
+		require.Equal(t, state, record["availability_state"])
+	}
+}
+
+func TestOmpReachedLimitKeepsItsAmount(t *testing.T) {
+	limit := func(id, remaining string) string {
+		return `{"id":"` + id + `","label":"` + id + `","amount":{` + remaining + `"unit":"usd"},"status":"exhausted"}`
+	}
+	doc := ompDoc(`{"provider":"venice","fetchedAt":1798113600000,"limits":[` + limit("a", `"remaining":10,`) + "," + limit("b", `"remaining":-1.5,`) + "," + limit("c", ``) + `]}`)
+	p := ompPlugin(t, nil, nil, &doc)
+	report := p.pollOnce(context.Background(), 0)
+	windows := ompSignedIn(t, p)[0].Windows
+	for i, want := range []string{"Limit reached · $10.00 left", "Limit reached · $1.50 debt", "Limit reached"} {
+		require.Equal(t, want, windows[i].Detail)
+		require.Equal(t, "Limit reached", ompCard(t, report, providerOmp).Windows[i].Detail, "amounts stay behind sign-in")
 	}
 }
 
@@ -631,7 +684,7 @@ func TestOmpAmountText(t *testing.T) {
 		value float64
 		unit  string
 	}{
-		"$9.20": {9.2, "usd"}, "-$1.50": {-1.5, "usd"}, "0.0041 kWh": {0.00412, "kwh"}, "0.0041 credits": {0.00412, "credits"},
+		"$9.20": {9.2, "usd"}, "0.0041 kWh": {0.00412, "kwh"}, "0.0041 credits": {0.00412, "credits"},
 		"1200.5 credits": {1200.5, "credits"}, "0 requests": {0, "requests"}, "3": {3, "unknown"},
 	} {
 		require.Equal(t, want, ompAmountText(amount.value, amount.unit))
