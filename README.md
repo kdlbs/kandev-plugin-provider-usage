@@ -333,11 +333,12 @@ leaves the other's readings in place.
   never by name, and reports exhausted quota only when every account is known to
   be exhausted. It follows omp's verdict, so a fully used window that paid
   overage keeps working is not exhausted.
-- When omp fails, or cannot read an account that is still signed in, a newer
-  CodexBar reading of the same account is used. Otherwise the account's last
-  reading stays with its age. Signing out of omp removes it.
-- CodexBar does not always say which account or organization it read. Its newer
-  reading then replaces the card, and omp's accounts count as not read.
+- When omp fails, or cannot read an account that is still signed in, that
+  account's last reading stays with its age. Signing out of omp removes it.
+- Quota from the two sources is never combined, because CodexBar rarely says
+  which login it read. If omp could not read any account, a newer CodexBar card
+  is shown instead. While an account is unread and CodexBar has quota for the
+  provider, the MCP tool does not report exhausted quota.
 - An API key has no account name, so its last reading is not kept when omp stops
   reporting it.
 - omp can return an old reading when a provider does not answer. After two

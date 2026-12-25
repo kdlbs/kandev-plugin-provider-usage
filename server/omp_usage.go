@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // `omp usage --json` is an optional second usage source. It reports the
@@ -87,7 +89,11 @@ type ompLimit struct {
 	Scope struct {
 		Tier    string `json:"tier"`
 		ModelID string `json:"modelId"`
-		Shared  bool   `json:"shared"` // covers the whole account
+		// Identities, read only to keep them out of public labels.
+		AccountID string `json:"accountId"`
+		ProjectID string `json:"projectId"`
+		OrgID     string `json:"orgId"`
+		Shared    bool   `json:"shared"` // covers the whole account
 	} `json:"scope"`
 	Window struct {
 		Label      string  `json:"label"`
@@ -158,38 +164,37 @@ func ompTime(ms float64) time.Time {
 type ompIdentity struct {
 	// provider is omp's own id. Several of them can share one card, such as
 	// Kimi's two deployments, and their accounts are unrelated.
-	provider                           string
-	email, accountID, projectID, orgID string
+	provider                                    string
+	email, accountID, projectID, orgID, orgName string
 	// credentialID is the login omp stored. Only reports carry it.
 	credentialID string
 }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
 
-func (a ompIdentity) conflicts(b ompIdentity) bool {
-	return identityConflict(a.email, b.email) || identityConflict(a.accountID, b.accountID) ||
-		identityConflict(a.projectID, b.projectID) || identityConflict(a.orgID, b.orgID)
-}
-
-func (a ompIdentity) shares(b ompIdentity) bool {
-	return a.email != "" && b.email != "" || a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
-}
-
-// same reports whether two omp identities are the same login, or share an
-// identifier and disagree on none. The organization must match even when absent:
-// omp keeps a login without one apart from the same login inside an
-// organization. An API key without a login has no identity to match.
+// same reports whether two omp identities are certainly one account. A wrong
+// match would show one account's usage under another, so anything unclear is a
+// different account: the organization must match even when absent, an account ID
+// alone does not count once an email is known (team members share it), and an
+// API key without a login has nothing to match.
 func (a ompIdentity) same(b ompIdentity) bool {
-	if a.provider != b.provider || a.conflicts(b) {
+	if a.provider != b.provider || !strings.EqualFold(a.orgID, b.orgID) || !strings.EqualFold(a.orgName, b.orgName) ||
+		identityConflict(a.credentialID, b.credentialID) || identityConflict(a.email, b.email) ||
+		identityConflict(a.accountID, b.accountID) || identityConflict(a.projectID, b.projectID) {
 		return false
 	}
-	return a.credentialID != "" && a.credentialID == b.credentialID || a.shares(b) && strings.EqualFold(a.orgID, b.orgID)
+	switch {
+	case a.credentialID != "" && b.credentialID != "":
+		return true
+	case a.email != "" || b.email != "":
+		return a.email != "" && b.email != ""
+	}
+	return a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
 }
 
 // ompAccount is one signed-in account and its latest known reading.
 type ompAccount struct {
 	ompIdentity
-	orgName   string
 	plan      string
 	fetchedAt time.Time
 	windows   []UtilizationWindow // empty when no reading is known
@@ -201,13 +206,12 @@ func (r ompReport) account(now time.Time) ompAccount {
 	account := ompAccount{
 		ompIdentity: ompIdentity{
 			provider: r.Provider, email: r.metadata("email"), accountID: r.metadata("accountId"),
-			projectID: r.metadata("projectId"), orgID: r.metadata("orgId"),
+			projectID: r.metadata("projectId"), orgID: r.metadata("orgId"), orgName: r.metadata("orgName"),
 		},
-		orgName:   r.metadata("orgName"),
 		plan:      r.plan(),
 		fetchedAt: ompTime(r.FetchedAt),
-		// Usage-billed seats legitimately have no limits.
-		unread: len(r.Limits) == 0 && r.Metadata["spendOnly"] != true,
+		// Other providers report no limits when there is nothing to meter.
+		unread: len(r.Limits) == 0 && r.Provider == "anthropic" && r.Metadata["spendOnly"] != true,
 	}
 	if id, ok := r.Metadata["credentialId"].(float64); ok {
 		account.credentialID = strconv.FormatFloat(id, 'f', -1, 64)
@@ -231,21 +235,58 @@ func (r ompReport) account(now time.Time) ompAccount {
 		}
 	}
 	// Plans and window names are public, and omp extensions choose their own.
-	account.plan = account.withoutNames(account.plan)
+	names := r.accountNames()
+	account.plan = withoutNames(account.plan, names)
 	for i := range account.windows {
-		account.windows[i].Label = account.withoutNames(account.windows[i].Label)
+		account.windows[i].Label = withoutNames(account.windows[i].Label, names)
 	}
 	return account
 }
 
-// withoutNames replaces whatever identifies the account in a public label.
-func (a ompAccount) withoutNames(label string) string {
-	for _, name := range []string{a.email, a.accountID, a.projectID, a.orgID, a.orgName} {
-		if name != "" && strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
-			label = regexp.MustCompile(`(?i)(^|[^\pL\pN])`+regexp.QuoteMeta(name)+`($|[^\pL\pN])`).ReplaceAllString(label, "${1}account${2}")
+// accountNames lists everything in the report that identifies its account.
+func (r ompReport) accountNames() (names []string) {
+	add := func(name string) {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
 		}
 	}
-	return label
+	for _, key := range []string{"email", "accountId", "projectId", "orgId"} {
+		add(r.metadata(key))
+	}
+	// omp stores a Codex login's plan as its organization name.
+	if org := r.metadata("orgName"); r.Provider != "openai-codex" || !strings.EqualFold(org, r.metadata("planType")) {
+		add(org)
+	}
+	for _, limit := range r.Limits {
+		add(limit.Scope.AccountID)
+		add(limit.Scope.ProjectID)
+		add(limit.Scope.OrgID)
+	}
+	// Longest first, so a name inside another does not leave a part behind.
+	slices.SortStableFunc(names, func(a, b string) int { return len(b) - len(a) })
+	return names
+}
+
+var emailPattern = regexp.MustCompile(`[^\s@/<>()\[\],;:"']+@[^\s@/<>()\[\],;:"']+`)
+
+// withoutNames replaces whatever identifies an account in a public label.
+func withoutNames(label string, names []string) string {
+	wordRune := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+	for _, name := range names {
+		var out strings.Builder
+		rest := 0
+		for _, at := range regexp.MustCompile("(?i)"+regexp.QuoteMeta(name)).FindAllStringIndex(label, -1) {
+			before, _ := utf8.DecodeLastRuneInString(label[:at[0]])
+			after, _ := utf8.DecodeRuneInString(label[at[1]:])
+			if wordRune(before) || wordRune(after) {
+				continue // part of a longer word
+			}
+			out.WriteString(label[rest:at[0]] + "account")
+			rest = at[1]
+		}
+		label = out.String() + label[rest:]
+	}
+	return emailPattern.ReplaceAllString(label, "account")
 }
 
 func (r ompReport) limit(id string) *ompLimit {
@@ -283,9 +324,14 @@ func (l ompLimit) scoped(r ompReport) bool {
 		}
 	case "cursor":
 		switch l.ID {
+		case "cursor:usd:individual-plan", "cursor:usd:individual-overall":
+			return false
 		case "cursor:usd:individual-auto", "cursor:usd:individual-api", "cursor:usd:individual-ondemand":
 			return true
 		}
+		// Older plans count requests per model. An overall quota replaces them.
+		return strings.HasPrefix(l.ID, "cursor:requests:") ||
+			r.limit("cursor:usd:individual-plan") != nil || r.limit("cursor:usd:individual-overall") != nil
 	case "xai-oauth":
 		return l.ID != "xai-oauth:credits:1w" && l.ID != "xai-oauth:included:1mo"
 	case "kiro":
@@ -294,6 +340,20 @@ func (l ompLimit) scoped(r ompReport) bool {
 		return l.ID == "umans:concurrency"
 	}
 	return l.Scope.Tier != ""
+}
+
+// partOnly reports whether a limit can be spent while requests still work,
+// although it belongs in the headline percentage.
+func (l ompLimit) partOnly(r ompReport) bool {
+	switch r.Provider {
+	case "opencode-go":
+		// Paid balance can take over, which omp cannot read.
+		return l.ID == "monthly"
+	case "neuralwatt":
+		// Free energy, the subscription and credits stand in for each other.
+		return slices.ContainsFunc(r.Limits, func(other ompLimit) bool { return other.Status != "exhausted" })
+	}
+	return false
 }
 
 // limitReached returns omp's verdict, or nil when it gave none.
@@ -320,13 +380,11 @@ var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly ref
 
 func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
 	window := UtilizationWindow{
-		Label:     l.Label,
-		ResetAt:   ompTime(l.Window.ResetsAt),
-		ResetVerb: ompResetVerbs[l.Window.ResetLabel],
-		Scoped:    l.scoped(r),
-		// Whether a spent month stops requests depends on an account setting
-		// that omp cannot read.
-		partOnly:      r.Provider == "opencode-go" && l.ID == "monthly",
+		Label:         l.Label,
+		ResetAt:       ompTime(l.Window.ResetsAt),
+		ResetVerb:     ompResetVerbs[l.Window.ResetLabel],
+		Scoped:        l.scoped(r),
+		partOnly:      l.partOnly(r),
 		sourceExtraID: l.ID,
 		limitReached:  l.limitReached(r),
 	}
@@ -394,8 +452,8 @@ func (d ompOutput) providers(now time.Time) []ompProvider {
 	}
 	for _, a := range d.AccountsWithoutUsage {
 		add(a.Provider, ompAccount{
-			ompIdentity: ompIdentity{provider: a.Provider, email: a.Email, accountID: a.AccountID, projectID: a.ProjectID, orgID: a.OrgID},
-			orgName:     a.OrgName, unread: true, apiKey: a.Type == "api_key",
+			ompIdentity: ompIdentity{provider: a.Provider, email: a.Email, accountID: a.AccountID, projectID: a.ProjectID, orgID: a.OrgID, orgName: a.OrgName},
+			unread:      true, apiKey: a.Type == "api_key",
 		})
 	}
 	return providers
@@ -431,6 +489,7 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 			if position >= 0 && ompHasReading(earlier[position]) &&
 				(!ompHasReading(account) || earlier[position].fetchedAt.After(account.fetchedAt)) {
 				account.windows, account.plan, account.fetchedAt = earlier[position].windows, earlier[position].plan, earlier[position].fetchedAt
+				account.credentialID = cmp.Or(account.credentialID, earlier[position].credentialID)
 			} else if account.apiKey && account.provider == "anthropic" && !ompHasReading(account) {
 				continue // billed by use, so there is no quota to read
 			}
@@ -446,85 +505,6 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 		p.accounts[i] = account.ompAccount
 	}
 	return p
-}
-
-// codexbarAccount is the account codexbar read, as far as it says.
-type codexbarAccount struct{ email, accountID, organization string }
-
-func (u *ProviderUsage) codexbarAccount() codexbarAccount {
-	account := codexbarAccount{email: u.accountEmail, organization: u.accountOrganization}
-	if u.Provider == "codex" {
-		account.accountID = u.accountID // both sources use the ChatGPT account id
-	}
-	return account
-}
-
-func (c codexbarAccount) in(a ompAccount) bool {
-	return c.organization != "" && (strings.EqualFold(c.organization, a.orgName) || strings.EqualFold(c.organization, a.orgID))
-}
-
-func (c codexbarAccount) conflicts(a ompAccount) bool {
-	return identityConflict(c.email, a.email) || identityConflict(c.accountID, a.accountID) ||
-		c.organization != "" && a.orgName != "" && !c.in(a)
-}
-
-// identifies reports whether codexbar proves it read this account. An email is
-// not enough for a login that belongs to an organization.
-func (c codexbarAccount) identifies(a ompAccount) bool {
-	if c.conflicts(a) {
-		return false
-	}
-	if c.accountID != "" && a.accountID != "" {
-		return true
-	}
-	return c.email != "" && a.email != "" && (c.in(a) || c.organization == "" && a.orgName == "" && a.orgID == "")
-}
-
-// codexbarMatch finds the one account codexbar read, or -1 when it does not
-// say enough to be certain.
-func codexbarMatch(accounts []ompAccount, u *ProviderUsage) int {
-	codexbar, match := u.codexbarAccount(), -1
-	for i, account := range accounts {
-		if codexbar.conflicts(account) {
-			continue
-		}
-		if match >= 0 {
-			return -1
-		}
-		match = i
-	}
-	if match >= 0 && !codexbar.identifies(accounts[match]) {
-		return -1
-	}
-	return match
-}
-
-// readFromCodexbar replaces an unread account's reading with codexbar's newer
-// one.
-func (a *ompAccount) readFromCodexbar(u *ProviderUsage) bool {
-	if !a.unread || len(u.Windows) == 0 || u.FetchedAt.Before(a.fetchedAt) {
-		return false
-	}
-	a.windows = slices.Clone(u.Windows)
-	for i, pace := range []*Pace{u.PacePrime, u.PaceSec} {
-		if i < len(a.windows) && a.windows[i].Pace == nil && u.Provider != "codex" {
-			a.windows[i].Pace = pace
-		}
-	}
-	a.plan, a.fetchedAt, a.unread = u.Plan, u.FetchedAt, false
-	return true
-}
-
-// hideAccounts records the omp accounts that codexbar's card says nothing
-// about.
-func (u *ProviderUsage) hideAccounts(accounts []ompAccount) {
-	u.accountsHidden, u.accountsUnread = len(accounts), countAccounts(accounts, ompUnread)
-	if i := codexbarMatch(accounts, u); i >= 0 && len(u.Windows) > 0 {
-		u.accountsHidden--
-		if accounts[i].unread {
-			u.accountsUnread--
-		}
-	}
 }
 
 func countAccounts(accounts []ompAccount, match func(ompAccount) bool) (count int) {
@@ -771,21 +751,21 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			continue
 		}
 		if current != nil {
-			match := codexbarMatch(provider.accounts, current)
-			if match >= 0 && provider.accounts[match].readFromCodexbar(current) && len(provider.accounts) == 1 {
-				continue // codexbar's card already shows this account
-			}
-			card := provider.card()
+			// The two sources' quotas are never combined: codexbar rarely says
+			// enough to prove which of several logins it read.
+			card, measured := provider.card(), len(current.Windows) > 0
 			if !provider.any(ompFreshReading) {
-				// Codexbar's own quota beats earlier omp readings of other or
-				// unidentified accounts, unless those are newer.
-				if len(card.Windows) == 0 || match < 0 && len(current.Windows) > 0 && !current.FetchedAt.Before(card.FetchedAt) {
+				if len(card.Windows) == 0 || measured && !current.FetchedAt.Before(card.FetchedAt) {
 					current.hideAccounts(provider.accounts)
 					continue
 				}
 				r.addFailure(id, reason)
 			}
 			current.applyOmp(card)
+			if measured {
+				// Codexbar may have newer usage of an unread account.
+				current.accountsHidden = max(current.accountsHidden, current.accountsUnread)
+			}
 			continue
 		}
 		fresh, codexbarFailed := provider.any(ompFreshReading), r.codexbarFailed(id)
@@ -834,10 +814,22 @@ func (u *ProviderUsage) hasCodexbarDetails() bool {
 	return u.ResetCredits != nil || u.codexCreditBalance != nil || u.CopilotCredits != nil
 }
 
+// hideAccounts records omp accounts that this codexbar card does not cover.
+func (u *ProviderUsage) hideAccounts(accounts []ompAccount) {
+	u.accountsHidden, u.accountsUnread = len(accounts), countAccounts(accounts, ompUnread)
+}
+
+// codexbarConflicts reports whether codexbar read a different account than a.
+func (u *ProviderUsage) codexbarConflicts(a ompAccount) bool {
+	return identityConflict(u.accountEmail, a.email) ||
+		u.Provider == "codex" && identityConflict(u.accountID, a.accountID) || // both use the ChatGPT account id
+		identityConflict(u.accountOrganization, a.orgName) && !strings.EqualFold(u.accountOrganization, a.orgID)
+}
+
 // applyOmp updates a card's quota windows and plan. Details only codexbar has,
 // such as reset credits, stay unless they belong to a different account.
 func (u *ProviderUsage) applyOmp(card ProviderUsage) {
-	if codexbar := u.codexbarAccount(); !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !codexbar.conflicts(a) }) {
+	if !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !u.codexbarConflicts(a) }) {
 		*u = card
 		return
 	}
