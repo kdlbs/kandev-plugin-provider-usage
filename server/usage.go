@@ -96,15 +96,18 @@ type ProviderUsage struct {
 	Detail string `json:"detail,omitempty"`
 	// DetailExtra is a sober sub-line under Detail — e.g. Augment's per-day
 	// average and projected month-end total.
-	DetailExtra    string          `json:"detail_extra,omitempty"`
-	FetchedAt      time.Time       `json:"fetched_at"`
-	Source         string          `json:"source,omitempty"` // codexbar source: oauth/web/cli/...
-	PacePrime      *Pace           `json:"pace_primary,omitempty"`
-	PaceSec        *Pace           `json:"pace_secondary,omitempty"`
-	ResetCredits   *ResetCredits   `json:"reset_credits,omitempty"`
-	DailyUsage     *DailyUsage     `json:"daily_usage,omitempty"`
-	ExtraUsage     *UsageSpend     `json:"extra_usage,omitempty"`
-	DetailWarning  string          `json:"detail_warning,omitempty"`
+	DetailExtra   string        `json:"detail_extra,omitempty"`
+	FetchedAt     time.Time     `json:"fetched_at"`
+	Source        string        `json:"source,omitempty"` // codexbar source: oauth/web/cli/...
+	PacePrime     *Pace         `json:"pace_primary,omitempty"`
+	PaceSec       *Pace         `json:"pace_secondary,omitempty"`
+	ResetCredits  *ResetCredits `json:"reset_credits,omitempty"`
+	DailyUsage    *DailyUsage   `json:"daily_usage,omitempty"`
+	ExtraUsage    *UsageSpend   `json:"extra_usage,omitempty"`
+	DetailWarning string        `json:"detail_warning,omitempty"`
+	// QuotaCurrent marks a card whose windows are new although the provider also
+	// has a failure: only the details from CodexBar are from an earlier refresh.
+	QuotaCurrent   bool            `json:"quota_current,omitempty"`
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
 	// Published only by the authenticated providers webhook.
 	codexCreditBalance *float64

@@ -57,8 +57,14 @@ func ompProviderID(id string) string {
 	if alias := ompProviderAliases[id]; alias != "" {
 		return alias
 	}
-	if codexbarOutputID(id) != id || providerAliases[id] != "" || slices.Contains(reservedIDs, id) {
-		return "omp-" + id // an extension's own id, which settings read as something else
+	// An extension's own id can be one that settings read as something else. An id
+	// that already looks prefixed gets another prefix, so the two stay apart.
+	bare := id
+	for strings.HasPrefix(bare, "omp-") {
+		bare = strings.TrimPrefix(bare, "omp-")
+	}
+	if codexbarOutputID(bare) != bare || providerAliases[bare] != "" || slices.Contains(reservedIDs, bare) {
+		return "omp-" + id
 	}
 	return id
 }
@@ -746,6 +752,9 @@ func (p *plugin) startOmp(ctx context.Context, cfg map[string]any) func() *ompRe
 // asked for. The allowlist also selects providers that only omp has, and
 // CodexBar's CLI answers a name it does not know with its default provider.
 func dropUnrequested(cfg map[string]any, entries []cbEntry) []cbEntry {
+	if windowsCodexbar {
+		return entries // Win-CodexBar rejects names it does not know
+	}
 	return slices.DeleteFunc(entries, func(e cbEntry) bool {
 		id := codexbarOutputID(e.requested)
 		if id == "" || e.Provider == "" || e.Provider == id {
@@ -888,6 +897,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
 		} else {
 			r.addFailure(id, codexbarFailure) // marks what it supplied as earlier
+			codexbar.QuotaCurrent = fresh
 			r.codexbarRestored = true
 		}
 		r.Providers = append(r.Providers, codexbar)

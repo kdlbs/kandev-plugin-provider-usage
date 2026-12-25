@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kdlbs/kandev/pluginsdk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -791,16 +792,17 @@ func TestOmpReadingKeepsItsLoginAcrossAnUnreadPoll(t *testing.T) {
 }
 
 func TestOmpExtensionTextStaysBehindSignIn(t *testing.T) {
-	doc := ompDoc(`{"provider":"extension","fetchedAt":1798113600000,"metadata":{"username":"octo-login","planType":"Acme的 plan"},"limits":[
+	doc := ompDoc(`{"provider":"gemini","fetchedAt":1798113600000,"metadata":{"username":"octo-login","planType":"Acme的 plan"},"limits":[
 	  {"id":"octo-login","label":"Quota for octo-login","window":{"durationMs":604800000},"scope":{"modelId":"octo-login"},"amount":{"usedFraction":0.1}},
 	  {"id":"b","label":"Acme的额度","amount":{"usedFraction":0.2}}]}`)
 	p := ompPlugin(t, nil, nil, &doc)
+	p.SetHost(&fakeHost{config: map[string]any{"omp_usage_enabled": "on", "omp_usage_command": "omp"}, sessions: []pluginsdk.Session{session("s", "Gemini CLI")}})
 	report := p.pollOnce(context.Background(), 0)
-	card := ompCard(t, report, "extension")
+	card := ompCard(t, report, "gemini")
 	require.Equal(t, []string{"Limit 1 · weekly", "Limit 2"}, []string{card.Windows[0].Label, card.Windows[1].Label})
 
 	read := func(key string) string {
-		resp, err := p.HandleWebhook(context.Background(), webhookGet(key, ""))
+		resp, err := p.HandleWebhook(context.Background(), webhookGet(key, "task_id=task-1&active=s"))
 		require.NoError(t, err)
 		return string(resp.Body)
 	}
@@ -811,6 +813,7 @@ func TestOmpExtensionTextStaysBehindSignIn(t *testing.T) {
 		require.NotContains(t, public, "Acme")
 	}
 	require.Contains(t, read(webhookKeyOverview), "Limit 1 · weekly")
+	require.Contains(t, read(webhookKeySession), "Limit 1 · weekly")
 
 	var signedIn struct {
 		Providers []struct {
@@ -990,6 +993,11 @@ func TestCodexbarIsPolledOnceUnderANameItsCLIAccepts(t *testing.T) {
 		"alibabatokenplan":                     {"alibaba-token-plan"},
 		"alibaba-token-plan, alibabatokenplan": {"alibaba-token-plan"},
 		"claude,opencode,opencodego":           {"claude", "opencodego"},
+		"abacus":                               {"abacus-ai"}, // both ports accept it
+		"openai-api,openai":                    {"openai-api"},
+		"all":                                  nil,
+		"all,augment":                          nil,
+		"claude,all":                           nil,
 	} {
 		p := newTestPlugin(t, map[string]any{"codexbar_providers": setting}, nil, nil)
 		require.Equal(t, want, p.providerList(context.Background()), setting)
@@ -1100,6 +1108,54 @@ func TestOmpExtensionNamedLikeAnAliasIsItsOwnProvider(t *testing.T) {
 			require.Equal(t, []string{codexbarID}, shown)
 		}
 	}
+}
+
+func TestWindowsCodexbarNames(t *testing.T) {
+	windowsCodexbar = true
+	t.Cleanup(func() { windowsCodexbar = false })
+	doc := ompDoc()
+	for requested, card := range map[string]string{
+		"qwen-cloud": "qwen-cloud", "agy": "antigravity", "openai-api": "openaiapi", "openai": "codex",
+	} {
+		report := ompPlugin(t, map[string]any{"codexbar_providers": requested, "display_pill_providers": requested}, map[string][]byte{requested: ompCodexbar(card, "a@example.com", 5)}, &doc).pollOnce(context.Background(), 0)
+		require.Len(t, report.Providers, 1, requested)
+		require.Len(t, report.DetectedProviders, 1, requested)
+		require.Equal(t, report.DetectedProviders[0].Provider, report.Providers[0].Provider, requested)
+		if requested != "agy" { // not one of CodexBar's own names
+			require.Equal(t, []string{report.Providers[0].Provider}, report.StatusBarProviders, requested)
+		}
+	}
+	p := newTestPlugin(t, map[string]any{"codexbar_providers": "openai-api,openai,codex"}, nil, nil)
+	require.Equal(t, []string{"openai-api", "openai"}, p.providerList(context.Background()), "two products, and Codex once")
+}
+
+func TestOmpKeepsASweepListedWithOtherProviders(t *testing.T) {
+	doc := ompDoc()
+	report := ompPlugin(t, map[string]any{"codexbar_providers": "all,augment"}, map[string][]byte{"all": ompCodexbar("claude", "a@example.com", 5)}, &doc).pollOnce(context.Background(), 0)
+	require.Equal(t, []float64{5}, ompShown(ompCard(t, report, "claude")))
+}
+
+func TestOmpPrefixedExtensionsStayApart(t *testing.T) {
+	seen := map[string]string{}
+	for _, id := range []string{"neural", "omp-neural", "omp-omp-neural", "omp", "omp-omp", "omp-custom", "custom"} {
+		require.Empty(t, seen[ompProviderID(id)], id)
+		seen[ompProviderID(id)] = id
+	}
+	require.Equal(t, "omp-custom", ompProviderID("omp-custom"))
+}
+
+func TestOmpMarksCurrentQuotaWithEarlierDetails(t *testing.T) {
+	doc, codexbar := ompDoc(ompSimple("openai-codex", "dev@example.com", "0.14")), map[string][]byte{"codex": []byte(ompCodexbarCodex)}
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "codex"}, codexbar, &doc)
+	require.False(t, ompCard(t, p.pollOnce(context.Background(), 0), "codex").QuotaCurrent)
+	codexbar["codex"], doc = []byte("not json"), ompDoc(ompSimple("openai-codex", "dev@example.com", "0.25"))
+	card := ompCard(t, p.pollOnce(context.Background(), 0), "codex")
+	require.True(t, card.QuotaCurrent)
+	require.NotNil(t, card.ResetCredits)
+	require.Equal(t, []float64{25}, ompShown(card))
+	doc = nil
+	card = ompCard(t, p.pollOnce(context.Background(), 0), "codex")
+	require.False(t, card.QuotaCurrent, "omp failed too")
 }
 
 func TestCodexbarNamesAreTheSameInSettings(t *testing.T) {

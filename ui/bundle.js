@@ -2087,13 +2087,20 @@ CODEXBAR_NAMES.split("\n").forEach(function (line) {
   var parts = line.split(": ");
   parts[1].split(" ").forEach(function (name) { PROVIDER_ID_ALIASES[name] = parts[0]; });
 });
-var CODEXBAR_CLI_NAMES = { abacus: "abacusai", alibabatokenplan: "alibaba-token-plan" };
+var CODEXBAR_CLI_NAMES = { abacus: "abacus-ai", alibabatokenplan: "alibaba-token-plan" };
 // An omp extension can use any id, such as "constructor".
 [PROVIDER_LABELS, PROVIDER_ICON, PROVIDER_SVG, PROVIDER_SETTING_FIELDS, PROVIDER_ID_ALIASES, CODEXBAR_CLI_NAMES].forEach(function (map) { Object.setPrototypeOf(map, null); });
 
-function settingsList(value) {
-  return String(value || "").toLowerCase().split(",").map(function (id) { return PROVIDER_ID_ALIASES[id.trim()] || id.trim(); }).filter(Boolean);
+function settingsTokens(value) {
+  return String(value || "").split(",").map(function (name) { return name.trim(); }).filter(Boolean);
 }
+
+function settingsID(name) {
+  name = name.toLowerCase();
+  return PROVIDER_ID_ALIASES[name] || name;
+}
+
+function settingsList(value) { return settingsTokens(value).map(settingsID); }
 
 // "both" is CodexBar's selector for Codex and Claude.
 function settingsAllowed(config) {
@@ -2130,13 +2137,14 @@ function applySettingsChanges(config, changed) {
   Object.keys(changed).forEach(function (key) {
     var value = changed[key];
     if (key.indexOf("enabled:") === 0) {
-      var id = key.slice(8), disabled = settingsList(next.disabled_providers).filter(function (other) { return other !== id; });
+      // Saved names stay as they are. CodexBar's Windows port reads some differently.
+      var id = key.slice(8), disabled = settingsTokens(next.disabled_providers).filter(function (other) { return settingsID(other) !== id; });
       if (!value) disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
       else delete next.disabled_providers;
       var allowed = settingsAllowed(next);
       if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
-        next.codexbar_providers = allowed.concat(id).map(function (other) { return CODEXBAR_CLI_NAMES[other] || other; }).join(",");
+        next.codexbar_providers = settingsTokens(next.codexbar_providers).concat(CODEXBAR_CLI_NAMES[id] || id).join(",");
       }
       return;
     }
@@ -2278,6 +2286,7 @@ function settingsUpdated(at) {
 function settingsConnection(provider, usage, failure, enabled, pending, config) {
   var id = provider.provider, name = providerLabel(id);
   if (!enabled) return { label: "Paused", tone: "neutral", summary: "Usage is paused", hint: "Enable Show usage to include this provider in your usage displays." };
+  if (usage && failure && usage.quota_current) return { label: "Partly refreshed", tone: "warning", summary: settingsPlan(usage.plan) || settingsSource(usage.source), hint: "Limits are up to date. CodexBar could not refresh the other details, such as credits, so those are from its last check." };
   if (usage && failure) return { label: "Refresh failed", tone: "warning", summary: "Showing earlier usage", hint: "The latest refresh failed. Check the connection details below and refresh again." };
   if (usage) return { label: "Connected", tone: "good", summary: settingsPlan(usage.plan) || settingsSource(usage.source) };
   if (id === "augment" && (!config.augment_api_token || !config.augment_email)) {

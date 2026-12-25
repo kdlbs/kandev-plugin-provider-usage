@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -742,7 +743,21 @@ wayfinder: wayfinder-router
 zai: z.ai
 zenmux: zen-mux`
 
-func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
+// windowsCodexbar selects Win-CodexBar's meaning of names. It is a separate port,
+// and the only CodexBar for Windows.
+var windowsCodexbar = runtime.GOOS == "windows"
+
+func codexbarOutputID(id string) string {
+	if windowsCodexbar {
+		switch id {
+		case "openai":
+			return "codex"
+		case "openai-api":
+			return "openaiapi"
+		}
+	}
+	return cmp.Or(codexbarOutputIDs[id], id)
+}
 
 func outputIDs(names []string) []string {
 	for i, name := range names {
@@ -756,7 +771,7 @@ func outputIDs(names []string) []string {
 func codexbarCLIName(id string) string {
 	switch id {
 	case "abacus":
-		return "abacusai"
+		return "abacus-ai"
 	case "alibabatokenplan":
 		return "alibaba-token-plan"
 	}
@@ -847,6 +862,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 
 	entries := dropUnrequested(cfg, p.queryProviders(ctx, cmd, p.providerList(ctx), report))
 	for _, e := range entries {
+		e.Provider = codexbarOutputID(e.Provider) // Win-CodexBar says qwen-cloud
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
 			continue
@@ -1054,7 +1070,7 @@ func trimmedString(v any) string {
 // codexbar's full (slow) sweep, signalled by a nil return.
 func (p *plugin) providerList(ctx context.Context) []string {
 	configured := p.configuredProviders(ctx)
-	if len(configured) == 1 && configured[0] == providersAll {
+	if slices.Contains(configured, providersAll) {
 		return nil
 	}
 	if len(configured) == 0 {

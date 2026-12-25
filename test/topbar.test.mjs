@@ -407,7 +407,9 @@ test("Settings resolves CodexBar's selectors and names to the providers they sho
     ["both", "claude", "claude", undefined],
     ["claude, Both", "codex", "codex", undefined],
     ["groqcloud", "groq", "groq", undefined],
-    ["both", "groq", undefined, "codex,claude,groq"],
+    ["both", "groq", undefined, "both,groq"],
+    ["openai-api, abacus-ai", "claude", undefined, "openai-api,abacus-ai,claude"],
+    ["claude", "abacus", undefined, "claude,abacus-ai"],
   ]) {
     const app = mount("plugin-settings");
     let tree = await loadSettings(app, { ...snapshot, providers: [{ provider: id, windows: [] }] }, { codexbar_providers });
@@ -418,6 +420,27 @@ test("Settings resolves CodexBar's selectors and names to the providers they sho
     app.requests.at(-1).resolve({ config: { codexbar_providers } }); await flush();
     const saved = JSON.parse(app.requests.at(-1).init.body).config;
     assert.deepEqual(saved, on ? { codexbar_providers: on } : { codexbar_providers, disabled_providers: off });
+    app.unmount();
+  }
+});
+
+test("Settings keeps paused provider names as they were saved", async () => {
+  const app = mount("plugin-settings"), config = { disabled_providers: "openai-api,groqcloud,Amp" };
+  await loadSettings(app, { ...snapshot, providers: [{ provider: "groq", windows: [] }] }, config);
+  nodes(settingsInput(app.render(), "shown_providers"), n => n.props.type === "checkbox" && n.props.value === "groq")[0].props.onChange({ target: { checked: true } });
+  nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
+  app.requests.at(-1).resolve({ config }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { disabled_providers: "openai-api,Amp" });
+  app.unmount();
+});
+
+test("Settings tells current limits with earlier details from earlier usage", async () => {
+  for (const quota_current of [true, false]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, { ...snapshot, providers: [{ provider: "codex", source: "omp", windows: [], quota_current }], unavailable: [{ provider: "codex", message: "CodexBar could not refresh this provider" }] });
+    const section = text(nodes(tree, n => n.props["data-provider-settings"] === "codex")[0]);
+    assert.equal(/Partly refreshed/.test(section), quota_current);
+    assert.equal(/Showing earlier usage/.test(section), !quota_current);
     app.unmount();
   }
 });
