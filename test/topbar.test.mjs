@@ -1266,6 +1266,38 @@ for (const [slot, props] of [
   });
 }
 
+for (const [slot, props] of [["main-top-bar", {}], ["app-status-bar-right", { presentation: "mobile-drawer" }], ["plugin-settings", {}]]) {
+  test(`${slot} drops a reached omp limit at each reset without a network update`, async () => {
+    const noon = Date.parse("2026-12-24T12:00:00Z");
+    const app = mount(slot, props, "omp", { now: noon - 5000 });
+    const reached = (account, label, reset) => ({ account, label, account_label: label, utilization_pct: 100, limit_reached: true, reset_at: new Date(reset).toISOString() });
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["omp"], detected_providers: [{ provider: "omp", via: "cli" }], providers: [{
+      provider: "omp", source: "omp", accounts: ["Claude", "Codex"], windows: [reached(1, "5-hour", noon), reached(2, "weekly", noon + 5000),
+        { account: 2, label: "monthly", utilization_pct: 20, reset_at: new Date(noon + 30 * 864e5).toISOString() }],
+    }] };
+    let tree;
+    if (slot === "plugin-settings") tree = await loadSettings(app, data, { omp_usage_enabled: "on" });
+    else {
+      app.render(); app.requests[0].resolve(data); await flush(); tree = app.render();
+      if (slot === "main-top-bar") { trigger(tree).props.onFocus(); tree = app.render(); }
+    }
+    const tags = tree => nodes(tree, n => n.props["data-usage-account"]).map(box => (text(box).match(/Limit reached/g) || []).length);
+    const requests = app.requests.length;
+    assert.deepEqual(tags(tree), [1, 1]);
+    for (const [at, expected] of [[noon, [0, 1]], [noon + 5000, [0, 0]]]) {
+      const writes = app.writes;
+      app.advanceTo(at);
+      assert.ok(app.writes > writes, "the reset triggers a render");
+      tree = app.render();
+      assert.deepEqual(tags(tree), expected);
+    }
+    assert.match(text(tree), /100% used/, "the last reading stays");
+    assert.equal(app.requests.length, requests);
+    app.unmount();
+    assert.equal(app.timeouts.size, 0);
+  });
+}
+
 test("daily spend expiry timer is cancelled on unmount", async () => {
   const app = mount("plugin-settings", {}, "", { now: Date.parse("2026-09-29T23:59:59Z") });
   await loadSettings(app, { providers: [{ provider: "cursor", windows: [], daily_usage: { used: 1, currency: "USD", start_at: "2026-09-29T00:00:00Z", end_at: "2026-09-30T00:00:00Z" } }] });

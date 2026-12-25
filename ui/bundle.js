@@ -499,7 +499,9 @@ function ompWindows(h, p, warn, high) {
           h("span", { style: { fontWeight: 600, color: "var(--foreground)" } }, name[0]),
           rest.length ? " · " + rest.join(" · ") : null)),
       windows.map(function (w, i) {
-        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace), true));
+        // The verdict is as old as the response, which can outlive the reset.
+        var ended = w.reset_at && Date.parse(w.reset_at) <= Date.now();
+        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }, ended ? { limit_reached: false } : null), warn, high, paceText(w.pace), true));
       }),
       resetCreditsSection(h, (p.account_reset_credits || [])[account - 1]));
   });
@@ -592,23 +594,28 @@ function spendAmount(amount, currency) {
   catch (_err) { return amount.toFixed(2) + " " + currency; }
 }
 
-// Expire an open daily-spend view at its day boundary without waiting for a
-// network poll. All usage surfaces share this hook and clean up on unmount.
-function useDailyUsageExpiry(React, report) {
+// Update an open view at Cursor's day boundary and at omp's resets without
+// waiting for a network poll. All usage surfaces share this hook and clean up on
+// unmount.
+function useUsageExpiry(React, report) {
   var tick = React.useState(0);
   React.useEffect(function () {
     var now = Date.now();
     var expiresAt = Infinity;
     ((report && report.providers) || []).forEach(function (provider) {
+      if (provider.provider === "omp") (provider.windows || []).forEach(function (w) {
+        var reset = Date.parse(w.reset_at);
+        if (reset > now) expiresAt = Math.min(expiresAt, reset);
+      });
       var daily = provider.daily_usage;
       if (provider.provider !== "cursor" || !daily) return;
       var end = Date.parse(daily.end_at);
       if (Date.parse(daily.start_at) <= now && end > now) expiresAt = Math.min(expiresAt, end);
     });
     if (!isFinite(expiresAt)) return;
-    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, expiresAt - now);
+    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, Math.min(expiresAt - now, 2147483647)); // the longest delay browsers accept
     return function () { clearTimeout(timer); };
-  }, [report]);
+  }, [report, tick[0]]);
 }
 
 function cursorExtrasPanel(h, p, translation) {
@@ -1166,7 +1173,7 @@ function useUsageSnapshot(host, retryOnStartup) {
   var setState = result[1];
   var generation = React.useRef(0);
   var fetching = React.useRef(false);
-  useDailyUsageExpiry(React, state.data);
+  useUsageExpiry(React, state.data);
 
   function load(options) {
     options = options || {};
@@ -2410,7 +2417,7 @@ function makeSettingsStatus(host) {
     var stateHook = React.useState({ loading: true, data: null, error: null });
     var state = stateHook[0];
     var setState = stateHook[1];
-    useDailyUsageExpiry(React, state.data);
+    useUsageExpiry(React, state.data);
     var updateHook = React.useState({ loading: false, error: null, message: null });
     var updateState = updateHook[0], setUpdateState = updateHook[1];
     var updating = React.useRef(false);
