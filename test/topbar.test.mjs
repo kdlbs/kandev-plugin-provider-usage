@@ -278,6 +278,7 @@ test("the top bar and tabs show a balance as an amount and flag one that cannot 
   const positive = await render({ amount: "$6.14", status: "available" });
   assert.equal(positive.action.text, "$6.14");
   assert.equal(positive.action.tone, undefined);
+  assert.equal(positive.action.label, "Provider usage · Deepseek · $6.14");
   assert.match(text(positive.tab), /\$6\.14$/); // follows the monogram
   assert.equal(positive.tab.props["aria-label"], "Deepseek · $6.14");
   const empty = await render({ amount: "$0.00", status: "empty" });

@@ -216,6 +216,8 @@ var PROVIDER_ICON = {
   devin: { mono: "Dv", bg: "#3765e6" },
   augment: { mono: "Au", bg: "#6152d9" },
   amp: { mono: "Am", bg: "#8b5cf6" },
+  deepseek: { mono: "Ds", bg: "#64748b" },
+  deepinfra: { mono: "Di", bg: "#64748b" },
 };
 
 function providerIconSpec(id) {
@@ -1230,6 +1232,8 @@ function makeTopBarStatus(host) {
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
     var actionDescription = detail.partialDescription || actionText;
+    // A warning already names the provider.
+    if (detail.balance && !warning) actionLabel += " · " + providerLabel(selected.provider);
     if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
