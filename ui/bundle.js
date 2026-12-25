@@ -476,7 +476,8 @@ function ompWindows(h, p, warn, high) {
         ((p.accounts || [])[account - 1] || "Account " + account) + (old ? " · updated " + relTime(read) : "")),
       windows.map(function (w, i) {
         return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace)));
-      }));
+      }),
+      resetCreditsSection(h, (p.account_reset_credits || [])[account - 1]));
   });
 }
 
@@ -725,7 +726,10 @@ function resetCreditExpiry(at, now) {
 // Manual resets are an inventory, separate from scheduled quota resets. Filter
 // at render time too: an available credit can expire between backend polls.
 function resetCreditsPanel(h, provider) {
-  var data = provider.provider === "codex" && provider.reset_credits;
+  return resetCreditsSection(h, provider.provider === "codex" && provider.reset_credits);
+}
+
+function resetCreditsSection(h, data) {
   if (!data) return null;
   var now = Date.now();
   var inventory = data.credits || [];

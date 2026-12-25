@@ -112,9 +112,10 @@ type ProviderUsage struct {
 	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
 	accountID    string
 	accountEmail string
-	// The omp accounts behind the windows, in Account order. Published only by
-	// the authenticated providers webhook.
-	accountNames []string
+	// The omp accounts behind the windows and their saved resets, in Account
+	// order. Published only by the authenticated providers webhook.
+	accountNames  []string
+	accountResets []*ResetCredits
 	// outdated marks a reading that must not tell agents what is exhausted now,
 	// although it is recent.
 	outdated bool

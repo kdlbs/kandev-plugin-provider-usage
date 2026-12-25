@@ -818,6 +818,22 @@ test("the omp card groups each account's limits under its name", () => {
   assert.equal(detail.label, "Claude 5-hour", "the headline names the provider");
 });
 
+test("omp accounts show saved resets exactly as the Codex card does", () => {
+  const { providerPanel, statusMeterDrawerRow } = statusMeterHelpers(resetCreditNow);
+  const host = { jsx: element, ui: { Button: "button" } };
+  const reset_credits = { available_count: 1, credits: [{ status: "available", expires_at: new Date(resetCreditNow + 36e5).toISOString() }] };
+  const panels = tree => everyElement(tree, node => node.props && node.props["aria-label"] === "Manual resets");
+  const codex = panels(providerPanel(host, { provider: "codex", windows: [], reset_credits }, 75, 90));
+  const omp = { provider: "omp", accounts: ["Claude", "Codex"], account_reset_credits: [null, reset_credits],
+    windows: [{ account: 1, label: "weekly", utilization_pct: 1 }, { account: 2, label: "weekly", utilization_pct: 1 }] };
+  assert.equal(codex.length, 1);
+  for (const tree of [providerPanel(host, omp, 75, 90), statusMeterDrawerRow(host, omp, 75, 90)]) {
+    assert.deepEqual(JSON.stringify(panels(tree)), JSON.stringify(codex));
+    const accounts = everyElement(tree, node => node.props && node.props["data-usage-account"]);
+    assert.deepEqual(accounts.map(account => panels(account).length), [0, 1], "below the account that has them");
+  }
+});
+
 test("repeated initialize/destroy removes shared styles without duplicating them", () => {
   let plugin;
   const styles = new Map();

@@ -22,6 +22,37 @@ type ResetCredit struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 }
 
+// ompResetCredits reads the saved resets of one omp account. Like omp, it counts
+// every reset that is not used up or expired, also one that cannot be used yet.
+func ompResetCredits(raw json.RawMessage, now time.Time) *ResetCredits {
+	var snapshot struct {
+		AvailableCount *int `json:"availableCount"`
+		Credits        []struct {
+			Status         string `json:"status"`
+			ExpiresAt      string `json:"expiresAt"`
+			RemainingCount *int   `json:"remainingCount"` // absent for a single reset
+		} `json:"credits"`
+	}
+	if json.Unmarshal(raw, &snapshot) != nil || snapshot.AvailableCount == nil || *snapshot.AvailableCount < 0 {
+		return nil
+	}
+	out := &ResetCredits{AvailableCount: snapshot.AvailableCount}
+	for _, credit := range snapshot.Credits {
+		expires := parseTimeOr(credit.ExpiresAt, time.Time{})
+		if credit.Status == "redeemed" || credit.Status == "expired" || !expires.IsZero() && !expires.After(now) {
+			continue
+		}
+		count := 1
+		if credit.RemainingCount != nil {
+			count = min(*credit.RemainingCount, *snapshot.AvailableCount)
+		}
+		for range count {
+			out.Credits = append(out.Credits, ResetCredit{Status: "available", ExpiresAt: expires})
+		}
+	}
+	return out
+}
+
 func (u *cbUsage) resetCredits() *ResetCredits {
 	if credits := parseResetCredits(u.ResetCredits); credits != nil {
 		return credits

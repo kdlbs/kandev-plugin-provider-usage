@@ -679,6 +679,43 @@ func TestOmpShowsAccountsWithoutAPercentage(t *testing.T) {
 	require.Empty(t, record["windows"])
 }
 
+func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
+	with := func(provider, resets string) string {
+		return strings.Replace(ompSimple(provider, "a@example.com", "0.1"), `"limits":[`, `"resetCredits":`+resets+`,"limits":[`, 1)
+	}
+	doc := ompDoc(
+		with("openai-codex", `{"availableCount":1,"credits":[{"id":"private-id","status":"available","expiresAt":"2026-12-26T06:21:29.647477Z"}]}`),
+		ompSimple("zai", "a@example.com", "0.1"),
+		with("anthropic", `{"availableCount":3,"credits":[
+		  {"status":"redeemed","remainingCount":0,"expiresAt":"2027-03-09T07:59:00.000Z"},
+		  {"status":"expired","remainingCount":1},
+		  {"status":"available","remainingCount":1,"expiresAt":"2026-12-24T11:00:00Z"},
+		  {"status":"available","remainingCount":2,"expiresAt":"2027-03-09T07:59:00.000Z"},
+		  {"status":"unavailable","remainingCount":1}]}`),
+		with("github-copilot", `"malformed"`),
+		with("venice", `{"availableCount":2}`))
+	p := ompPlugin(t, nil, nil, &doc)
+	report := p.pollOnce(context.Background(), 0)
+	require.Len(t, ompCard(t, report, providerOmp).accountNames, 5, "resets never hide an account")
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	var body struct {
+		Providers []struct {
+			Resets json.RawMessage `json:"account_reset_credits"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(resp.Body, &body))
+	require.JSONEq(t, `[
+	  {"available_count":1,"credits":[{"status":"available","expires_at":"2026-12-26T06:21:29.647477Z"}]},
+	  null,
+	  {"available_count":3,"credits":[{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available","expires_at":"2027-03-09T07:59:00Z"},{"status":"available"}]},
+	  null,
+	  {"available_count":2}]`, string(body.Providers[0].Resets))
+	public, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.NotContains(t, string(public), "available_count")
+}
+
 func TestOmpAmountText(t *testing.T) {
 	for want, amount := range map[string]struct {
 		value float64

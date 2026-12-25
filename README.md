@@ -325,6 +325,8 @@ machine running Kandev. Each refresh then runs `omp usage --json`.
   shows the highest usage among them.
 - The Claude, Codex and other cards are not affected. An account signed in to
   both omp and that provider's own CLI appears on both cards.
+- An account's saved resets appear below its limits, as on the Codex card, with
+  when each expires. Like omp, the count includes resets that cannot be used yet.
 - An account without a percentage shows its balance or what it used, or that omp
   reported no limits for it.
 - The panels show omp's own names for accounts and limits. The MCP tool and the

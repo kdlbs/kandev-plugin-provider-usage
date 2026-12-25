@@ -91,6 +91,8 @@ type ompReport struct {
 	FetchedAt float64        `json:"fetchedAt"` // epoch ms
 	Limits    []ompLimit     `json:"limits"`
 	Metadata  map[string]any `json:"metadata"` // provider-specific
+	// Decoded separately, so that a malformed value does not hide the limits.
+	ResetCredits json.RawMessage `json:"resetCredits"`
 }
 
 type ompLimit struct {
@@ -289,6 +291,7 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		}
 		windows := r.windows(fetchedAt)
 		shown = append(shown, r)
+		card.accountResets = append(card.accountResets, ompResetCredits(r.ResetCredits, now))
 		if fetchedAt.After(card.FetchedAt) {
 			card.FetchedAt = fetchedAt
 		}
