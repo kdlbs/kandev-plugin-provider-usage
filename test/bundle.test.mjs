@@ -464,7 +464,10 @@ test("a balance shows its amount and breakdown in every panel without a meter or
   }
   for (const mode of ["percentage", "meter", "both"]) {
     assert.equal(views("positive")[mode].props.style.flex, "0 0 auto");
-    assert.equal(views("quota")[mode].props.style.flex, undefined);
+    const quota = { provider: "codex", windows: [{ label: "weekly", utilization_pct: 100 }] };
+    const styleBeside = besideBalance => statusMeterBarItem(host, quota, 75, 90, "compact", mode, null, besideBalance).props.style;
+    assert.deepEqual([styleBeside(true).minWidth, styleBeside(true).overflow], ["60px", "hidden"]);
+    assert.deepEqual([styleBeside(false).minWidth, styleBeside(false).overflow, styleBeside(false).flex], [0, undefined, undefined]);
   }
   assert.equal(everyElement(views("positive").drawer, node => /truncate/.test(node.props.className || "") && /Paid/.test(renderedText(node))).length, 0);
   for (const view of ["panel", "drawer"]) {

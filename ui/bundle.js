@@ -1358,7 +1358,7 @@ function statusMeterTrack(h, detail, warn, high) {
   );
 }
 
-function statusMeterBarItem(host, usage, warn, high, density, mode, translation) {
+function statusMeterBarItem(host, usage, warn, high, density, mode, translation, besideBalance) {
   var h = host.jsx;
   var isAntigravity = usage.provider === "antigravity";
   var detail = statusMeterDetail(usage, isAntigravity, translation);
@@ -1381,8 +1381,10 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
       style: {
         width: fixedWidth ? meterWidth : "auto",
         maxWidth: fixedWidth ? meterWidth : percentageMaxWidth,
-        minWidth: 0,
-        // An amount cannot shrink, so an equal share would let it cover the next item.
+        // An amount cannot shrink, so an equal share would let it cover the next
+        // item. A quota beside it keeps room for its icon and percentage.
+        minWidth: besideBalance && !detail.balance ? "60px" : 0,
+        overflow: besideBalance && !detail.balance ? "hidden" : undefined,
         flex: detail.balance ? "0 0 auto" : undefined,
         userSelect: "none",
         WebkitUserSelect: "none",
@@ -1443,14 +1445,18 @@ function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   var h = host.jsx;
   var providers = statusMeterProviders(data, savedProvider);
   if (!providers.length) return null;
+  var hasBalance = providers.some(function (usage) { return usage.balance; });
+  var style = { userSelect: "none", WebkitUserSelect: "none" };
+  // Providers that do not fit wrap out of sight, so no amount is cut short.
+  if (hasBalance) Object.assign(style, { flexWrap: "wrap", alignContent: "flex-start", rowGap: "24px" });
   return h(
     "div",
     {
       className: "flex h-full min-w-0 max-w-full items-center gap-1 overflow-hidden text-muted-foreground",
-      style: { userSelect: "none", WebkitUserSelect: "none" },
+      style: style,
     },
     providers.map(function (usage) {
-      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation);
+      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation, hasBalance);
     }),
   );
 }
