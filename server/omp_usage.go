@@ -293,6 +293,7 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		}
 		windows := r.windows(fetchedAt)
 		shown = append(shown, r)
+		card.accountProviders = append(card.accountProviders, r.Provider)
 		card.accountResets = append(card.accountResets, ompResetCredits(r.ResetCredits, now))
 		if fetchedAt.After(card.FetchedAt) {
 			card.FetchedAt = fetchedAt

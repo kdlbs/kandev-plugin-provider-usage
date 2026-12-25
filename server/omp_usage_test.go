@@ -106,9 +106,10 @@ func ompRecord(t *testing.T, report *AllProvidersReport) (record map[string]any,
 }
 
 func ompSignedIn(t *testing.T, p *plugin) (cards []struct {
-	Provider string
-	Accounts []string
-	Windows  []UtilizationWindow
+	Provider         string
+	Accounts         []string
+	AccountProviders []string `json:"account_providers"`
+	Windows          []UtilizationWindow
 }) {
 	t.Helper()
 	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
@@ -354,6 +355,7 @@ func TestOmpAccountsStayBehindSignIn(t *testing.T) {
 
 	card := ompSignedIn(t, p)[0]
 	require.Equal(t, "gemini-ext · octo-login · Acme plan", card.Accounts[1])
+	require.Equal(t, []string{"anthropic", "gemini-ext"}, card.AccountProviders)
 	require.Equal(t, "Quota for octo-login", card.Windows[2].AccountLabel)
 	require.Equal(t, "Claude Acme", card.Windows[1].Label, "a replaced built-in provider is shown as it is")
 }

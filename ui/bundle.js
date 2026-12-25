@@ -469,7 +469,14 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   );
 }
 
-// ompWindows lists each omp account's limits below the account's name.
+// omp provider IDs that differ from the ID the same brand has here.
+var OMP_ICON_IDS = {
+  anthropic: "claude", "openai-codex": "codex", "github-copilot": "copilot", "xai-oauth": "grok",
+  "opencode-go": "opencodego", "google-ai-ultra": "gemini",
+};
+
+// ompWindows shows each omp account as a box: its provider's icon, its name and
+// its limits. The box matches the ones Settings draws around quotas.
 function ompWindows(h, p, warn, high) {
   var accounts = [];
   (p.windows || []).forEach(function (w) {
@@ -481,9 +488,15 @@ function ompWindows(h, p, warn, high) {
     var account = windows[0].account, read = windows[0].fetched_at;
     // omp can return an older reading for one account.
     var old = Date.parse(p.fetched_at) - Date.parse(read) >= 10 * 60e3;
-    return h("div", { key: account, "data-usage-account": account, style: { display: "flex", flexDirection: "column", gap: "9px" } },
-      h("div", { style: { fontSize: "11px", fontWeight: 500, color: "var(--muted-foreground)", overflowWrap: "anywhere" } },
-        ((p.accounts || [])[account - 1] || "Account " + account) + (old ? " · updated " + relTime(read) : "")),
+    var provider = (p.account_providers || [])[account - 1];
+    var name = ((p.accounts || [])[account - 1] || "Account " + account).split(" · ");
+    var rest = name.slice(1).concat(old ? "updated " + relTime(read) : []);
+    return h("div", { key: account, "data-usage-account": account, style: { display: "flex", flexDirection: "column", gap: "10px", minWidth: 0, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: "8px" } },
+      h("div", { style: { display: "flex", alignItems: "flex-start", gap: "7px", fontSize: "12px", lineHeight: "16px" } },
+        provider ? h("span", { style: { display: "inline-flex", flex: "0 0 auto", paddingTop: "1px" } }, providerIcon(h, OMP_ICON_IDS[provider] || provider, 14)) : null,
+        h("span", { style: { minWidth: 0, overflowWrap: "anywhere", color: "var(--muted-foreground)" } },
+          h("span", { style: { fontWeight: 600, color: "var(--foreground)" } }, name[0]),
+          rest.length ? " · " + rest.join(" · ") : null)),
       windows.map(function (w, i) {
         return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace)));
       }),

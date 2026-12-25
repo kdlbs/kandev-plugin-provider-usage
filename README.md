@@ -322,7 +322,8 @@ machine running Kandev. If omp is installed but not detected, enter its path
 under **Shared settings → Advanced → omp CLI path** first. Each refresh then runs `omp usage --json`.
 
 - The card lists every account signed in to omp, whichever provider it belongs
-  to, under a heading such as "Claude · you@example.com · Team". The top bar
+  to, each in its own box with the provider's icon and a heading such as
+  "Claude · you@example.com · Team". The top bar
   shows the highest usage among them.
 - The Claude, Codex and other cards are not affected. An account signed in to
   both omp and that provider's own CLI appears on both cards.

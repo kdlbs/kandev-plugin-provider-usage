@@ -819,6 +819,20 @@ test("the omp card groups each account's limits under its name", () => {
   assert.equal(detail.label, "Claude 5-hour", "the headline names the provider");
 });
 
+test("each omp account has its provider's icon", () => {
+  const { providerIcon, providerPanel, statusMeterDrawerRow } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+  const icons = tree => everyElement(tree, node => node.props && node.props.dangerouslySetInnerHTML).map(node => node.props.dangerouslySetInnerHTML.__html);
+  const windows = [1, 2, 3, 4].map(account => ({ account, label: "weekly", utilization_pct: 1 }));
+  const usage = { provider: "omp", accounts: ["Claude · a@example.com", "Codex", "my-ext"], account_providers: ["anthropic", "openai-codex", "my-ext"], windows };
+  for (const tree of [providerPanel(host, usage, 75, 90), statusMeterDrawerRow(host, usage, 75, 90)]) {
+    const boxes = everyElement(tree, node => node.props && node.props["data-usage-account"]);
+    assert.deepEqual(boxes.slice(0, 2).map(icons), [icons(providerIcon(element, "claude", 14)), icons(providerIcon(element, "codex", 14))]);
+    assert.match(renderedText(boxes[2]), /^\s*My\s*my-ext/, "an extension has its initials");
+    assert.match(renderedText(boxes[3]), /^\s*Account 4/);
+  }
+});
+
 test("omp's own verdict decides when a limit is reached", () => {
   const { providerPanel, statusMeterDetail, toolbarQuotaWarning } = statusMeterHelpers();
   const host = { jsx: element, ui: { Button: "button" } };

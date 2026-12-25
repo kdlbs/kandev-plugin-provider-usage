@@ -557,9 +557,10 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		*ProviderUsage
 		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
 		// These can name the accounts behind the omp card.
-		Accounts []string            `json:"accounts,omitempty"`
-		Resets   []*ResetCredits     `json:"account_reset_credits,omitempty"`
-		Windows  []UtilizationWindow `json:"windows"`
+		Accounts         []string            `json:"accounts,omitempty"`
+		AccountProviders []string            `json:"account_providers,omitempty"`
+		Resets           []*ResetCredits     `json:"account_reset_credits,omitempty"`
+		Windows          []UtilizationWindow `json:"windows"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
@@ -577,7 +578,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 				}
 			}
 		}
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, Resets: usage.accountResets, Windows: windows}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: usage.accountResets, Windows: windows}
 	}
 	report := struct {
 		*AllProvidersReport
