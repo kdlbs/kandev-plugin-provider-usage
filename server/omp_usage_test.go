@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,10 +378,29 @@ func TestOmpSessionUsesTheOmpCard(t *testing.T) {
 		p.SetHost(&fakeHost{config: map[string]any{"omp_usage_enabled": tc.enabled, "omp_usage_command": "omp"}, sessions: []pluginsdk.Session{s}})
 		require.Equal(t, tc.want, p.resolveProvider(context.Background(), "task-1", "s"), name)
 	}
-	p := ompPlugin(t, nil, nil, &doc)
-	usage, message := p.fetchSessionUsage(context.Background(), providerOmp)
-	require.Empty(t, message)
-	require.Equal(t, providerOmp, usage.Provider, "CodexBar is not asked for a provider it does not know")
+}
+
+func TestOmpSessionWithoutAccountsAsksOnce(t *testing.T) {
+	doc := ompDoc()
+	p := ompPlugin(t, nil, map[string][]byte{"claude": []byte(ompCodexbarClaude)}, &doc)
+	p.SetHost(&fakeHost{config: map[string]any{"codexbar_command": "codexbar", "codexbar_providers": "claude", "omp_usage_enabled": "on", "omp_usage_command": "omp"}, sessions: []pluginsdk.Session{session("s", "omp")}})
+	var asked atomic.Int32
+	run := p.run
+	p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "omp" || slices.Contains(args, providerOmp) {
+			asked.Add(1)
+		}
+		return run(ctx, name, args...)
+	}
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeySession, "task_id=task-1&active=s&refresh=1"))
+	require.NoError(t, err)
+	var body SessionUsageReport
+	require.NoError(t, json.Unmarshal(resp.Body, &body))
+	require.True(t, body.Codexbar.Installed)
+	require.Equal(t, providerOmp, body.Provider)
+	require.Nil(t, body.Usage)
+	require.Empty(t, body.Error)
+	require.EqualValues(t, 1, asked.Load())
 }
 
 func TestOmpIsDetectedLikeOtherProviders(t *testing.T) {

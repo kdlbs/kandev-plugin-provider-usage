@@ -1124,7 +1124,8 @@ func (p *plugin) sessionJSON(ctx context.Context, taskID, activeSessionID string
 
 	// Provider outside the polled set (e.g. a narrowed `providers` allowlist):
 	// fetch it once and cache it until the next poll or explicit refresh.
-	if !snap.Codexbar.Installed {
+	// Every poll already asks omp, which can have nothing to show.
+	if !snap.Codexbar.Installed || report.Provider == providerOmp {
 		return marshalOr(report, sessionEncodeErr)
 	}
 	report.Usage, report.Error = p.sessionUsageOnDemand(ctx, snap, report.Provider)
@@ -1180,13 +1181,6 @@ func (p *plugin) sessionUsageOnDemand(ctx context.Context, snap *AllProvidersRep
 func (p *plugin) fetchSessionUsage(ctx context.Context, provider string) (*ProviderUsage, string) {
 	runCtx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 	defer cancel()
-	if provider == providerOmp {
-		usage, err := p.ompUsage(runCtx, p.config(ctx))
-		if err != nil {
-			return nil, err.Error()
-		}
-		return usage, ""
-	}
 	entries, err := p.queryProvider(runCtx, p.resolveCommand(runCtx), provider)
 	if err != nil {
 		log.Printf("codexbar session run failed (degrading): %v", err)
