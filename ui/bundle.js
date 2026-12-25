@@ -163,6 +163,7 @@ var COLOR = {
   base: "#8085e6", // normal — soft indigo
   warn: "#e0a95e", // >= warn — soft amber
   high: "#d97b6c", // >= high — muted coral (not red)
+  problem: "color-mix(in srgb,#d97b6c 60%,var(--foreground))", // coral as small text, readable in both themes
   accent: "#7c82e8", // UI accents (active tab)
   accentBg: "rgba(124,130,232,0.13)",
   track: "rgba(130,140,160,0.16)",
@@ -831,7 +832,7 @@ function balancePanel(h, usage, translation) {
   }
   return h("div", { style: { display: "flex", flexDirection: "column", gap: "6px", fontSize: "11px", lineHeight: 1.5 } },
     h("dl", { style: { display: "flex", flexDirection: "column", gap: "4px", margin: 0 } },
-      row(detail.label, detail.used, { fontSize: "13px", fontWeight: 650, color: detail.problem ? COLOR.high : undefined }),
+      row(detail.label, detail.used, { fontSize: "13px", fontWeight: 650, color: detail.problem ? COLOR.problem : undefined }),
       (usage.balance.rows || []).map(function (item) { return row(item.label, item.value, { color: "var(--muted-foreground)" }); })),
     usage.balance.note ? h("p", { style: { margin: 0, color: "var(--muted-foreground)", overflowWrap: "anywhere" } }, usage.balance.note) : null,
   );
@@ -1051,7 +1052,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
           },
         },
         providerIcon(h, p.provider, 13),
-        text ? h("span", { style: detail && detail.problem ? { color: COLOR.high } : { opacity: isActive ? 1 : 0.62 } }, text) : null,
+        text ? h("span", { style: detail && detail.problem ? { color: COLOR.problem } : { opacity: isActive ? 1 : 0.62 } }, text) : null,
       );
     }),
   );
@@ -1251,7 +1252,7 @@ function makeTopBarStatus(host) {
         onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
       });
     } else {
-      var textStyle = warning && { color: warning.tone === "danger" ? COLOR.high : COLOR.warn };
+      var textStyle = warning && { color: detail.problem ? COLOR.problem : warning.tone === "danger" ? COLOR.high : COLOR.warn };
       trigger = h(
         ui.Button,
         {
@@ -1417,7 +1418,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
               alignSelf: "stretch",
               lineHeight: 1,
               whiteSpace: "nowrap",
-              color: detail.problem ? COLOR.high : undefined,
+              color: detail.problem ? COLOR.problem : undefined,
             },
           },
           detail.compactText || "—",
@@ -1497,7 +1498,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
         (detail.window || detail.balance) && !quotaGroups
-          ? h("span", { className: "shrink-0 text-right text-xs font-medium tabular-nums text-foreground", style: { color: detail.problem ? COLOR.high : undefined, maxWidth: "70%", overflowWrap: "anywhere" } }, detail.compactText)
+          ? h("span", { className: "shrink-0 text-right text-xs font-medium tabular-nums text-foreground", style: { color: detail.problem ? COLOR.problem : undefined, maxWidth: "70%", overflowWrap: "anywhere" } }, detail.compactText)
           : null,
       ),
       cursorTeamLabel(h, usage),
@@ -2215,7 +2216,7 @@ function settingsProviderSummary(host, provider, usage, connection, enabled, war
       h("span", { className: "provider-settings-subtitle" }, connection.summary,
         usage && enabled && usage.team_name ? " · " + usage.team_name : null)),
     detail && detail.balance ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
-      h("span", null, h("strong", { style: { color: detail.problem ? COLOR.high : undefined } }, detail.used), detail.problem ? null : " · " + detail.label)) :
+      h("span", null, h("strong", { style: { color: detail.problem ? COLOR.problem : undefined } }, detail.used), detail.problem ? null : " · " + detail.label)) :
     detail && detail.window ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
       h("span", null, h("strong", null, detail.used), " · " + detail.label),
       h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.pct, warn, high) } }))) :
@@ -2353,6 +2354,9 @@ var PROVIDER_SETTINGS_CSS = `
   '#provider-usage-settings .provider-settings-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}' +
   '#provider-usage-settings .provider-settings-toolbar[data-empty=true]{flex-direction:column;align-items:flex-start}' +
   '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}' +
+  // A wide sidebar can narrow the card on a desktop viewport.
+  '#provider-usage-settings [data-provider-settings]{container-type:inline-size}' +
+  '@container(max-width:420px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}}' +
   '@media(max-width:767px){#provider-usage-settings .provider-settings-toolbar{flex-direction:column;align-items:flex-start}}' +
   '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}}';
 
