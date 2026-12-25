@@ -84,6 +84,13 @@ func (e cbEntry) balance() *providerBalance {
 	case "deepseek":
 		return u.deepSeekBalance()
 	case "deepinfra":
+		// Win-CodexBar's percentage is spend against this limit when one is set.
+		var cost struct {
+			Limit float64 `json:"limit"`
+		}
+		if json.Unmarshal(e.Cost, &cost) == nil && cost.Limit > 0 {
+			return nil
+		}
 		return u.deepInfraBalance()
 	}
 	if unit, ok := identityBalances[e.Provider]; ok {
@@ -184,7 +191,6 @@ func (u *cbUsage) deepSeekBalance() *providerBalance {
 
 func (u *cbUsage) deepInfraBalance() *providerBalance {
 	w := u.Primary
-	// Win-CodexBar reports spend against a configured limit between 0 and 100%.
 	if w == nil || (w.UsedPercent != 0 && w.UsedPercent != 100) {
 		return nil
 	}

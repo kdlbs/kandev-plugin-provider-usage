@@ -56,6 +56,18 @@ func TestWindowBalances(t *testing.T) {
 	}
 }
 
+func TestDeepInfraSpendingLimitStaysAQuota(t *testing.T) {
+	now := time.Now()
+	for _, pct := range []string{"0", "100"} {
+		entries, err := parseCodexbarUsage([]byte(`[{"provider":"deepinfra","usage":{"primary":{"used_percent":` + pct +
+			`,"reset_description":"$12.50 available · $3.20 spent this month"}},"cost":{"used":3.2,"limit":50,"currency_code":"USD","period":"Billing cycle"}}]`))
+		require.NoError(t, err)
+		usage := entries[0].toProviderUsage(now)
+		require.Nil(t, usage.balance)
+		require.Len(t, providerUsageRecord(*usage, now, now, 600)["windows"], 1)
+	}
+}
+
 func TestDetailAndIdentityBalances(t *testing.T) {
 	row := func(label, value string) string {
 		return `{"details":[{"title":"Account","rows":[{"label":"` + label + `","value":"` + value + `"}]}]}`
@@ -143,14 +155,14 @@ func TestBalanceDisplaySettingAndWebhookAccess(t *testing.T) {
 			if mode == "bar" {
 				require.Nil(t, ds.Balance)
 				require.Len(t, ds.Windows, 1)
-				require.Equal(t, "Balance: $9.99", moon.Plan)
 			} else {
 				require.Equal(t, "$6.14", ds.Balance.Amount)
 				require.NotNil(t, ds.Windows)
 				require.Empty(t, ds.Windows)
-				require.Equal(t, "$9.99", moon.Balance.Amount)
-				require.Empty(t, moon.Plan)
 			}
+			// CodexBar reports no bar for this one, so the amount is always shown.
+			require.Equal(t, "$9.99", moon.Balance.Amount)
+			require.Empty(t, moon.Plan)
 			for _, id := range []string{"codex", "deepinfra"} {
 				require.Nil(t, report.Providers[byID[id]].Balance)
 				require.Len(t, report.Providers[byID[id]].Windows, 1)

@@ -1983,7 +1983,7 @@ var SETTINGS_FIELDS = {
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
-  display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek." },
+  display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },

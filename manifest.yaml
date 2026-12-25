@@ -253,7 +253,8 @@ config_schema:
       title: "Display · Account balances"
       description: >-
         How to show providers billed from a prepaid balance, such as DeepSeek.
-        Amount shows the money or credits left. Bar keeps CodexBar's percentage.
+        Amount shows the money or credits left. Bar keeps CodexBar's percentage
+        where it reports one.
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]

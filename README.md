@@ -126,8 +126,8 @@ the UI Refresh action when a fresh provider read is needed.
   left, such as `$6.14`, instead of a percentage bar. The panel and provider
   settings also list the breakdown CodexBar reports, such as paid and granted
   credit. An empty or unusable balance is marked in red. Set **Account
-  balances** to **Usage bar** to keep CodexBar's own display, which has a
-  percentage only for DeepSeek and DeepInfra.
+  balances** to **Usage bar** to keep CodexBar's percentage bar. Providers for
+  which CodexBar reports no percentage still show the amount.
   Supported in money: DeepSeek, Moonshot, DeepInfra, Atlas Cloud, fal, FLORA,
   Linkup, LithosAI, Parallel, Sail Research, SiliconFlow, Vercel AI Gateway and
   X API. Supported in points or credits: Poe, Charm Hyper, Sofya, TinyApi, Lumo,
@@ -300,7 +300,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
-| `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's own display, with a percentage bar where it reports one. |
+| `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's percentage bar where it reports one, such as for DeepSeek. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |

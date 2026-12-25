@@ -543,7 +543,7 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
-	// balanceAsBar keeps CodexBar's percentage for providers that report a balance.
+	// balanceAsBar keeps CodexBar's percentage where a balance comes with one.
 	balanceAsBar bool
 }
 
@@ -557,7 +557,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i, usage := range snapshot.Providers {
 		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance}
-		if balance := usage.balance; balance != nil && !snapshot.balanceAsBar {
+		if balance := usage.balance; balance != nil && (!snapshot.balanceAsBar || len(usage.Windows) == 0) {
 			// The amount replaces the window and plan CodexBar carries it in.
 			providers[i].Balance = balance
 			usage.Windows = []UtilizationWindow{}
