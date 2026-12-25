@@ -62,6 +62,10 @@ var ompProviderNames = map[string]string{
 	"zai":                "Z.ai",
 }
 
+// ompLoginOnly are the providers for which omp reads usage with a login but not
+// with an ordinary API key.
+var ompLoginOnly = []string{"anthropic", "google-ai-ultra", "muse-code", "openai-codex", "xai-oauth"}
+
 func ompEnabled(cfg map[string]any) bool {
 	return cfg[configKeyOmpEnabled] == "on" && !providerDisabled(cfg, providerOmp)
 }
@@ -137,15 +141,29 @@ func (a ompAmount) usedPercent() (pct float64, ok bool) {
 	return 0, false
 }
 
-func (a ompAmount) remainingText() string {
-	amount := strconv.FormatFloat(math.Round(*a.Remaining*100)/100, 'f', -1, 64)
-	switch a.Unit {
-	case "usd":
-		return fmt.Sprintf("$%.2f left", *a.Remaining)
-	case "", "unknown":
-		return amount + " left"
+// ompAmountText formats an absolute amount with omp's own precision, so that a
+// small balance does not look like none.
+func ompAmountText(value float64, unit string) string {
+	round := func(decimals float64) string {
+		scale := math.Pow(10, decimals)
+		return strconv.FormatFloat(math.Round(value*scale)/scale, 'f', -1, 64)
 	}
-	return amount + " " + a.Unit + " left"
+	switch {
+	case unit == "usd" && value < 0:
+		return fmt.Sprintf("-$%.2f", -value)
+	case unit == "usd":
+		return fmt.Sprintf("$%.2f", value)
+	case unit == "kwh":
+		return round(4) + " kWh"
+	}
+	amount := round(2)
+	if size := math.Abs(value); size > 0 && size < 1 {
+		amount = round(1 - math.Floor(math.Log10(size))) // two significant digits
+	}
+	if unit == "" || unit == "unknown" {
+		return amount
+	}
+	return amount + " " + unit
 }
 
 func (r ompReport) metadata(key string) string { return trimmedString(r.Metadata[key]) }
@@ -181,12 +199,6 @@ func (r ompReport) login() string {
 	return cmp.Or(r.metadata("email"), r.metadata("accountId"), r.metadata("projectId"))
 }
 
-// unread reports a Claude account that omp listed without its limits. Other
-// providers report no limits when there is nothing to meter.
-func (r ompReport) unread() bool {
-	return len(r.Limits) == 0 && r.Provider == "anthropic" && r.Metadata["spendOnly"] != true
-}
-
 // mayHideQuota reports a reading that says nothing certain about being out of
 // quota. Extensions can put several accounts in one report. omp also combines
 // logins of one user, and only for these two providers does it keep apart the
@@ -213,7 +225,7 @@ func (r ompReport) windows(fetchedAt time.Time) []UtilizationWindow {
 		}
 	}
 	name := ompProviderNames[r.Provider]
-	if len(windows) == 0 && !r.unread() {
+	if len(windows) == 0 {
 		windows = []UtilizationWindow{{accountLabel: "Usage", UsageUnknown: true, Detail: "No limits reported"}}
 		durations = []string{""}
 	}
@@ -277,14 +289,8 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 			fetchedAt = now
 		}
 		windows := r.windows(fetchedAt)
-		if r.unread() {
-			card.accountsUnread++
-		}
-		if r.unread() || r.mayHideQuota() {
+		if r.mayHideQuota() {
 			card.accountsHidden++
-		}
-		if len(windows) == 0 {
-			continue
 		}
 		shown = append(shown, r)
 		if fetchedAt.After(card.FetchedAt) {
@@ -305,8 +311,8 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 			continue
 		}
 		card.accountsHidden++
-		// A key is probably billed by use, with no quota to read, unless omp tried.
-		if a.Type != "api_key" || a.UsageAuthRejected != 0 {
+		// A key for one of these is billed by use, with no quota to read.
+		if a.Type != "api_key" || a.UsageAuthRejected != 0 || !slices.Contains(ompLoginOnly, a.Provider) {
 			card.accountsUnread++
 		}
 	}
@@ -441,13 +447,15 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
-		// A balance has no percentage, but it can be spent.
+		// A balance has no percentage, but it can be spent. Neither has open-ended use.
 		window.UsageUnknown = true
 		switch {
 		case window.limitReached != nil && *window.limitReached:
 			window.Detail = "Limit reached"
 		case l.Amount.Remaining != nil:
-			window.accountDetail = l.Amount.remainingText()
+			window.accountDetail = ompAmountText(*l.Amount.Remaining, l.Amount.Unit) + " left"
+		case l.Amount.Used != nil:
+			window.accountDetail = ompAmountText(*l.Amount.Used, l.Amount.Unit) + " used"
 		default:
 			return UtilizationWindow{}, false
 		}
@@ -461,21 +469,10 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 			window.Pace = linearUsagePace(pct, window.ResetAt.Add(-duration), window.ResetAt, fetchedAt)
 		}
 	}
-	switch r.Provider {
-	case "openai-codex", "anthropic":
-		// Their account-wide windows are named by duration, like codexbar's.
+	// Their account-wide windows are named by duration, like codexbar's.
+	if r.Provider == "openai-codex" || r.Provider == "anthropic" {
 		if label := windowLabelFromMinutes(int(duration / time.Minute)); label != "" && !window.Scoped {
 			window.accountLabel = label
-		}
-	case "cursor":
-		// The Cursor panel identifies its three allowances by these labels.
-		switch l.ID {
-		case "cursor:usd:individual-auto":
-			window.accountLabel = "Auto Usage"
-		case "cursor:usd:individual-api":
-			window.accountLabel = "API Usage"
-		case "cursor:usd:individual-plan", "cursor:usd:individual-overall":
-			window.accountLabel = "Total Usage"
 		}
 	}
 	return window, true

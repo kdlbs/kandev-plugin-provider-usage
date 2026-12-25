@@ -325,7 +325,7 @@ machine running Kandev. Each refresh then runs `omp usage --json`.
   shows the highest usage among them.
 - The Claude, Codex and other cards are not affected. An account signed in to
   both omp and that provider's own CLI appears on both cards.
-- An account without a percentage shows its remaining balance, or that omp
+- An account without a percentage shows its balance or what it used, or that omp
   reported no limits for it.
 - The panels show omp's own names for accounts and limits. The MCP tool and the
   webhooks that need no sign-in never do. They say "Account 1 · Claude weekly" or
@@ -337,6 +337,7 @@ machine running Kandev. Each refresh then runs `omp usage --json`.
   to be exhausted. It follows omp's own verdict, so a fully used window that
   paid overage keeps working is not exhausted.
 - When omp fails, its last reading stays with its age, as for other providers.
+  The MCP tool then no longer reports exhausted quota for it.
 - `codexbar_providers` selects CodexBar's providers and does not apply to omp.
 
 ### Switching OpenCode Go accounts

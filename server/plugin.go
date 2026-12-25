@@ -284,6 +284,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 					continue
 				}
 				if usage, ok := prior[unavailable.Provider]; ok && !present[unavailable.Provider] {
+					if usage.Provider == providerOmp {
+						// Another account can have signed in since this reading.
+						usage.accountsHidden = max(usage.accountsHidden, 1)
+					}
 					report.Providers = append(report.Providers, usage)
 					present[unavailable.Provider] = true
 				}
