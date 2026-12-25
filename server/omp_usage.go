@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"math"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -444,6 +446,9 @@ func (l ompLimit) limitReached(fetchedAt time.Time) *bool {
 // ompResetVerbs covers limits whose resetsAt is not a full reset.
 var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly refills", "tick": "partly refills"}
 
+// ompDurationLabel matches omp's own duration names: "Claude 5 Hour", "7 days".
+var ompDurationLabel = regexp.MustCompile(`^(Claude )?\d+ (?i:hour|day)s?$`)
+
 func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
 	window := UtilizationWindow{
 		accountLabel: l.Label,
@@ -482,8 +487,9 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 			window.Pace = linearUsagePace(pct, window.ResetAt.Add(-duration), window.ResetAt, fetchedAt)
 		}
 	}
-	// Their account-wide windows are named by duration, like codexbar's.
-	if r.Provider == "openai-codex" || r.Provider == "anthropic" {
+	// Their account-wide windows are named by duration, like codexbar's. An
+	// extension that replaces the provider can use other names, which stay.
+	if (r.Provider == "openai-codex" || r.Provider == "anthropic") && (l.Label == "" || ompDurationLabel.MatchString(l.Label)) {
 		if label := windowLabelFromMinutes(int(duration / time.Minute)); label != "" && !window.Scoped {
 			window.accountLabel = label
 		}
@@ -504,14 +510,21 @@ func (p *plugin) resolveOmpCommand(cfg map[string]any) resolvedCommand {
 	return resolvedCommand{Argv: []string{path}, Source: sourcePath}
 }
 
-// ompError removes the command's own output from an error. It can name an
-// account, and the message is logged and published without authentication.
+// ompError removes the command's own output and its path from an error. Both can
+// name an account, and the message is logged and published without
+// authentication.
 func ompError(err error) error {
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	switch {
+	case errors.As(err, &exitErr):
 		return errors.New(exitErr.ProcessState.String())
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
+		return errors.New(`omp could not be started: file not found. Check "omp CLI path"`)
+	case errors.Is(err, fs.ErrPermission):
+		return errors.New(`omp could not be started: permission denied. Check "omp CLI path"`)
+	default:
+		return errors.New("omp could not be run")
 	}
-	return err
 }
 
 func runOmpUsage(ctx context.Context, cmd resolvedCommand, run runner) (doc ompOutput, err error) {

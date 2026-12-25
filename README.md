@@ -318,7 +318,8 @@ blank pill explains itself without a trip to Settings.
 
 omp is a provider with its own card, off by default. Turn it on with **Show
 usage** in the **omp** section, which appears when omp is installed on the
-machine running Kandev. Each refresh then runs `omp usage --json`.
+machine running Kandev. If omp is installed but not detected, enter its path
+under **Shared settings → Advanced → omp CLI path** first. Each refresh then runs `omp usage --json`.
 
 - The card lists every account signed in to omp, whichever provider it belongs
   to, under a heading such as "Claude · you@example.com · Team". The top bar

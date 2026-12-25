@@ -391,6 +391,7 @@ function statusMeterDetail(usage, skipExpired, translation) {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
+    reached: limitReached(selected, pct),
     compactText: missingGemini ? lastReported : selected ? used : undefined,
     partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
     used: used + " used",
@@ -400,12 +401,12 @@ function statusMeterDetail(usage, skipExpired, translation) {
 }
 
 function toolbarQuotaWarning(usage, detail, warn) {
-  if (!detail.window || detail.pct < (typeof warn === "number" ? warn : 75)) return null;
+  if (!detail.window || (!detail.reached && detail.pct < (typeof warn === "number" ? warn : 75))) return null;
   var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
   if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
   return {
-    text: name + (detail.pct >= 100 ? " limit reached" : " limit nearly reached"),
-    tone: detail.pct >= 100 ? "danger" : "warning",
+    text: name + (detail.reached ? " limit reached" : detail.pct >= 100 ? " at 100%" : " limit nearly reached"),
+    tone: detail.reached ? "danger" : "warning",
   };
 }
 
@@ -431,17 +432,26 @@ function gaugeIcon(h, size, color) {
   );
 }
 
+// limitReached prefers the source's own verdict to the percentage: a limit can
+// refuse work below 100%, and a counter at 100% can be informative only.
+function limitReached(w, pct) {
+  return w && typeof w.limit_reached === "boolean" ? w.limit_reached : pct >= 100;
+}
+
 // ---- one utilization window: label, thin bar, "X% used · resets …" --------
 function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   var pct = typeof w.utilization_pct === "number" ? w.utilization_pct : 0;
-  var color = tierColor(pct, warn, high);
+  var reached = limitReached(w, pct);
+  var color = tierColor(reached ? 100 : pct, warn, high);
   var reset = fmtReset(w);
+  // Without a percentage, the detail already says so.
+  if (typeof w.limit_reached === "boolean") showLimitReached = !w.usage_unknown;
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "6px" } },
     h("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px", fontWeight: 700, fontSize: "13px" } },
       w.label || "window",
-      showLimitReached && pct >= 100 ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
+      showLimitReached && reached ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
     ),
     w.usage_unknown ? null : h(
       "div",
@@ -1355,7 +1365,7 @@ function statusMeterTrack(h, detail, warn, high) {
         width: detail.pct + "%",
         height: "100%",
         borderRadius: "9999px",
-        background: tierColor(detail.pct, warn, high),
+        background: tierColor(detail.reached ? 100 : detail.pct, warn, high),
         transition: "width 240ms ease",
       },
     }),
@@ -2233,7 +2243,7 @@ function settingsProviderSummary(host, provider, usage, connection, enabled, war
         usage && enabled && usage.team_name ? " · " + usage.team_name : null)),
     detail && detail.window ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
       h("span", null, h("strong", null, detail.used), " · " + detail.label),
-      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.pct, warn, high) } }))) :
+      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.reached ? 100 : detail.pct, warn, high) } }))) :
       usage && enabled && usage.detail ? h("span", { className: "provider-settings-preview" }, usage.detail) : null,
   );
 }
@@ -2651,7 +2661,9 @@ function makeSettingsStatus(host) {
             field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
-            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),
+            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command"),
+              // Its own section needs omp to be detected, which can take this path.
+              providers.some(function (provider) { return provider.provider === "omp"; }) ? null : field("omp_usage_command")),
             h("div", { style: { marginTop: "20px" } }, settingsStatusBody(host, Object.assign({}, state, { loading: saveState.loading || updateState.loading }), function () { load(true); }, updateCodexbar, updateState))),
         ),
         h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" } },

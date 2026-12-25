@@ -43,6 +43,9 @@ type UtilizationWindow struct {
 	// privateLabel and accountDetail replace Label and Detail there.
 	AccountLabel                              string `json:"account_label,omitempty"`
 	accountLabel, privateLabel, accountDetail string
+	// LimitReached is omp's verdict for the UI, which otherwise goes by the
+	// percentage. Only the authenticated providers webhook sets it.
+	LimitReached *bool `json:"limit_reached,omitempty"`
 	// partOnly marks a window that does not stop the whole account, such as one
 	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool

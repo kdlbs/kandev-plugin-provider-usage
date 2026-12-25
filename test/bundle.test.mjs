@@ -26,6 +26,7 @@ function statusMeterHelpers(now) {
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
       " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
+      " toolbarQuotaWarning: toolbarQuotaWarning," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
       " tabStrip: typeof tabStrip === 'function' ? tabStrip : null," +
@@ -816,6 +817,28 @@ test("the omp card groups each account's limits under its name", () => {
   const detail = statusMeterDetail(usage, true);
   assert.equal(detail.pct, 90, "an extra limit does not set the headline of an account that has others");
   assert.equal(detail.label, "Claude 5-hour", "the headline names the provider");
+});
+
+test("omp's own verdict decides when a limit is reached", () => {
+  const { providerPanel, statusMeterDetail, toolbarQuotaWarning } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+  for (const [pct, limit_reached, tone, warning, tag] of [
+    [90, true, "danger", /Spend cap limit reached$/, true],
+    [50, true, "danger", /Spend cap limit reached$/, true],
+    [100, false, "warning", /Spend cap at 100%$/, false],
+    [90, false, "warning", /limit nearly reached$/, false],
+    [50, false, null, null, false],
+    [100, undefined, "danger", /limit reached$/, false],
+  ]) {
+    const usage = { provider: "omp", accounts: ["Codex"], windows: [{ account: 1, label: "Spend cap", utilization_pct: pct, limit_reached }] };
+    const detail = statusMeterDetail(usage, true), shown = toolbarQuotaWarning(usage, detail, 75);
+    assert.equal(detail.pct, pct, "the headline stays the percentage");
+    assert.equal(shown && shown.tone, tone);
+    if (warning) assert.match(shown.text, warning);
+    assert.equal(/Limit reached/.test(renderedText(providerPanel(host, usage, 75, 90))), tag, pct + " " + limit_reached);
+  }
+  const balance = { provider: "omp", accounts: ["Venice"], windows: [{ account: 1, label: "USD", utilization_pct: 0, usage_unknown: true, limit_reached: true, detail: "Limit reached · $10.00 left" }] };
+  assert.equal(renderedText(providerPanel(host, balance, 75, 90)).match(/Limit reached/g).length, 1);
 });
 
 test("omp accounts show saved resets exactly as the Codex card does", () => {

@@ -11,6 +11,8 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -179,7 +181,7 @@ func TestOmpFailureKeepsItsLastReading(t *testing.T) {
 		kept  bool
 		error string
 	}{
-		"command failed":              {kept: true, error: "usage endpoint unreachable"},
+		"command failed":              {kept: true, error: "omp could not be run"},
 		"output is not JSON":          {next: []byte("Update available"), kept: true, error: "parsing omp usage output"},
 		"no key was accepted":         {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}]}`), kept: true, error: "could not read any"},
 		"no account could be read":    {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"anthropic","type":"oauth","email":"dev@example.com"}]}`), kept: true, error: "could not read any"},
@@ -232,6 +234,74 @@ func TestOmpFailureOutputIsNeverPublished(t *testing.T) {
 	require.Contains(t, string(resp.Body), "exit status 3")
 	require.Contains(t, logged.String(), "exit status 3")
 	require.NotContains(t, string(resp.Body)+logged.String(), "config file is corrupt")
+}
+
+func TestOmpStartFailureDoesNotPublishThePath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "octo-login")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	blocked := filepath.Join(dir, "blocked")
+	require.NoError(t, os.WriteFile(blocked, nil, 0o600))
+	for path, want := range map[string]string{filepath.Join(dir, "missing"): "file not found", blocked: "permission denied"} {
+		if runtime.GOOS == "windows" && path == blocked {
+			continue // Windows has no execute permission.
+		}
+		p := ompPlugin(t, map[string]any{"omp_usage_command": path}, nil, new([]byte))
+		p.SetHost(&fakeHost{config: map[string]any{"omp_usage_enabled": "on", "omp_usage_command": path}, sessions: []pluginsdk.Session{session("s", "omp")}})
+		p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if name == path {
+				return exec.CommandContext(ctx, name, args...).Output()
+			}
+			return nil, errors.New("codexbar not found")
+		}
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		published := ""
+		for _, key := range []string{webhookKeyOverview, webhookKeyStatus, webhookKeySession} {
+			resp, err := p.HandleWebhook(context.Background(), webhookGet(key, "task_id=task-1&active=s"))
+			require.NoError(t, err)
+			published += string(resp.Body)
+		}
+		log.SetOutput(os.Stderr)
+		require.Contains(t, published, want)
+		require.NotContains(t, published+logged.String(), "octo-login")
+	}
+}
+
+func TestOmpVerdictReachesTheSignedInCard(t *testing.T) {
+	limit := func(id, status string, used float64, reset int64) string {
+		return fmt.Sprintf(`{"id":%q,"label":%q,"status":%q,"window":{"resetsAt":%d},"amount":{"usedFraction":%v}}`, id, id, status, reset, used)
+	}
+	later := ompNow.Add(time.Hour).UnixMilli()
+	doc := ompDoc(`{"provider":"openai-codex","limits":[` + limit("Denied", "exhausted", 0.9, later) + "," + limit("Advisory", "unknown", 1, later) + "," + limit("Silent", "", 1, later) + `]}`)
+	p := ompPlugin(t, nil, nil, &doc)
+	reached := func() (verdicts []*bool) {
+		for _, w := range ompSignedIn(t, p)[0].Windows {
+			verdicts = append(verdicts, w.LimitReached)
+		}
+		return verdicts
+	}
+	yes, no := true, false
+	require.Equal(t, []*bool{&yes, &no, nil}, reached())
+	p.now = func() time.Time { return ompNow.Add(2 * time.Hour) }
+	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("offline") }
+	require.Equal(t, &no, reached()[0], "a kept reading says nothing after the reset")
+}
+
+func TestOmpKeepsCustomNamesOfAReplacedProvider(t *testing.T) {
+	limit := func(label string) string {
+		return `{"id":"` + label + `","label":"` + label + `","window":{"label":"5 Hour","durationMs":18000000},"amount":{"usedFraction":0.2}}`
+	}
+	for provider, want := range map[string][]string{
+		`"anthropic","limits":[` + limit("Requests") + "," + limit("Tokens") + "," + limit("Claude 5 Hour"): {"Requests", "Tokens", "5-hour"},
+		`"openai-codex","limits":[` + limit("Requests") + "," + limit("5 hours"):                            {"Requests", "5-hour"},
+	} {
+		doc := ompDoc(`{"provider":` + provider + `]}`)
+		var labels []string
+		for _, w := range ompSignedIn(t, ompPlugin(t, nil, nil, &doc))[0].Windows {
+			labels = append(labels, w.AccountLabel)
+		}
+		require.Equal(t, want, labels)
+	}
 }
 
 func TestOmpMissingFromPath(t *testing.T) {

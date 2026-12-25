@@ -545,6 +545,21 @@ test("omp is switched on and off like any provider, by its own setting", async (
   }
 });
 
+test("the omp path can be entered before omp is detected", async () => {
+  const path = tree => nodes(tree, n => n.props.id === "provider-setting-omp_usage_command");
+  for (const detected of [[], ["claude"], ["claude", "omp"]]) {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, { ...snapshot, providers: [], detected_providers: detected.map(provider => ({ provider, via: "cli" })) }, {});
+    assert.equal(path(tree).length, 1, detected.join());
+    path(tree)[0].props.onChange({ target: { value: "/opt/omp" } });
+    tree = app.render();
+    saveSettings(tree).props.onClick();
+    app.requests.at(-1).resolve({ config: {} }); await flush();
+    assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { omp_usage_command: "/opt/omp" });
+    app.unmount();
+  }
+});
+
 test("the omp section shows its usage or why there is none", async () => {
   const omp = { provider: "omp", source: "omp", accounts: ["Claude · a@example.com"], windows: [{ account: 1, label: "Claude weekly", account_label: "weekly", utilization_pct: 41 }] };
   const failure = { provider: "omp", message: "exit status 1" };
