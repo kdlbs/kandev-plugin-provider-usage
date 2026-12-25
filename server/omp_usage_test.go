@@ -1143,7 +1143,7 @@ func TestOmpKeepsASweepListedWithOtherProviders(t *testing.T) {
 
 func TestOmpPrefixedExtensionsStayApart(t *testing.T) {
 	seen := map[string]string{}
-	for _, id := range []string{"neural", "omp-neural", "omp-omp-neural", "omp", "omp-omp", "omp-custom", "custom"} {
+	for _, id := range []string{"neural", "omp-neural", "omp-omp-neural", "omp", "omp-omp", "omp-custom", "custom", "east,all", "east%2call", "east%252call"} {
 		require.Empty(t, seen[ompProviderID(id)], id)
 		seen[ompProviderID(id)] = id
 	}
@@ -1179,6 +1179,26 @@ func TestSettingsLearnsWhatNamesMeanHere(t *testing.T) {
 			require.Equal(t, openAI, []string{body.Names["openai"], body.Names["openai-api"]}, key)
 			require.Equal(t, []string{"groq", "zai", "opencodego"}, []string{body.Names["groqcloud"], body.Names["z.ai"], body.Names["opencode"]}, key)
 		}
+	}
+}
+
+func TestOmpExtensionIDWithACommaIsOneSetting(t *testing.T) {
+	doc := ompDoc(ompSimple("anthropic", "a@example.com", "0.1"), ompSimple("east,claude", "a@example.com", "0.2"), ompSimple("synthetic", "a@example.com", "0.3"))
+	id := "east%2cclaude"
+	for name, tc := range map[string]struct {
+		cfg  map[string]any
+		want []string
+	}{
+		"listed":   {map[string]any{"codexbar_providers": "synthetic," + id}, []string{id, "synthetic"}},
+		"disabled": {map[string]any{"disabled_providers": id}, []string{"claude", "synthetic"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, card := range ompPlugin(t, tc.cfg, nil, &doc).pollOnce(context.Background(), 0).Providers {
+				got = append(got, card.Provider)
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
 	}
 }
 

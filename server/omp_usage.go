@@ -57,6 +57,8 @@ func ompProviderID(id string) string {
 	if alias := ompProviderAliases[id]; alias != "" {
 		return alias
 	}
+	// Settings separate ids with commas.
+	id = strings.NewReplacer("%", "%25", ",", "%2c").Replace(id)
 	// An extension's own id can be one that settings read as something else. An id
 	// that already looks prefixed gets another prefix, so the two stay apart.
 	bare := id

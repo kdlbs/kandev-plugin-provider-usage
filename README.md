@@ -354,7 +354,7 @@ leaves the other's readings in place.
   no sign-in, use neutral names such as "Limit 1 · weekly".
 - An extension whose id already means something else in the settings, such as
   `neural` (CodexBar's other name for Neuralwatt) or `all`, is listed with a
-  prefix, as `omp-neural`.
+  prefix, as `omp-neural`. A comma in its id is written as `%2c`.
 - omp combines logins of one user. Except for named members of Codex and Claude
   organizations, it does not say when they have separate quotas, so the MCP tool
   does not report exhausted quota for them.

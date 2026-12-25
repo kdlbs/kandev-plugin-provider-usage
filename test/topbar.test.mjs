@@ -397,6 +397,20 @@ test("Settings keeps a provider whose detection changes between usage and the sc
   }
 });
 
+test("pausing omp by name does not list it as a second provider", async () => {
+  const detected_providers = [{ provider: "omp", via: "configuration" }, { provider: "omp-omp", via: "configuration" }];
+  const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]).sort();
+  const app = mount("plugin-settings"); app.render();
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers });
+  app.requests.find(r => r.url === "config").resolve({ config: { disabled_providers: "omp,omp-omp" } }); await flush();
+  assert.deepEqual(ids(app.render()), ["omp", "omp-omp"], "before usage arrives");
+  app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [], usage_providers: [], detected_providers }); await flush();
+  const tree = app.render();
+  assert.deepEqual(ids(tree), ["omp", "omp-omp"]);
+  assert.deepEqual(nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").map(n => n.props.value), ["omp-omp"]);
+  app.unmount();
+});
+
 test("rescanning drops a provider whose local configuration was removed, unless it is paused", async () => {
   for (const [config, expected] of [[{}, []], [{ disabled_providers: "devin" }, ["devin"]]]) {
     const app = mount("plugin-settings");

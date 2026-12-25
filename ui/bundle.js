@@ -2126,6 +2126,8 @@ function settingsProviders(data) {
   ((data && data.providers) || []).forEach(function (provider) {
     if (!found[provider.provider]) found[provider.provider] = { provider: provider.provider, via: "usage" };
   });
+  // omp is a source with its own section, also when someone listed it as paused.
+  delete found.omp;
   return Object.keys(found).sort(function (a, b) { return providerLabel(a).localeCompare(providerLabel(b)); }).map(function (id) { return found[id]; });
 }
 
