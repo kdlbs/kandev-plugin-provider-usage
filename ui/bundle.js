@@ -1388,8 +1388,10 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
         width: fixedWidth ? meterWidth : "auto",
         maxWidth: fixedWidth ? meterWidth : percentageMaxWidth,
         // An amount cannot shrink, so an equal share would let it cover the next
-        // item. A quota beside it keeps room for its icon and percentage.
-        minWidth: besideBalance && !detail.balance ? "60px" : 0,
+        // item. A quota beside it keeps room for its icon, gaps and "100%", in ch
+        // because browsers can enforce a larger minimum font size.
+        fontSize: besideBalance ? "11px" : undefined,
+        minWidth: besideBalance && !detail.balance ? "calc(25px + 5ch)" : 0,
         overflow: besideBalance && !detail.balance ? "hidden" : undefined,
         flex: detail.balance ? "0 0 auto" : undefined,
         userSelect: "none",
