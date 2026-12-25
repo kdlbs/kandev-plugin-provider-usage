@@ -672,6 +672,12 @@ var providerAliases = map[string]string{
 	"opencode": "opencodego",
 }
 
+// codexbarOutputIDs maps the ids that CodexBar's CLI accepts to the ones in its
+// output, where they differ. The allowlist keeps the CLI's spelling.
+var codexbarOutputIDs = map[string]string{"alibaba-token-plan": "alibabatokenplan"}
+
+func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
+
 // configuredList parses a comma-separated, lowercased config string into tokens,
 // canonicalizing legacy provider ids through providerAliases.
 func (p *plugin) configuredList(ctx context.Context, key string) []string {
@@ -1045,7 +1051,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 			es, err := p.queryProvider(cctx, cmd, prov)
 			if err != nil {
 				results[i] = result{perr: &ProviderError{
-					Provider: prov,
+					Provider: codexbarOutputID(prov),
 					Kind:     hardProviderFailureKind(err),
 					Message:  providerErrMessage(err, cctx, ctx),
 				}}

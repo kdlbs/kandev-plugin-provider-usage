@@ -332,7 +332,8 @@ leaves the other's readings in place.
   usage among them. The MCP tool calls them "Account 1", "Account 2" and so on,
   never by name, and reports exhausted quota only when every account is known to
   be exhausted. It follows omp's verdict, so a fully used window that paid
-  overage keeps working is not exhausted.
+  overage keeps working is not exhausted. As with CodexBar, Codex counts as
+  exhausted when its main limit is, even if Spark has quota left.
 - When omp fails, or cannot read an account that is still signed in, that
   account's last reading stays with its age. Signing out of omp removes it.
 - Quota from the two sources is never combined, because CodexBar rarely says

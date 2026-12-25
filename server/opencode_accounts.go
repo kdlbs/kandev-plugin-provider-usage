@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -196,4 +197,6 @@ func (next *AllProvidersReport) clearOpenCode() {
 	next.Providers = slices.DeleteFunc(slices.Clone(next.Providers), func(u ProviderUsage) bool { return u.Provider == "opencodego" })
 	next.Unavailable = slices.DeleteFunc(slices.Clone(next.Unavailable), func(e ProviderError) bool { return e.Provider == "opencodego" })
 	next.Unavailable = append(next.Unavailable, ProviderError{Provider: "opencodego", Kind: "provider_unavailable", Message: "OpenCode quota unavailable. Refresh after checking the active OAuth account."})
+	next.codexbarCards = maps.Clone(next.codexbarCards)
+	delete(next.codexbarCards, "opencodego")
 }

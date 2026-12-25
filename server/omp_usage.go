@@ -97,12 +97,13 @@ type ompLimit struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Scope struct {
-		Tier      string `json:"tier"`
-		ModelID   string `json:"modelId"`
-		AccountID string `json:"accountId"`
-		ProjectID string `json:"projectId"`
-		OrgID     string `json:"orgId"`
-		Shared    bool   `json:"shared"` // covers the whole account
+		Tier        string `json:"tier"`
+		ModelID     string `json:"modelId"`
+		SharedGroup string `json:"sharedGroup"` // one part of the account's quota
+		AccountID   string `json:"accountId"`
+		ProjectID   string `json:"projectId"`
+		OrgID       string `json:"orgId"`
+		Shared      bool   `json:"shared"` // covers the whole account
 	} `json:"scope"`
 	Window struct {
 		ID         string  `json:"id"`
@@ -180,6 +181,9 @@ type ompIdentity struct {
 	credentialID string
 	// unclear marks a report that names more than one account.
 	unclear bool
+	// reported marks an identity from a usage report. Reports name the credential
+	// they were read with, unless omp does not store it.
+	reported bool
 }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
@@ -198,6 +202,8 @@ func (a ompIdentity) same(b ompIdentity) bool {
 	switch {
 	case a.credentialID != "" && b.credentialID != "":
 		return true
+	case a.reported && b.reported:
+		return false // one user can have several keys with their own limits
 	case a.email != "" || b.email != "":
 		return a.email != "" && b.email != ""
 	}
@@ -218,7 +224,7 @@ type ompAccount struct {
 
 // identity combines the report's metadata with the scopes of its limits.
 func (r ompReport) identity() ompIdentity {
-	identity := ompIdentity{provider: r.Provider, email: r.metadata("email"), orgName: r.metadata("orgName")}
+	identity := ompIdentity{provider: r.Provider, reported: true, email: r.metadata("email"), orgName: r.metadata("orgName")}
 	if id, ok := r.Metadata["credentialId"].(float64); ok {
 		identity.credentialID = strconv.FormatFloat(id, 'f', -1, 64)
 	}
@@ -336,7 +342,10 @@ func (l ompLimit) scoped(r ompReport) bool {
 	case "umans":
 		return l.ID == "umans:concurrency"
 	}
-	return l.Scope.Tier != ""
+	// Like omp, let only account-wide limits count when the report has any.
+	return l.Scope.Tier != "" || l.Scope.SharedGroup != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+		return other.Scope.Shared && other.Scope.SharedGroup == "" && other.Scope.ModelID == ""
+	})
 }
 
 // partOnly reports whether a limit can be spent while requests still work,
@@ -696,16 +705,16 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 	return result
 }
 
-// codexbarCLINames lists the ids that CodexBar's CLI spells differently from
-// its output. Settings use the CLI's spelling in the allowlist.
-var codexbarCLINames = map[string]string{"alibabatokenplan": "alibaba-token-plan"}
-
 func ompAllowed(cfg map[string]any, id string) bool {
 	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
-	return !providerDisabled(cfg, id) && !providerDisabled(cfg, codexbarCLINames[id]) &&
-		(len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
-			return name == providersAll || name == id || name == codexbarCLINames[id]
-		}))
+	return !providerDisabled(cfg, id) && (len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
+		return name == providersAll || codexbarOutputID(name) == id
+	}))
+}
+
+// ompPinned reports a provider whose login the operator chose in Settings.
+func ompPinned(cfg map[string]any, id string) bool {
+	return id == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg))
 }
 
 // ompUnreadAfter is the age at which a reading counts as unread. omp returns an
@@ -754,8 +763,8 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 		if !ompAllowed(cfg, id) {
 			continue
 		}
-		if id == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
-			continue // the operator pinned which login to report
+		if ompPinned(cfg, id) {
+			continue
 		}
 		r.ompAccounts[id] = provider.accounts
 		live := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id })
@@ -803,11 +812,20 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 		if fresh && !codexbar.hasCodexbarDetails() {
 			r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
 		} else {
-			r.addFailure(id, "CodexBar could not refresh this provider") // marks what it supplied as earlier
+			r.addFailure(id, codexbarFailure) // marks what it supplied as earlier
 		}
 		r.Providers = append(r.Providers, codexbar)
 	}
+	// omp has no account left for these, so only codexbar's own card remains.
+	for _, id := range slices.Sorted(maps.Keys(r.codexbarCards)) {
+		if !slices.ContainsFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id }) {
+			r.addFailure(id, codexbarFailure)
+			r.Providers = append(r.Providers, r.codexbarCards[id])
+		}
+	}
 }
+
+const codexbarFailure = "CodexBar could not refresh this provider"
 
 // keepCodexbarCards records codexbar's own cards before omp changes them, and
 // keeps the earlier ones that codexbar failed to refresh.
@@ -817,8 +835,8 @@ func (r *AllProvidersReport) keepCodexbarCards(cfg map[string]any, earlier *AllP
 		r.codexbarCards[card.Provider] = card
 	}
 	for id, card := range earlier.codexbarCards {
-		// Cursor and OpenCode can switch accounts, and handle their own failures.
-		if _, live := r.codexbarCards[id]; !live && id != "cursor" && id != "opencodego" && ompAllowed(cfg, id) && r.codexbarFailed(id) {
+		// Cursor's integration handles its own failures.
+		if _, live := r.codexbarCards[id]; !live && id != "cursor" && !ompPinned(cfg, id) && ompAllowed(cfg, id) && r.codexbarFailed(id) {
 			r.codexbarCards[id] = card
 		}
 	}

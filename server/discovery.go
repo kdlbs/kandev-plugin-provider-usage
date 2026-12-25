@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -215,10 +216,17 @@ func sortedDetectedProviders(found map[string]string) []detectedProvider {
 		if alias := providerAliases[id]; alias != "" {
 			id = alias
 		}
-		providers = append(providers, detectedProvider{Provider: id, Via: via})
+		providers = append(providers, detectedProvider{Provider: codexbarOutputID(id), Via: via})
 	}
-	sort.Slice(providers, func(i, j int) bool { return providers[i].Provider < providers[j].Provider })
-	return providers
+	sort.Slice(providers, func(i, j int) bool {
+		a, b := providers[i], providers[j]
+		if a.Provider != b.Provider {
+			return a.Provider < b.Provider
+		}
+		// Of two spellings, a real detection says more than a setting.
+		return a.Via != "configuration" && b.Via == "configuration" || (a.Via == "configuration") == (b.Via == "configuration") && a.Via < b.Via
+	})
+	return slices.CompactFunc(providers, func(a, b detectedProvider) bool { return a.Provider == b.Provider })
 }
 
 func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersReport) []detectedProvider {
@@ -251,12 +259,13 @@ func providerDisabled(cfg map[string]any, id string) bool {
 	if id == "" {
 		return false
 	}
+	id = codexbarOutputID(id)
 	for _, value := range strings.Split(trimmedString(cfg[configKeyDisabledProviders]), ",") {
 		value = strings.ToLower(strings.TrimSpace(value))
 		if alias := providerAliases[value]; alias != "" {
 			value = alias
 		}
-		if value == id {
+		if codexbarOutputID(value) == id {
 			return true
 		}
 	}

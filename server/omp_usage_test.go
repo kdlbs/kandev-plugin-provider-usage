@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log"
 	"math"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -36,9 +38,20 @@ func ompDoc(reports ...string) []byte {
 	return []byte(`{"generatedAt":1798113600000,"reports":[` + strings.Join(reports, ",") + `],"accountsWithoutUsage":[],"disabledCredentials":[]}`)
 }
 
+// ompSimple is one account's report. Like omp, it names the stored credential.
 func ompSimple(provider, email, fraction string) string {
-	return `{"provider":"` + provider + `","fetchedAt":1798113600000,"metadata":{"email":"` + email + `"},"limits":[
+	credential := ""
+	if email != "" {
+		credential = fmt.Sprintf(`"credentialId":%d,`, crc32.ChecksumIEEE([]byte(provider+email)))
+	}
+	return `{"provider":"` + provider + `","fetchedAt":1798113600000,"metadata":{` + credential + `"email":"` + email + `"},"limits":[
 	  {"id":"` + provider + `:5h","label":"5 Hour","scope":{"provider":"` + provider + `"},"window":{"id":"5h","label":"5 Hour","durationMs":18000000,"resetsAt":1798124400000},"amount":{"usedFraction":` + fraction + `,"unit":"percent"}}]}`
+}
+
+var credentialPattern = regexp.MustCompile(`"credentialId":\d+,`)
+
+func ompWithCredential(report, credential string) string {
+	return credentialPattern.ReplaceAllString(report, credential)
 }
 
 const ompCodexbarCodex = `[{"provider":"codex","source":"oauth","usage":{"primary":{"resetsAt":"2026-12-25T00:00:00Z","usedPercent":61,"windowMinutes":300},"accountEmail":"Dev@example.com","loginMethod":"plus","updatedAt":"2026-12-24T11:59:00Z","codexResetCredits":{"availableCount":2}}}]`
@@ -278,7 +291,7 @@ func TestOmpDoesNotWaitForACodexbarDownload(t *testing.T) {
 func TestOmpRetainsReadingsPerAccount(t *testing.T) {
 	a, b := ompSimple("anthropic", "a@example.com", "0.9"), ompSimple("anthropic", "b@example.com", "0.1")
 	const unreadB = `{"provider":"anthropic","type":"oauth","email":"b@example.com"}`
-	emptyB := `{"provider":"anthropic","metadata":{"email":"B@example.com"},"limits":[]}`
+	emptyB := b[:strings.Index(b, `"limits"`)] + `"limits":[]}`
 	for name, tc := range map[string]struct {
 		next   []byte
 		names  []string
@@ -288,7 +301,7 @@ func TestOmpRetainsReadingsPerAccount(t *testing.T) {
 		"both read, other order":      {next: ompDoc(b, a), names: []string{"a@example.com", "b@example.com"}, shown: []float64{90, 10}},
 		"A signed out, B unreadable":  {next: ompUnreadDoc(unreadB), shown: []float64{10}, unread: true},
 		"A read, B unreadable":        {next: ompUnreadDoc(unreadB, a), names: []string{"a@example.com", "b@example.com"}, shown: []float64{90, 10}, unread: true},
-		"A read, B reports no limits": {next: ompDoc(a, emptyB), names: []string{"a@example.com", "B@example.com"}, shown: []float64{90, 10}, unread: true},
+		"A read, B reports no limits": {next: ompDoc(a, emptyB), names: []string{"a@example.com", "b@example.com"}, shown: []float64{90, 10}, unread: true},
 		"A read, B signed out":        {next: ompDoc(a), shown: []float64{90}},
 		"omp failing":                 {names: []string{"a@example.com", "b@example.com"}, shown: []float64{90, 10}, unread: true},
 	} {
@@ -382,8 +395,10 @@ func TestOmpVerdictDecidesExhaustion(t *testing.T) {
 	for name, tc := range map[string]struct {
 		provider, id, limits, state string
 	}{
-		"codex paid overage":                    {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "warning"), "available"},
-		"codex spent":                           {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "exhausted"), "quota_exhausted"},
+		"codex paid overage": {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "warning"), "available"},
+		"codex spent":        {"openai-codex", "codex", limit("openai-codex:primary", ``, "1", "exhausted"), "quota_exhausted"},
+		// CodexBar's card and `omp usage` both leave Spark out of the account's state.
+		"codex spent, spark left":               {"openai-codex", "codex", limit("openai-codex:primary", `"shared":true`, "1", "exhausted") + "," + limit("openai-codex:spark:primary", `"shared":true,"modelId":"spark"`, "0.5", "ok"), "quota_exhausted"},
 		"codex cap beside a plan":               {"openai-codex", "codex", limit("openai-codex:primary", ``, "0.1", "ok") + "," + limit("openai-codex:spend-cap", `"tier":"credits"`, "1", "exhausted"), "available"},
 		"codex cap on its own":                  {"openai-codex", "codex", limit("openai-codex:spend-cap", `"tier":"credits"`, "0.9", "exhausted"), "quota_exhausted"},
 		"devin daily quota":                     {"devin", "devin", limit("devin:quota:daily", `"tier":"Free"`, "1", "exhausted"), "quota_exhausted"},
@@ -736,7 +751,7 @@ func TestOmpSameAccount(t *testing.T) {
 
 func TestOmpReadingKeepsItsLoginAcrossAnUnreadPoll(t *testing.T) {
 	key := func(credential, fraction string) string {
-		return strings.Replace(ompSimple("litellm", "a@example.com", fraction), `"metadata":{`, `"metadata":{"credentialId":`+credential+`,`, 1)
+		return ompWithCredential(ompSimple("litellm", "a@example.com", fraction), `"credentialId":`+credential+`,`)
 	}
 	doc := ompDoc(key("1", "1"))
 	p := ompPlugin(t, nil, nil, &doc)
@@ -821,22 +836,98 @@ func TestOmpReadingRemembersWhoItCameFrom(t *testing.T) {
 }
 
 func TestOmpNewerCodexbarCardSurvivesItsOwnFailure(t *testing.T) {
-	codexbar := map[string][]byte{"claude": []byte("[]")}
-	doc := ompDoc(ompAt(ompSimple("anthropic", "a@example.com", "1"), 3*time.Minute))
-	p := ompPlugin(t, map[string]any{"codexbar_providers": "claude"}, codexbar, &doc)
-	p.pollOnce(context.Background(), 0)
-	doc, codexbar["claude"] = nil, ompCodexbar("claude", "a@example.com", 12)
-	require.Equal(t, []float64{12}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
-	codexbar["claude"] = []byte(`[{"provider":"claude","error":{"message":"service unavailable"}}]`)
-	for range 2 {
-		report := p.pollOnce(context.Background(), 0)
-		require.Equal(t, []float64{12}, ompShown(ompCard(t, report, "claude")))
-		record, partial := ompRecord(t, report, "claude")
-		require.Equal(t, "available", record["availability_state"])
-		require.True(t, partial)
+	const failed = `[{"provider":"%s","error":{"message":"service unavailable"}}]`
+	for name, tc := range map[string]struct{ omp, cli, id, email, failure string }{
+		"claude":                        {"anthropic", "claude", "claude", "a@example.com", failed},
+		"opencode, automatic login":     {"opencode-go", "opencodego", "opencodego", "", failed},
+		"another spelling in the CLI":   {"alibaba-token-plan", "alibaba-token-plan", "alibabatokenplan", "", failed},
+		"another spelling, CLI crashed": {"alibaba-token-plan", "alibaba-token-plan", "alibabatokenplan", "", "Segmentation fault"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			codexbar := map[string][]byte{tc.cli: []byte("[]")}
+			doc := ompDoc(ompAt(ompSimple(tc.omp, tc.email, "1"), 3*time.Minute))
+			p := ompPlugin(t, map[string]any{"codexbar_providers": tc.cli}, codexbar, &doc)
+			p.pollOnce(context.Background(), 0)
+			doc, codexbar[tc.cli] = nil, ompCodexbar(tc.id, tc.email, 12)
+			require.Equal(t, []float64{12}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), tc.id)))
+			codexbar[tc.cli] = []byte(strings.ReplaceAll(tc.failure, "%s", tc.id))
+			for range 2 {
+				report := p.pollOnce(context.Background(), 0)
+				require.Equal(t, []float64{12}, ompShown(ompCard(t, report, tc.id)))
+				require.Len(t, report.Unavailable, 1)
+				record, partial := ompRecord(t, report, tc.id)
+				require.Equal(t, "available", record["availability_state"])
+				require.True(t, partial)
+			}
+			doc = ompDoc(ompSimple(tc.omp, tc.email, "0.3"))
+			require.Equal(t, []float64{30}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), tc.id)))
+		})
 	}
-	doc = ompDoc(ompSimple("anthropic", "a@example.com", "0.3"))
-	require.Equal(t, []float64{30}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "claude")))
+
+	report := AllProvidersReport{codexbarCards: map[string]ProviderUsage{"opencodego": {}, "claude": {}}}
+	switched := report
+	switched.clearOpenCode()
+	require.NotContains(t, switched.codexbarCards, "opencodego", "an account switch forgets the old account's card")
+	require.Contains(t, switched.codexbarCards, "claude")
+	require.Contains(t, report.codexbarCards, "opencodego", "the published snapshot is unchanged")
+}
+
+func TestOmpCodexbarCardOutlivesOmpLogins(t *testing.T) {
+	codexbar := map[string][]byte{"codex": []byte(ompCodexbarCodex)}
+	for entry, kept := range map[string]bool{"service unavailable": true, "not signed in": false} {
+		codexbar["codex"] = []byte(ompCodexbarCodex)
+		doc := ompDoc(ompCodexReport)
+		p := ompPlugin(t, map[string]any{"codexbar_providers": "codex"}, codexbar, &doc)
+		require.Equal(t, []float64{14, 50}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "codex")))
+		codexbar["codex"], doc = []byte(`[{"provider":"codex","error":{"message":"`+entry+`"}}]`), ompDoc()
+		for range 2 {
+			report := p.pollOnce(context.Background(), 0)
+			card := ompCard(t, report, "codex")
+			require.Equal(t, kept, card != nil, entry)
+			require.True(t, slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == "codex" }))
+			if kept {
+				require.Equal(t, []float64{61}, ompShown(card), "CodexBar's own reading, not the signed-out omp login's")
+				require.Equal(t, "plus", card.Plan)
+				require.NotNil(t, card.ResetCredits)
+			}
+		}
+	}
+}
+
+func TestOmpKeysOfOneUserStayApart(t *testing.T) {
+	key := func(fraction string, age time.Duration) string {
+		return ompAt(ompWithCredential(ompSimple("litellm", "a@example.com", fraction), ""), age) // omp does not store this key
+	}
+	doc := ompDoc(key("1", 0))
+	p := ompPlugin(t, nil, nil, &doc)
+	p.pollOnce(context.Background(), 0)
+	doc = ompDoc(key("0.15", time.Hour))
+	require.Equal(t, []float64{15}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "litellm")))
+}
+
+func TestOmpExtensionSubpoolsAreScoped(t *testing.T) {
+	limit := func(scope, fraction, status string) string {
+		return `{"id":"x","label":"x","scope":{` + scope + `},"amount":{"usedFraction":` + fraction + `},"status":"` + status + `"}`
+	}
+	general, spent := limit(`"shared":true`, "0.25", "ok"), "exhausted"
+	for name, tc := range map[string]struct{ limits, state string }{
+		"named subpool":            {general + "," + limit(`"shared":true,"sharedGroup":"images"`, "1", spent), "available"},
+		"not shared":               {general + "," + limit(`"shared":false`, "1", spent), "available"},
+		"account-wide":             {general + "," + limit(`"shared":true`, "1", spent), "quota_exhausted"},
+		"nothing marked as shared": {limit(``, "0.25", "ok") + "," + limit(``, "1", spent), "quota_exhausted"},
+	} {
+		doc := ompDoc(`{"provider":"extension","fetchedAt":1798113600000,"limits":[` + tc.limits + `]}`)
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), "extension")
+		require.Equal(t, tc.state, record["availability_state"], name)
+	}
+}
+
+func TestOmpDetectsOneProviderForBothSpellings(t *testing.T) {
+	doc := ompDoc(ompSimple("alibaba-token-plan", "", "0.1"))
+	cfg := map[string]any{"codexbar_providers": "alibaba-token-plan", "disabled_providers": "alibaba-token-plan"}
+	report := ompPlugin(t, cfg, nil, &doc).pollOnce(context.Background(), 0)
+	require.Empty(t, report.Providers)
+	require.Equal(t, []detectedProvider{{Provider: "alibabatokenplan", Via: "usage"}}, report.DetectedProviders)
 }
 
 func TestOmpPlanStaysPrivateOnAMixedCard(t *testing.T) {
