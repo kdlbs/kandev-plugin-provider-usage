@@ -808,10 +808,10 @@ test("the omp card groups each account's limits under its name", () => {
     const text = renderedText(tree);
     assert.match(text, /40% in deficit/);
     assert.match(text, /expires in 1h/);
+    assert.match(text, /could not read 1 of 3 accounts/);
     assert.match(text, /Account limitLimit reached/);
     assert.equal(everyElement(tree, node => node.props && node.props.role === "meter").length >= 3, true);
   }
-  assert.match(renderedText(providerPanel(host, usage, 75, 90)), /could not read 1 of 3 accounts/);
   assert.equal(everyElement(providerPanel(host, usage, 75, 90), node => node.props && node.props.role === "meter").length, 3, "an unknown percentage has no meter");
   const detail = statusMeterDetail(usage, true);
   assert.equal(detail.pct, 90, "an extra limit does not set the headline of an account that has others");

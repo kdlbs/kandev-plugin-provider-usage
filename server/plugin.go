@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -563,7 +564,8 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		if usage.Provider == providerOmp {
 			windows = slices.Clone(windows)
 			for i := range windows {
-				windows[i].AccountLabel = windows[i].accountLabel
+				w := &windows[i]
+				w.AccountLabel, w.Label, w.Detail = w.accountLabel, w.privateLabel, cmp.Or(w.accountDetail, w.Detail)
 			}
 		}
 		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, Windows: windows}
@@ -956,7 +958,7 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
 	providers := []string{}
-	for _, id := range withoutAugment(configured) {
+	for _, id := range withoutOwnSources(configured) {
 		if !providerDisabled(cfg, id) {
 			providers = append(providers, id)
 		}
@@ -964,11 +966,12 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	return providers
 }
 
-// withoutAugment drops augment/auggie from a codexbar provider list.
-func withoutAugment(providers []string) []string {
+// withoutOwnSources drops the providers that codexbar does not read from a
+// codexbar provider list: augment/auggie and omp.
+func withoutOwnSources(providers []string) []string {
 	out := providers[:0:0]
 	for _, p := range providers {
-		if p != "augment" && p != "auggie" {
+		if p != "augment" && p != "auggie" && p != providerOmp {
 			out = append(out, p)
 		}
 	}

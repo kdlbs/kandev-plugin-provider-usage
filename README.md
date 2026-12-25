@@ -325,10 +325,14 @@ machine running Kandev. Each refresh then runs `omp usage --json`.
   shows the highest usage among them.
 - The Claude, Codex and other cards are not affected. An account signed in to
   both omp and that provider's own CLI appears on both cards.
-- A chat session run by the omp agent uses the omp card.
-- The MCP tool and the webhooks that need no sign-in never name the accounts.
-  They say "Account 1", "Account 2" and so on, and use neutral names such as
-  "Limit 1 · weekly" for providers added by omp extensions.
+- An account without a percentage shows its remaining balance, or that omp
+  reported no limits for it.
+- The panels show omp's own names for accounts and limits. The MCP tool and the
+  webhooks that need no sign-in never do. They say "Account 1 · Claude weekly" or
+  "Account 2 · Claude limit 3 · weekly", and leave out the provider's name when
+  an omp extension added it.
+- As for other providers, the top bar shows the provider you saved, also in a chat
+  run by the omp agent. The `session` webhook reports omp for such a chat.
 - The MCP tool reports exhausted quota for omp only when every account is known
   to be exhausted. It follows omp's own verdict, so a fully used window that
   paid overage keeps working is not exhausted.

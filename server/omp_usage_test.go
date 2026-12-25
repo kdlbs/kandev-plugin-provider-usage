@@ -125,7 +125,7 @@ func TestOmpIsAProviderOfItsOwn(t *testing.T) {
 	for _, w := range card.Windows {
 		labels, accounts = append(labels, w.Label), append(accounts, w.Account)
 	}
-	require.Equal(t, []string{"Codex weekly", "Codex 5 hours (Spark)", "Claude 5-hour", "Claude 7 Day (Fable)"}, labels)
+	require.Equal(t, []string{"Codex weekly", "Codex limit 2 · 5-hour", "Claude 5-hour", "Claude limit 2 · weekly"}, labels)
 	require.Equal(t, []int{1, 1, 2, 2}, accounts)
 	require.Equal(t, ompNow, card.FetchedAt)
 	require.NotNil(t, card.Windows[0].Pace)
@@ -133,6 +133,7 @@ func TestOmpIsAProviderOfItsOwn(t *testing.T) {
 	signedIn := ompSignedIn(t, p)[1]
 	require.Equal(t, []string{"Codex · dev@example.com · pro", "Claude · dev@example.com · Team 5x"}, signedIn.Accounts)
 	require.Equal(t, "weekly", signedIn.Windows[0].AccountLabel, "the heading names the provider")
+	require.Equal(t, "Claude 7 Day (Fable)", signedIn.Windows[3].Label)
 	require.Empty(t, card.Windows[0].AccountLabel, "the shared snapshot is unchanged")
 }
 
@@ -153,7 +154,9 @@ func TestOmpFollowsItsOwnSwitch(t *testing.T) {
 		ran := false
 		run := p.run
 		p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			ran = ran || name == "omp"
+			if name == "omp" { // CodexBar runs at the same time
+				ran = true
+			}
 			return run(ctx, name, args...)
 		}
 		require.Equal(t, tc.shown, ompCard(t, p.pollOnce(context.Background(), 0), providerOmp) != nil, name)
@@ -170,6 +173,7 @@ func TestOmpFailureKeepsItsLastReading(t *testing.T) {
 	}{
 		"command failed":              {kept: true, error: "usage endpoint unreachable"},
 		"output is not JSON":          {next: []byte("Update available"), kept: true, error: "parsing omp usage output"},
+		"no key was accepted":         {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}]}`), kept: true, error: "could not read any"},
 		"no account could be read":    {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"anthropic","type":"oauth","email":"dev@example.com"}]}`), kept: true, error: "could not read any"},
 		"signed out of every account": {next: ompDoc()},
 		"turned off":                  {cfg: map[string]any{"omp_usage_enabled": "off"}},
@@ -242,7 +246,7 @@ func TestOmpDoesNotWaitForACodexbarDownload(t *testing.T) {
 }
 
 func TestOmpAccountsStayBehindSignIn(t *testing.T) {
-	doc := ompDoc(ompClaudeReport, `{"provider":"gemini-ext","fetchedAt":1798113600000,"metadata":{"email":"octo-login","planType":"Acme plan"},"limits":[
+	doc := ompDoc(strings.NewReplacer("Claude 5 Hour", "octo-login", "anthropic:7d:fable", "octo-login", "Claude 7 Day (Fable)", "Acme").Replace(ompClaudeReport), `{"provider":"gemini-ext","fetchedAt":1798113600000,"metadata":{"email":"octo-login","planType":"Acme plan"},"limits":[
 	  {"id":"octo-login","label":"Quota for octo-login","window":{"durationMs":604800000},"scope":{"modelId":"octo-login"},"amount":{"usedFraction":0.1}},
 	  {"id":"b","label":"Acme quota","amount":{"usedFraction":0.2}}]}`)
 	p := ompPlugin(t, nil, nil, &doc)
@@ -267,6 +271,7 @@ func TestOmpAccountsStayBehindSignIn(t *testing.T) {
 	card := ompSignedIn(t, p)[0]
 	require.Equal(t, "gemini-ext · octo-login · Acme plan", card.Accounts[1])
 	require.Equal(t, "Quota for octo-login", card.Windows[2].AccountLabel)
+	require.Equal(t, "Claude Acme", card.Windows[1].Label, "a replaced built-in provider is shown as it is")
 }
 
 func TestOmpSessionUsesTheOmpCard(t *testing.T) {
@@ -347,6 +352,7 @@ func TestOmpExhaustionNeedsEveryAccount(t *testing.T) {
 		"another provider has some left": {ompDoc(spent, left), "available", false},
 		"another account is unread":      {unread(`{"provider":"openai-codex","type":"oauth","email":"b@example.com"}`, spent), "available", true},
 		"an API key without a quota":     {unread(`{"provider":"openai","type":"api_key"}`, spent), "available", false},
+		"a refused API key":              {unread(`{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}`, spent), "available", true},
 		"the same account listed twice":  {unread(`{"provider":"anthropic","type":"oauth","email":"A@example.com"}`, spent), "quota_exhausted", false},
 		"another organization is unread": {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","orgId":"o2"}`, spent), "available", true},
 		"Claude without its limits":      {ompDoc(spent, `{"provider":"anthropic","metadata":{"email":"b@example.com"},"limits":[]}`), "available", true},
@@ -574,13 +580,50 @@ func TestOmpWindowNamesAndResets(t *testing.T) {
 	doc := ompDoc(
 		`{"provider":"cline-pass","limits":[`+limit("cline-pass:5h", "ClinePass", `"label":"5 Hour"`)+`,`+limit("cline-pass:7d", "ClinePass", `"label":"Weekly"`)+`]}`,
 		`{"provider":"kiro","limits":[`+limit("kiro:credits", "Credits", `"label":"Monthly"`)+`,`+limit("kiro:bonus:0", "Bonus", `"label":"Bonus","resetLabel":"expires"`)+`]}`)
-	windows := ompCard(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), providerOmp).Windows
+	p := ompPlugin(t, nil, nil, &doc)
+	windows := ompCard(t, p.pollOnce(context.Background(), 0), providerOmp).Windows
 	var labels []string
-	for _, w := range windows {
+	for _, w := range ompSignedIn(t, p)[0].Windows {
 		labels = append(labels, w.Label)
 	}
 	require.Equal(t, []string{"ClinePass · 5 Hour", "ClinePass · Weekly", "Kiro Credits", "Kiro Bonus"}, labels)
 	require.NotNil(t, windows[2].Pace)
 	require.Equal(t, "expires", windows[3].ResetVerb)
 	require.Nil(t, windows[3].Pace, "an expiry is not the end of a usage window")
+}
+
+func TestOmpShowsAccountsWithoutAPercentage(t *testing.T) {
+	report := func(provider, limits string) string {
+		return `{"provider":"` + provider + `","fetchedAt":1798113600000,"limits":[` + limits + `]}`
+	}
+	doc := ompDoc(
+		report("venice", `{"id":"venice:usd","label":"USD balance","amount":{"remaining":10,"unit":"usd"},"status":"ok"}`),
+		report("charm-hyper", `{"id":"c","label":"Credits","amount":{"remaining":90.126,"unit":"credits"},"status":"ok"}`),
+		report("ollama", ``))
+	p := ompPlugin(t, nil, nil, &doc)
+	report1 := p.pollOnce(context.Background(), 0)
+	card := ompSignedIn(t, p)[0]
+	require.Equal(t, []string{"Venice", "Charm Hyper", "Ollama"}, card.Accounts)
+	var details []string
+	for _, w := range card.Windows {
+		require.True(t, w.UsageUnknown)
+		details = append(details, w.Detail)
+	}
+	require.Equal(t, []string{"$10.00 left", "90.13 credits left", "No limits reported"}, details)
+	public, err := json.Marshal(report1)
+	require.NoError(t, err)
+	require.NotContains(t, string(public), "$10.00", "a balance stays behind sign-in")
+	record, _ := ompRecord(t, report1)
+	require.Equal(t, "available", record["availability_state"])
+	require.Empty(t, record["windows"])
+}
+
+func TestCodexbarIsNeverAskedForOmp(t *testing.T) {
+	doc := ompDoc(ompClaudeReport)
+	for _, list := range []string{"omp", "omp,claude"} {
+		p := ompPlugin(t, map[string]any{"codexbar_providers": list}, map[string][]byte{"claude": []byte(ompCodexbarClaude)}, &doc)
+		require.NotContains(t, p.providerList(context.Background()), providerOmp)
+		require.NotNil(t, p.providerList(context.Background()), "an empty list is not a full sweep")
+		require.Empty(t, p.pollOnce(context.Background(), 0).Unavailable, list)
+	}
 }

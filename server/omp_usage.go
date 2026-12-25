@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -28,9 +30,8 @@ const (
 
 var errOmpNotFound = errors.New(`omp was not found on PATH. Install it on the machine running Kandev, or set "omp CLI path"`)
 
-// ompProviderNames are the usage providers omp itself ships. They name their
-// limits after products, so those names are safe to publish. An omp extension
-// can put anything in them, including the account.
+// ompProviderNames are the usage providers omp itself ships. Extensions can add
+// others, whose ids are not published because they can say anything.
 var ompProviderNames = map[string]string{
 	"alibaba-token-plan": "Alibaba Token Plan",
 	"anthropic":          "Claude",
@@ -76,6 +77,8 @@ type ompOutput struct {
 		Email     string `json:"email"`
 		AccountID string `json:"accountId"`
 		OrgID     string `json:"orgId"`
+		// HTTP status when the provider refused the credential.
+		UsageAuthRejected int `json:"usageAuthRejected"`
 	} `json:"accountsWithoutUsage"`
 }
 
@@ -134,6 +137,17 @@ func (a ompAmount) usedPercent() (pct float64, ok bool) {
 	return 0, false
 }
 
+func (a ompAmount) remainingText() string {
+	amount := strconv.FormatFloat(math.Round(*a.Remaining*100)/100, 'f', -1, 64)
+	switch a.Unit {
+	case "usd":
+		return fmt.Sprintf("$%.2f left", *a.Remaining)
+	case "", "unknown":
+		return amount + " left"
+	}
+	return amount + " " + a.Unit + " left"
+}
+
 func (r ompReport) metadata(key string) string { return trimmedString(r.Metadata[key]) }
 
 // plan is the account's plan, for display behind sign-in only.
@@ -185,6 +199,8 @@ func (r ompReport) mayHideQuota() bool {
 	return len(ids) > 1 && (r.metadata("orgId") == "" || r.metadata("email") == "" || r.Provider != "openai-codex" && r.Provider != "anthropic")
 }
 
+// windows lists the account's limits. Label never contains omp's own text: an
+// extension can replace any provider and name its limits after the account.
 func (r ompReport) windows(fetchedAt time.Time) []UtilizationWindow {
 	var windows []UtilizationWindow
 	labels := map[string]int{}
@@ -193,27 +209,40 @@ func (r ompReport) windows(fetchedAt time.Time) []UtilizationWindow {
 		if window, ok := limit.toWindow(r, fetchedAt); ok {
 			windows = append(windows, window)
 			durations = append(durations, limit.Window.Label)
-			labels[window.Label]++
+			labels[window.accountLabel]++
 		}
 	}
+	name := ompProviderNames[r.Provider]
+	if len(windows) == 0 && !r.unread() {
+		windows = []UtilizationWindow{{accountLabel: "Usage", UsageUnknown: true, Detail: "No limits reported"}}
+		durations = []string{""}
+	}
+	used := map[string]bool{}
 	for i := range windows {
 		window := &windows[i]
 		// Some providers give every limit the same name, told apart by window.
-		if labels[window.Label] > 1 && durations[i] != "" {
-			window.Label = strings.TrimPrefix(window.Label+" · "+durations[i], " · ")
+		if labels[window.accountLabel] > 1 && durations[i] != "" {
+			window.accountLabel = strings.TrimPrefix(window.accountLabel+" · "+durations[i], " · ")
 		}
-		window.accountLabel = window.Label
-		if name := ompProviderNames[r.Provider]; name == "" {
-			window.Label = fmt.Sprintf("Limit %d", i+1)
-			window.sourceExtraID = window.Label
-			if window.WindowSeconds != nil {
-				if duration := windowLabelFromMinutes(int(*window.WindowSeconds / 60)); duration != "" {
-					window.Label += " · " + duration
-				}
+		window.privateLabel = window.accountLabel
+		if !strings.HasPrefix(window.accountLabel, name) {
+			window.privateLabel = name + " " + window.accountLabel
+		}
+		duration := ""
+		if window.WindowSeconds != nil {
+			duration = windowLabelFromMinutes(int(*window.WindowSeconds / 60))
+		}
+		window.Label = name + " " + duration
+		if name == "" || duration == "" || window.Scoped || used[window.Label] {
+			window.Label = strings.TrimSpace(fmt.Sprintf("%s limit %d", name, i+1))
+			if name == "" {
+				window.Label = fmt.Sprintf("Limit %d", i+1)
 			}
-		} else if !strings.HasPrefix(window.Label, name) {
-			window.Label = name + " " + window.Label
+			if duration != "" {
+				window.Label += " · " + duration
+			}
 		}
+		used[window.Label] = true
 	}
 	return windows
 }
@@ -251,7 +280,7 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		if r.unread() {
 			card.accountsUnread++
 		}
-		if len(windows) == 0 || r.mayHideQuota() {
+		if r.unread() || r.mayHideQuota() {
 			card.accountsHidden++
 		}
 		if len(windows) == 0 {
@@ -263,7 +292,7 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		}
 		for _, window := range windows {
 			window.Account, window.FetchedAt = len(shown), fetchedAt
-			window.sourceExtraID = fmt.Sprintf("%d/%s", len(shown), window.sourceExtraID)
+			window.sourceExtraID = fmt.Sprintf("%d/%s", len(shown), window.Label)
 			card.Windows = append(card.Windows, window)
 		}
 	}
@@ -276,7 +305,8 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 			continue
 		}
 		card.accountsHidden++
-		if a.Type != "api_key" { // a key is probably billed by use, with no quota to read
+		// A key is probably billed by use, with no quota to read, unless omp tried.
+		if a.Type != "api_key" || a.UsageAuthRejected != 0 {
 			card.accountsUnread++
 		}
 	}
@@ -401,22 +431,26 @@ var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly ref
 
 func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
 	window := UtilizationWindow{
-		Label:         l.Label,
-		ResetAt:       ompTime(l.Window.ResetsAt),
-		ResetVerb:     ompResetVerbs[l.Window.ResetLabel],
-		Scoped:        l.scoped(r),
-		partOnly:      l.partOnly(r, fetchedAt),
-		alternative:   ompAlternatives(r),
-		sourceExtraID: l.ID,
-		limitReached:  l.limitReached(r, fetchedAt),
+		accountLabel: l.Label,
+		ResetAt:      ompTime(l.Window.ResetsAt),
+		ResetVerb:    ompResetVerbs[l.Window.ResetLabel],
+		Scoped:       l.scoped(r),
+		partOnly:     l.partOnly(r, fetchedAt),
+		alternative:  ompAlternatives(r),
+		limitReached: l.limitReached(r, fetchedAt),
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
-		// A balance can be spent without having a percentage.
-		if window.limitReached == nil || !*window.limitReached {
+		// A balance has no percentage, but it can be spent.
+		window.UsageUnknown = true
+		switch {
+		case window.limitReached != nil && *window.limitReached:
+			window.Detail = "Limit reached"
+		case l.Amount.Remaining != nil:
+			window.accountDetail = l.Amount.remainingText()
+		default:
 			return UtilizationWindow{}, false
 		}
-		window.UsageUnknown, window.Detail = true, "Limit reached"
 	}
 	window.UtilizationPct = pct
 	duration := time.Duration(l.Window.DurationMs) * time.Millisecond
@@ -431,17 +465,17 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 	case "openai-codex", "anthropic":
 		// Their account-wide windows are named by duration, like codexbar's.
 		if label := windowLabelFromMinutes(int(duration / time.Minute)); label != "" && !window.Scoped {
-			window.Label = label
+			window.accountLabel = label
 		}
 	case "cursor":
 		// The Cursor panel identifies its three allowances by these labels.
 		switch l.ID {
 		case "cursor:usd:individual-auto":
-			window.Label = "Auto Usage"
+			window.accountLabel = "Auto Usage"
 		case "cursor:usd:individual-api":
-			window.Label = "API Usage"
+			window.accountLabel = "API Usage"
 		case "cursor:usd:individual-plan", "cursor:usd:individual-overall":
-			window.Label = "Total Usage"
+			window.accountLabel = "Total Usage"
 		}
 	}
 	return window, true
