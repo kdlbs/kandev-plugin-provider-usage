@@ -856,6 +856,15 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 	require.NotContains(t, string(public), "available_count")
 }
 
+func TestOmpCountsSavedResetsItDoesNotList(t *testing.T) {
+	resets := ompResetCredits([]byte(`{"availableCount":3,"redeemableCount":1,"credits":[{"status":"available","expiresAt":"2026-12-24T13:00:00Z"}]}`))
+	require.Equal(t, 3, *resets.remaining(ompNow).AvailableCount)
+	require.Len(t, resets.remaining(ompNow).Credits, 3, "the panel counts the list")
+	later := resets.remaining(ompNow.Add(2 * time.Hour))
+	require.Equal(t, 2, *later.AvailableCount)
+	require.Equal(t, []ResetCredit{{Status: "available"}, {Status: "available"}}, later.Credits)
+}
+
 func TestOmpAmountText(t *testing.T) {
 	for want, amount := range map[string]struct {
 		value float64

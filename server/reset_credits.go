@@ -24,7 +24,8 @@ type ResetCredit struct {
 
 // ompResetCredits reads the saved resets of one omp account. Like omp, it counts
 // every reset that is not used up or expired, also one that cannot be used yet.
-// remaining drops those that expire later.
+// Details are optional: resets that are counted but not listed have no known
+// expiry. remaining drops those that expire later.
 func ompResetCredits(raw json.RawMessage) *ResetCredits {
 	var snapshot struct {
 		AvailableCount *int `json:"availableCount"`
@@ -52,7 +53,9 @@ func ompResetCredits(raw json.RawMessage) *ResetCredits {
 		}
 	}
 	if len(snapshot.Credits) > 0 {
-		// omp can repeat an earlier count after some of its resets have expired.
+		for len(out.Credits) < *snapshot.AvailableCount {
+			out.Credits = append(out.Credits, ResetCredit{Status: "available"})
+		}
 		left := len(out.Credits)
 		out.AvailableCount = &left
 	}
