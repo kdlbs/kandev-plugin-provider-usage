@@ -47,6 +47,8 @@ func TestWindowBalances(t *testing.T) {
 			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
 		{"nothing left", "deepinfra", "$0.00 available · $0.00 spent this month", "100",
 			&providerBalance{Amount: "$0.00", Status: "empty", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
+		{"suspended for two lines", "deepinfra", "Suspended: Card declined\nUpdate it · $5.00 available · $1.00 spent this month", "100",
+			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: Card declined\nUpdate it", Rows: []balanceRow{{"Spent this month", "$1.00"}}}},
 		{"suspended", "deepinfra", "Suspended: card · declined · $5.00 available · $1.00 spent this month", "100",
 			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: card · declined", Rows: []balanceRow{{"Spent this month", "$1.00"}}}},
 		{"spending limit is a real quota", "deepinfra", "$12.50 available · $3.20 spent this month", "42", nil},

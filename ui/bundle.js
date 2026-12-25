@@ -1017,9 +1017,10 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       var label = providerLabel(p.provider);
       var text = providerShort(p.provider);
       var detail = null;
-      if (showPercentage) {
+      // A balance that cannot be spent is flagged even when tabs show names.
+      if (showPercentage || p.balance) {
         detail = statusMeterDetail(p, true, translation);
-        text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
+        if (showPercentage) text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
         label += " · " + (detail.partialDescription || (detail.window || detail.balance ? detail.used : "Usage unavailable"));
       }
       return h(
@@ -1488,7 +1489,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
         (detail.window || detail.balance) && !quotaGroups
-          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground", style: { color: detail.problem ? COLOR.high : undefined } }, detail.compactText)
+          ? h("span", { className: "shrink-0 text-right text-xs font-medium tabular-nums text-foreground", style: { color: detail.problem ? COLOR.high : undefined, maxWidth: "70%", overflowWrap: "anywhere" } }, detail.compactText)
           : null,
       ),
       cursorTeamLabel(h, usage),
@@ -2326,7 +2327,7 @@ var PROVIDER_SETTINGS_CSS = `
   '#provider-usage-settings .provider-settings-badge{border-radius:20px;padding:2px 7px;font-size:10px;font-weight:550;background:var(--muted);color:var(--muted-foreground)}' +
   '#provider-usage-settings .provider-settings-badge[data-tone="good"]{color:#279b71;background:color-mix(in srgb,#279b71 12%,transparent)}' +
   '#provider-usage-settings .provider-settings-badge[data-tone="warning"]{color:#b98236;background:color-mix(in srgb,#b98236 12%,transparent)}' +
-  '#provider-usage-settings .provider-settings-preview{display:flex;flex-direction:column;gap:8px;width:170px;max-width:100%;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground)}' +
+  '#provider-usage-settings .provider-settings-preview{display:flex;flex-direction:column;gap:8px;width:170px;max-width:100%;overflow-wrap:anywhere;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground)}' +
   '#provider-usage-settings .provider-settings-preview strong{color:var(--foreground);font-weight:600}' +
   '#provider-usage-settings .provider-settings-preview-track{display:block;height:4px;overflow:hidden;border-radius:4px;background:var(--muted)}' +
   '#provider-usage-settings .provider-settings-preview-track>span{display:block;height:100%;border-radius:4px}' +

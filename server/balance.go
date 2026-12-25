@@ -77,7 +77,7 @@ var (
 	deepSeekLoginPattern = regexp.MustCompile(`^(?:USD balance: \$|(?:CNY|RMB) balance: ¥)-?[0-9]+\.[0-9]{2}$`)
 	zeroPattern          = regexp.MustCompile(`0(?:\.0+)?`)
 
-	deepInfraPattern = regexp.MustCompile(`^(?:(Suspended(?:: .+)?) · )?(\S+) (owed|available) · (\S+) spent this month$`)
+	deepInfraPattern = regexp.MustCompile(`^(?:(Suspended(?:: (?s:.+))?) · )?(\S+) (owed|available) · (\S+) spent this month$`)
 )
 
 const (

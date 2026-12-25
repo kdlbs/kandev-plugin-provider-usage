@@ -263,10 +263,10 @@ test("provider sections show quota summaries, reset times and source without los
 });
 
 test("the top bar and tabs show a balance as an amount and flag one that cannot be spent", async () => {
-  const render = async balance => {
+  const render = async (balance, tab_percentage = true) => {
     const app = mount("main-top-bar", undefined, "deepseek");
     app.render();
-    app.requests[0].resolve({ tab_percentage: true, warn_threshold: 75, providers: [
+    app.requests[0].resolve({ tab_percentage, warn_threshold: 75, providers: [
       ...snapshot.providers, { provider: "deepseek", windows: [], balance },
     ] }); await flush();
     trigger(app.render()).props.onClick();
@@ -288,6 +288,17 @@ test("the top bar and tabs show a balance as an amount and flag one that cannot 
   const unusable = await render({ status: "unusable" });
   assert.equal(unusable.action.text, "Unusable");
   assert.equal(unusable.action.tone, "danger");
+  // Two providers get name tabs by default; the state must still be there.
+  const name = tab => nodes(tab, n => n.type === "span").at(-1);
+  const named = (await render({ amount: "$6.14", status: "available" }, false)).tab;
+  assert.equal(named.props["aria-label"], "Deepseek · $6.14");
+  assert.equal(text(name(named)), "Deepseek");
+  assert.equal(name(named).props.style.color, undefined);
+  const namedEmpty = (await render({ amount: "$0.00", status: "empty" }, false)).tab;
+  assert.equal(namedEmpty.props["aria-label"], "Deepseek · $0.00 · No balance left");
+  assert.equal(text(name(namedEmpty)), "Deepseek");
+  assert.equal(name(namedEmpty).props.style.color, name(empty.tab).props.style.color);
+  assert.ok(name(namedEmpty).props.style.color);
 });
 
 test("settings show a balance amount, keep the bar when the server sends no balance, and save the choice", async () => {
