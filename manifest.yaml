@@ -246,6 +246,14 @@ config_schema:
       default: "auto"
       title: "Display · Provider tab labels"
       description: "Automatic shows percentages next to icons for three or more providers and names for two."
+    display_balance:
+      type: string
+      enum: ["amount", "bar"]
+      default: "amount"
+      title: "Display · Account balances"
+      description: >-
+        How to show providers billed from a prepaid balance, such as DeepSeek.
+        Amount shows the money or credits left. Bar keeps CodexBar's percentage.
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]

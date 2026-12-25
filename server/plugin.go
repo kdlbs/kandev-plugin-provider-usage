@@ -543,18 +543,28 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
+	// balanceAsBar keeps CodexBar's percentage for providers that report a balance.
+	balanceAsBar bool
 }
 
 func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	type providerWithBalance struct {
 		*ProviderUsage
-		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
+		CodexCreditsRemaining *float64         `json:"codex_credits_remaining,omitempty"`
+		Balance               *providerBalance `json:"balance,omitempty"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
-	for i := range snapshot.Providers {
-		usage := &snapshot.Providers[i]
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance}
+	for i, usage := range snapshot.Providers {
+		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance}
+		if balance := usage.balance; balance != nil && !snapshot.balanceAsBar {
+			// The amount replaces the window and plan CodexBar carries it in.
+			providers[i].Balance = balance
+			usage.Windows = []UtilizationWindow{}
+			if balance.Amount != "" && strings.Contains(usage.Plan, balance.Amount) {
+				usage.Plan = ""
+			}
+		}
 	}
 	report := struct {
 		*AllProvidersReport
@@ -677,6 +687,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
+		balanceAsBar:       cfg[configKeyBalance] == balanceModeBar,
 	}
 	defer func() {
 		report.DetectedProviders = p.discoverProviders(cfg, report)

@@ -262,6 +262,60 @@ test("provider sections show quota summaries, reset times and source without los
   app.unmount();
 });
 
+test("the top bar and tabs show a balance as an amount and flag one that cannot be spent", async () => {
+  const render = async balance => {
+    const app = mount("main-top-bar", undefined, "deepseek");
+    app.render();
+    app.requests[0].resolve({ tab_percentage: true, warn_threshold: 75, providers: [
+      ...snapshot.providers, { provider: "deepseek", windows: [], balance },
+    ] }); await flush();
+    trigger(app.render()).props.onClick();
+    const tree = app.render();
+    const tab = nodes(tree, n => n.type === "button" && /^Deepseek/.test(n.props["aria-label"] || ""))[0];
+    app.unmount();
+    return { action: trigger(tree).props, tab };
+  };
+  const positive = await render({ amount: "$6.14", status: "available" });
+  assert.equal(positive.action.text, "$6.14");
+  assert.equal(positive.action.tone, undefined);
+  assert.match(text(positive.tab), /\$6\.14$/); // follows the monogram
+  assert.equal(positive.tab.props["aria-label"], "Deepseek · $6.14");
+  const empty = await render({ amount: "$0.00", status: "empty" });
+  assert.equal(empty.action.text, "$0.00");
+  assert.equal(empty.action.tone, "danger");
+  assert.match(empty.action.label, /No balance left/);
+  assert.match(empty.tab.props["aria-label"], /No balance left/);
+  const unusable = await render({ status: "unusable" });
+  assert.equal(unusable.action.text, "Unusable");
+  assert.equal(unusable.action.tone, "danger");
+});
+
+test("settings show a balance amount, keep the bar when the server sends no balance, and save the choice", async () => {
+  const app = mount("plugin-settings");
+  const section = tree => nodes(tree, n => n.props["data-provider-settings"] === "deepseek")[0];
+  const meters = tree => nodes(tree, n => n.props.role === "meter" || n.props.className === "provider-settings-preview-track");
+  let tree = await loadSettings(app, { providers: [{ provider: "deepseek", source: "api", windows: [], balance: {
+    amount: "$6.14", status: "available", rows: [{ label: "Paid", value: "$5.00" }, { label: "Granted", value: "$1.14" }],
+  } }] });
+  assert.match(text(nodes(section(tree), n => n.type === "summary")[0]), /\$6\.14 · Balance/);
+  assert.match(text(section(tree)), /Paid\$5\.00Granted\$1\.14/);
+  assert.doesNotMatch(text(section(tree)), /%/);
+  assert.equal(meters(section(tree)).length, 0);
+  assert.equal(settingsInput(tree, "display_balance").props.value, "amount");
+  settingsInput(tree, "display_balance").props.onChange({ target: { value: "bar" } });
+  saveSettings(app.render()).props.onClick();
+  app.requests.at(-1).resolve({ config: { unrelated: "keep" } }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { unrelated: "keep", display_balance: "bar" });
+  app.requests.at(-1).resolve({ updated: true }); await flush();
+  app.requests.at(-1).resolve({ providers: [{ provider: "deepseek", source: "api", windows: [
+    { label: "Primary", utilization_pct: 0, reset_description: "$6.14 (Paid: $5.00 / Granted: $1.14)" },
+  ] }] }); await flush();
+  tree = app.render();
+  assert.match(text(section(tree)), /0% used/);
+  assert.equal(meters(section(tree)).length, 2);
+  app.unmount();
+});
+
 test("Copilot settings show exact credits and save an allowance without losing other settings", async () => {
   const app = mount("plugin-settings");
   const config = { unrelated: "keep", cursor_cookie_header: "********" };

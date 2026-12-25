@@ -68,6 +68,10 @@ telemetry, unavailable providers, missing configuration, unsupported providers,
 and unknown errors. The structured result contains only normalized metadata and
 never raw provider errors, account identifiers, or credentials.
 
+Providers with a recognized account balance have no usage windows in the result.
+Their availability is `available`, or `quota_exhausted` when the balance is empty
+or cannot be used. The amount itself is not included.
+
 Coordinators should poll no more frequently than the configured interval. Use
 the UI Refresh action when a fresh provider read is needed.
 
@@ -118,6 +122,19 @@ the UI Refresh action when a fresh provider read is needed.
 - **Codex credits remaining** shows the purchased balance in the provider
   popover when CodexBar reports an amount. A confirmed zero stays visible.
   Win-CodexBar's legacy credit output can confirm positive balances only.
+- **Account balances**: providers billed from a prepaid balance show the amount
+  left, such as `$6.14`, instead of a percentage bar. The panel and provider
+  settings also list the breakdown CodexBar reports, such as paid and granted
+  credit. An empty or unusable balance is marked in red. Set **Account
+  balances** to **Usage bar** to keep CodexBar's own display, which has a
+  percentage only for DeepSeek and DeepInfra.
+  Supported in money: DeepSeek, Moonshot, DeepInfra, Atlas Cloud, fal, FLORA,
+  Linkup, LithosAI, Parallel, Sail Research, SiliconFlow, Vercel AI Gateway and
+  X API. Supported in points or credits: Poe, Charm Hyper, Sofya, TinyApi, Lumo,
+  Tripo, Meshy and Higgsfield. SiliconFlow, Lumo, Tripo, Meshy and Higgsfield
+  need a newer CodexBar than the bundled 0.83.0.
+  A balance in a format the plugin does not recognize keeps CodexBar's display.
+  Add these providers to `codexbar_providers`; they are not polled by default.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,
@@ -283,6 +300,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
+| `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's own display, with a percentage bar where it reports one. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |

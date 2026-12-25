@@ -435,6 +435,40 @@ test("Codex panel shows the reported credit balance above manual resets", () => 
   assert.doesNotMatch(render({ ...usage, provider: "claude", codex_credits_remaining: amount }), /Credits remaining/);
 });
 
+const balances = {
+  positive: { amount: "$6.14", status: "available", rows: [{ label: "Paid", value: "$5.00" }, { label: "Granted", value: "$1.14" }] },
+  cny: { amount: "¥42.25", status: "available" },
+  empty: { amount: "$0.00", status: "empty", note: "Add credits at platform.deepseek.com" },
+  unusable: { status: "unusable", note: "Balance unavailable for API calls" },
+};
+const balanceUsage = name => ({ provider: "deepseek", windows: [], balance: balances[name] });
+
+test("a balance shows its amount and breakdown in every panel without a meter or percentage", () => {
+  const { providerPanel, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
+  const host = { jsx: element };
+  const views = name => {
+    const usage = balanceUsage(name);
+    return {
+      panel: providerPanel(host, usage, 75, 90, "", () => {}, null),
+      drawer: statusMeterDrawerRow(host, usage, 75, 90),
+      ...Object.fromEntries(["percentage", "meter", "both"].map(mode => [mode, statusMeterBarItem(host, usage, 75, 90, "full", mode)])),
+    };
+  };
+  const expected = { positive: /\$6\.14/, cny: /¥42\.25/, empty: /\$0\.00/, unusable: /Unusable/ };
+  for (const [name, amount] of Object.entries(expected)) {
+    for (const [view, tree] of Object.entries(views(name))) {
+      assert.match(renderedText(tree), amount, `${name} ${view}`);
+      assert.doesNotMatch(renderedText(tree), /%|No rate-limit/, `${name} ${view}`);
+      assert.doesNotMatch(JSON.stringify(tree), /"role":"meter"|"height":"3px"|"width":"0%"/, `${name} ${view}`);
+    }
+  }
+  for (const view of ["panel", "drawer"]) {
+    assert.match(renderedText(views("positive")[view]), /Paid ?\$5\.00.*Granted ?\$1\.14/);
+    assert.match(renderedText(views("empty")[view]), /No balance left.*Add credits at platform\.deepseek\.com/);
+    assert.match(renderedText(views("unusable")[view]), /Balance unavailable for API calls/);
+  }
+});
+
 test("Codex panel shows available manual resets and sorted expirations", () => {
   const panel = codexPanel({
     available_count: 5,
