@@ -239,10 +239,13 @@ freshness, plus setup guidance and expandable diagnostics for unavailable usage.
 Each section retains its **Show usage** switch and provider controls. Cursor's
 named team picker and session cookie live inside **Cursor**. Augment's token,
 email, budget and plan unit live inside **Augment**, when detected or configured.
-Copilot requires separate CodexBar authorization, described below. Paused connections
-retain their section so they can be enabled again.
+Paused connections retain their section so they can be enabled again.
 
-Devin's quota connection is managed in CodexBar. On macOS, sign in to Devin in a
+To read Copilot through CodexBar, authorize CodexBar separately, as described
+below. [omp usage](#omp-usage) needs no CodexBar authorization: it reads quota
+for the accounts signed in to omp, but not CodexBar's Copilot credit details.
+
+To read Devin through CodexBar, connect it there. On macOS, sign in to Devin in a
 supported Chromium browser and open the organization's **Usage & Limits** page;
 CodexBar imports the browser session. CodexBar's browser import is macOS-only.
 On Linux, configure manual Devin authentication in the CodexBar configuration
@@ -403,8 +406,9 @@ on failure. Remove separate CodexBar API key overrides. The auth.json option onl
 
 ### Copilot authorization
 
-Copilot CLI sign-in and CodexBar authorization are separate. An installed Copilot
-CLI does not prove that CodexBar can read usage.
+This applies when CodexBar reads Copilot. Copilot CLI sign-in and CodexBar
+authorization are separate. An installed Copilot CLI does not prove that CodexBar
+can read usage.
 
 If Copilot needs authorization, expand **GitHub Copilot** in the plugin settings.
 Use the command in that section. The command targets the effective CLI, including

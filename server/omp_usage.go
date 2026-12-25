@@ -187,6 +187,7 @@ type ompIdentity struct {
 }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
+func idConflict(a, b string) bool       { return a != "" && b != "" && a != b }
 
 // same reports whether two omp identities are certainly one account. A wrong
 // match would show one account's usage under another, so anything unclear is a
@@ -194,9 +195,13 @@ func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.
 // alone can name a workspace that several members share, except on GitHub. An
 // API key without a login has nothing to match.
 func (a ompIdentity) same(b ompIdentity) bool {
-	if a.unclear || b.unclear || a.provider != b.provider || !strings.EqualFold(a.orgID, b.orgID) || !strings.EqualFold(a.orgName, b.orgName) ||
-		identityConflict(a.credentialID, b.credentialID) || identityConflict(a.email, b.email) ||
-		identityConflict(a.accountID, b.accountID) || identityConflict(a.projectID, b.projectID) {
+	github := a.provider == "github-copilot"
+	if github { // logins are not case-sensitive, unlike other ids
+		a.accountID, b.accountID = strings.ToLower(a.accountID), strings.ToLower(b.accountID)
+	}
+	if a.unclear || b.unclear || a.provider != b.provider || a.orgID != b.orgID || a.orgName != b.orgName ||
+		idConflict(a.credentialID, b.credentialID) || identityConflict(a.email, b.email) ||
+		idConflict(a.accountID, b.accountID) || idConflict(a.projectID, b.projectID) {
 		return false
 	}
 	switch {
@@ -207,7 +212,7 @@ func (a ompIdentity) same(b ompIdentity) bool {
 	case a.email != "" || b.email != "":
 		return a.email != "" && b.email != ""
 	}
-	return a.provider == "github-copilot" && a.accountID != "" && b.accountID != ""
+	return github && a.accountID != "" && b.accountID != ""
 }
 
 // ompAccount is one signed-in account and its latest known reading.
@@ -231,7 +236,7 @@ func (r ompReport) identity() ompIdentity {
 	resolve := func(key string, scope func(ompLimit) string) string {
 		id := r.metadata(key)
 		for _, limit := range r.Limits {
-			identity.unclear = identity.unclear || identityConflict(id, scope(limit))
+			identity.unclear = identity.unclear || idConflict(id, scope(limit))
 			id = cmp.Or(id, scope(limit))
 		}
 		return id
@@ -395,6 +400,11 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 		alternative:   ompAlternatives(r),
 		sourceExtraID: l.ID,
 		limitReached:  l.limitReached(r),
+	}
+	if !window.ResetAt.IsZero() && !window.ResetAt.After(fetchedAt) {
+		// omp can still return a period that has ended. It says nothing about
+		// the current one.
+		window.limitReached = new(bool)
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
@@ -799,10 +809,15 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			if !fresh {
 				r.addFailure(id, reason)
 			}
+			another := !codexbar.sharesAccount(provider.accounts)
 			codexbar.applyOmp(card)
 			if measured {
-				// Codexbar may have newer usage of an unread account.
+				// Codexbar may have newer usage of an unread account, or know a
+				// login that omp does not.
 				codexbar.accountsHidden = max(codexbar.accountsHidden, codexbar.accountsUnread)
+				if another {
+					codexbar.accountsHidden++
+				}
 			}
 		}
 		if live >= 0 {
@@ -813,6 +828,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
 		} else {
 			r.addFailure(id, codexbarFailure) // marks what it supplied as earlier
+			r.codexbarRestored = true
 		}
 		r.Providers = append(r.Providers, codexbar)
 	}
@@ -820,6 +836,7 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 	for _, id := range slices.Sorted(maps.Keys(r.codexbarCards)) {
 		if !slices.ContainsFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id }) {
 			r.addFailure(id, codexbarFailure)
+			r.codexbarRestored = true
 			r.Providers = append(r.Providers, r.codexbarCards[id])
 		}
 	}
@@ -832,7 +849,9 @@ const codexbarFailure = "CodexBar could not refresh this provider"
 func (r *AllProvidersReport) keepCodexbarCards(cfg map[string]any, earlier *AllProvidersReport) {
 	r.codexbarCards = map[string]ProviderUsage{}
 	for _, card := range r.Providers {
-		r.codexbarCards[card.Provider] = card
+		if card.Provider != "augment" { // read from its own API, with its own credentials
+			r.codexbarCards[card.Provider] = card
+		}
 	}
 	for id, card := range earlier.codexbarCards {
 		// Cursor's integration handles its own failures.
@@ -875,8 +894,17 @@ func (u *ProviderUsage) hideAccounts(accounts []ompAccount) {
 	u.accountsHidden, u.accountsUnread = len(accounts), countAccounts(accounts, ompUnread)
 }
 
+// sharesAccount reports whether codexbar may have read one of these accounts.
+func (u *ProviderUsage) sharesAccount(accounts []ompAccount) bool {
+	return slices.ContainsFunc(accounts, func(a ompAccount) bool {
+		// The account a kept reading came from can be known better than the
+		// login that omp lists now.
+		return !u.codexbarConflicts(a.ompIdentity) && (ompNoReading(a) || !u.codexbarConflicts(a.readFrom))
+	})
+}
+
 // codexbarConflicts reports whether codexbar read a different account than a.
-func (u *ProviderUsage) codexbarConflicts(a ompAccount) bool {
+func (u *ProviderUsage) codexbarConflicts(a ompIdentity) bool {
 	email, login := u.accountEmail, ""
 	if !strings.Contains(email, "@") {
 		// CodexBar puts an account's label here when it has no email. For Copilot
@@ -893,7 +921,7 @@ func (u *ProviderUsage) codexbarConflicts(a ompAccount) bool {
 // applyOmp updates a card's quota windows and plan. Details only codexbar has,
 // such as reset credits, stay unless they belong to a different account.
 func (u *ProviderUsage) applyOmp(card ProviderUsage) {
-	if !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !u.codexbarConflicts(a) }) {
+	if !u.sharesAccount(card.accounts) {
 		*u = card
 		return
 	}

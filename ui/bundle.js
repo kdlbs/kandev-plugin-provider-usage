@@ -2014,10 +2014,13 @@ var PROVIDER_SETTING_FIELDS = {
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
 };
 
-// CodexBar's CLI spells this id differently from its output. The allowlist is
-// passed to the CLI, so it keeps the CLI's spelling.
+// Other names that CodexBar's CLI accepts, by the id in its output. The CLI does
+// not accept every output id, so the allowlist is written with its own names.
+var PROVIDER_ID_ALIASES = {
+  opencode: "opencodego", "alibaba-token-plan": "alibabatokenplan", "alibaba-token": "alibabatokenplan", "bailian-token-plan": "alibabatokenplan",
+  "command-code": "commandcode", "kimi-ai": "kimi", "kiro-cli": "kiro", "mini-max": "minimax", "muse-code": "muse", "z.ai": "zai",
+};
 var CODEXBAR_CLI_NAMES = { alibabatokenplan: "alibaba-token-plan" };
-var PROVIDER_ID_ALIASES = { opencode: "opencodego", "alibaba-token-plan": "alibabatokenplan" };
 
 function settingsList(value) {
   return String(value || "").toLowerCase().split(",").map(function (id) { return PROVIDER_ID_ALIASES[id.trim()] || id.trim(); }).filter(Boolean);

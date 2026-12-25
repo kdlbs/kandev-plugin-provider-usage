@@ -730,6 +730,7 @@ func TestOmpSameAccount(t *testing.T) {
 		"another row for the same user":   {with(func(i *ompIdentity) { i.credentialID = "8" }), false},
 		"another provider":                {with(func(i *ompIdentity) { i.provider = "x" }), false},
 		"another organization":            {with(func(i *ompIdentity) { i.orgID = "p" }), false},
+		"ids are case-sensitive":          {with(func(i *ompIdentity) { i.orgID = "O" }), false},
 		"no organization":                 {with(func(i *ompIdentity) { i.orgID, i.orgName = "", "" }), false},
 		"another organization name":       {with(func(i *ompIdentity) { i.orgName = "Personal" }), false},
 		"another member":                  {with(func(i *ompIdentity) { i.email = "b@x" }), false},
@@ -744,6 +745,7 @@ func TestOmpSameAccount(t *testing.T) {
 	require.False(t, seat.same(seat), "team members share the workspace id")
 	github := ompIdentity{provider: "github-copilot", accountID: "octocat"}
 	require.True(t, github.same(github))
+	require.True(t, github.same(ompIdentity{provider: "github-copilot", accountID: "OctoCat"}), "GitHub logins are not case-sensitive")
 	unclear := github
 	unclear.unclear = true
 	require.False(t, unclear.same(github))
@@ -870,6 +872,111 @@ func TestOmpNewerCodexbarCardSurvivesItsOwnFailure(t *testing.T) {
 	require.NotContains(t, switched.codexbarCards, "opencodego", "an account switch forgets the old account's card")
 	require.Contains(t, switched.codexbarCards, "claude")
 	require.Contains(t, report.codexbarCards, "opencodego", "the published snapshot is unchanged")
+}
+
+func TestOmpAnotherCodexbarLoginWithholdsExhaustion(t *testing.T) {
+	doc := ompDoc(ompSimple("anthropic", "a@example.com", "1"))
+	for email, state := range map[string]string{"a@example.com": "quota_exhausted", "b@example.com": "available", "": "quota_exhausted"} {
+		report := ompPlugin(t, map[string]any{"codexbar_providers": "claude"}, map[string][]byte{"claude": ompCodexbar("claude", email, 61)}, &doc).pollOnce(context.Background(), 0)
+		require.Equal(t, []float64{100}, ompShown(ompCard(t, report, "claude")), "only omp's quota is shown")
+		record, _ := ompRecord(t, report, "claude")
+		require.Equal(t, state, record["availability_state"], email)
+	}
+}
+
+func TestOmpRejectedDetailsStayRejected(t *testing.T) {
+	for name, tc := range map[string]struct{ report, unread, codexbar, id string }{
+		"copilot login": {
+			`{"provider":"github-copilot","fetchedAt":1798113600000,"metadata":{"accountId":"octocat","email":"a@example.com"},"limits":[{"id":"copilot:premium","label":"Premium Requests","amount":{"usedFraction":0.2}}]}`,
+			`{"provider":"github-copilot","type":"oauth","email":"a@example.com"}`,
+			`[{"provider":"copilot","usage":{"copilotMeteredZeroCredits":true,"accountEmail":"hubot","updatedAt":"2026-12-24T11:59:00Z"}}]`, "copilot",
+		},
+		"codex workspace": {
+			strings.Replace(ompSimple("openai-codex", "dev@example.com", "0.2"), `"metadata":{`, `"metadata":{"accountId":"workspace-a",`, 1),
+			`{"provider":"openai-codex","type":"oauth","email":"dev@example.com"}`,
+			strings.Replace(ompCodexbarCodex, `"accountEmail"`, `"identity":{"accountID":"workspace-b"},"accountEmail"`, 1), "codex",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := ompDoc(tc.report)
+			p := ompPlugin(t, map[string]any{"codexbar_providers": tc.id}, map[string][]byte{tc.id: []byte(tc.codexbar)}, &doc)
+			for _, next := range [][]byte{doc, ompUnreadDoc(tc.unread)} {
+				doc = next
+				card := ompCard(t, p.pollOnce(context.Background(), 0), tc.id)
+				require.Equal(t, []float64{20}, ompShown(card))
+				require.False(t, card.hasCodexbarDetails())
+			}
+		})
+	}
+}
+
+func TestOmpEndedPeriodDoesNotExhaust(t *testing.T) {
+	for reset, state := range map[time.Duration]string{-time.Minute: "available", time.Minute: "quota_exhausted"} {
+		doc := ompDoc(fmt.Sprintf(`{"provider":"xai-oauth","fetchedAt":1798113600000,"limits":[{"id":"xai-oauth:credits:1w","label":"Weekly","window":{"resetsAt":%d},"amount":{"usedFraction":1},"status":"exhausted"}]}`, ompNow.Add(reset).UnixMilli()))
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), "grok")
+		require.Equal(t, state, record["availability_state"])
+	}
+}
+
+func TestOmpDoesNotReviveAugment(t *testing.T) {
+	doc := ompDoc()
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "all"}, nil, &doc) // no Augment credentials
+	augment := ProviderUsage{Provider: "augment", Detail: "old budget"}
+	p.snapshot = &AllProvidersReport{Providers: []ProviderUsage{augment}, codexbarCards: map[string]ProviderUsage{}}
+	p.snapshot.keepCodexbarCards(nil, &AllProvidersReport{})
+	require.Empty(t, p.snapshot.codexbarCards)
+	report := p.pollOnce(context.Background(), 0)
+	require.Empty(t, report.Providers)
+	require.False(t, slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == "augment" }))
+}
+
+func TestOmpFailedSweepIsNotAProvider(t *testing.T) {
+	for _, enabled := range []string{"off", "on"} {
+		sweep := ompCodexbar("claude", "a@example.com", 10)
+		doc := ompDoc()
+		p := ompPlugin(t, map[string]any{"codexbar_providers": "all", "omp_usage_enabled": enabled}, map[string][]byte{}, &doc)
+		run := p.run
+		p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if name == "codexbar" && args[len(args)-1] != "--version" {
+				return sweep, nil
+			}
+			return run(ctx, name, args...)
+		}
+		p.pollOnce(context.Background(), 0)
+		sweep = []byte("Segmentation fault")
+		report := p.pollOnce(context.Background(), 0)
+		var ids []string
+		for _, entry := range providerUsageProjection(report, ompNow, ompNow, "w")["providers"].([]any) {
+			ids = append(ids, entry.(map[string]any)["provider_id"].(string))
+		}
+		require.Equal(t, []string{"claude"}, ids)
+		require.Len(t, report.Unavailable, 1)
+		require.Equal(t, "claude", report.Unavailable[0].Provider)
+	}
+}
+
+func TestCodexbarIsPolledOnceUnderANameItsCLIAccepts(t *testing.T) {
+	for setting, want := range map[string][]string{
+		"muse-code,muse":                       {"muse-code"},
+		"alibabatokenplan":                     {"alibaba-token-plan"},
+		"alibaba-token-plan, alibabatokenplan": {"alibaba-token-plan"},
+		"claude,opencode,opencodego":           {"claude", "opencodego"},
+	} {
+		p := newTestPlugin(t, map[string]any{"codexbar_providers": setting}, nil, nil)
+		require.Equal(t, want, p.providerList(context.Background()), setting)
+	}
+	p := newTestPlugin(t, map[string]any{"codexbar_providers": "claude,muse-code", "disabled_providers": "muse"}, nil, nil)
+	require.Equal(t, []string{"claude"}, p.providerList(context.Background()))
+}
+
+func TestOmpSharesACardUnderEveryCLIName(t *testing.T) {
+	doc := ompDoc(ompSimple("muse-code", "a@example.com", "0.8"))
+	for _, setting := range []string{"muse", "muse-code", "muse-code,muse"} {
+		codexbar := map[string][]byte{"muse": ompCodexbar("muse", "a@example.com", 20), "muse-code": ompCodexbar("muse", "a@example.com", 20)}
+		report := ompPlugin(t, map[string]any{"codexbar_providers": setting}, codexbar, &doc).pollOnce(context.Background(), 0)
+		require.Len(t, report.Providers, 1, setting)
+		require.Equal(t, []float64{80}, ompShown(ompCard(t, report, "muse")), setting)
+	}
 }
 
 func TestOmpCodexbarCardOutlivesOmpLogins(t *testing.T) {

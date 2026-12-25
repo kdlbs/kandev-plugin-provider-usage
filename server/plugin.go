@@ -260,7 +260,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 					seen[failure.Provider] = true
 				}
 				cfg := p.config(runCtx)
-				expanded := false
+				expanded := report.codexbarRestored
 				for id := range prior {
 					if seen[id] || providerDisabled(cfg, id) || (id == "cursor" && report.cursorVerificationFailed) {
 						continue
@@ -562,6 +562,8 @@ type AllProvidersReport struct {
 	// CodexBar's cards before omp changed them, including earlier ones that it
 	// failed to refresh.
 	codexbarCards map[string]ProviderUsage
+	// Set when mergeOmp brought back such a card with its own failure entry.
+	codexbarRestored bool
 	// Providers listed in Unavailable only because of omp. CodexBar did not
 	// fail for these, so its earlier card must not return.
 	ompOnlyFailures []string
@@ -672,11 +674,30 @@ var providerAliases = map[string]string{
 	"opencode": "opencodego",
 }
 
-// codexbarOutputIDs maps the ids that CodexBar's CLI accepts to the ones in its
-// output, where they differ. The allowlist keeps the CLI's spelling.
-var codexbarOutputIDs = map[string]string{"alibaba-token-plan": "alibabatokenplan"}
+// codexbarOutputIDs maps the other names that CodexBar's CLI accepts for
+// providers that omp can also read to the ids in its output.
+var codexbarOutputIDs = map[string]string{
+	"alibaba-token-plan": "alibabatokenplan",
+	"alibaba-token":      "alibabatokenplan",
+	"bailian-token-plan": "alibabatokenplan",
+	"command-code":       "commandcode",
+	"kimi-ai":            "kimi",
+	"kiro-cli":           "kiro",
+	"mini-max":           "minimax",
+	"muse-code":          "muse",
+	"z.ai":               "zai",
+}
 
 func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
+
+// codexbarCLIName names a provider for CodexBar's CLI. The CLI does not accept
+// this output id, and answers an unknown name with another provider's usage.
+func codexbarCLIName(id string) string {
+	if id == "alibabatokenplan" {
+		return "alibaba-token-plan"
+	}
+	return id
+}
 
 // configuredList parses a comma-separated, lowercased config string into tokens,
 // canonicalizing legacy provider ids through providerAliases.
@@ -988,10 +1009,11 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	}
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
-	providers := []string{}
+	providers, seen := []string{}, map[string]bool{}
 	for _, id := range withoutAugment(configured) {
-		if !providerDisabled(cfg, id) {
-			providers = append(providers, id)
+		if output := codexbarOutputID(id); !providerDisabled(cfg, id) && !seen[output] {
+			seen[output] = true // two spellings are one provider
+			providers = append(providers, codexbarCLIName(id))
 		}
 	}
 	return providers

@@ -347,6 +347,10 @@ test("Providers shown understands CodexBar's CLI spelling of a provider", async 
   assert.deepEqual(await saveAfter({ ...allowed, disabled_providers: "alibaba-token-plan" }, "alibabatokenplan", true), allowed);
   assert.deepEqual(await saveAfter(allowed, "codex", true), { codexbar_providers: "alibaba-token-plan,codex" });
   assert.deepEqual(await saveAfter({ codexbar_providers: "codex" }, "alibabatokenplan", true), { codexbar_providers: "codex,alibaba-token-plan" });
+  report.detected_providers.push({ provider: "muse", via: "usage" });
+  const muse = { codexbar_providers: "muse-code" };
+  assert.deepEqual(await saveAfter(muse, "muse", false), { ...muse, disabled_providers: "muse" });
+  assert.deepEqual(await saveAfter({ ...muse, disabled_providers: "muse-code" }, "muse", true), muse);
 });
 
 test("providers found only by usage stay in Settings when the scan finished first", async () => {
