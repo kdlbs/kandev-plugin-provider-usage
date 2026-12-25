@@ -39,6 +39,10 @@ func TestWindowBalances(t *testing.T) {
 			&providerBalance{Amount: "$12.50", Status: "available", Rows: []balanceRow{{"Spent this month", "$3.20"}}}},
 		{"owed", "deepinfra", "$4.00 owed · $4.00 spent this month", "100",
 			&providerBalance{Amount: "$4.00 owed", Status: "empty", Rows: []balanceRow{{"Spent this month", "$4.00"}}}},
+		{"below a cent", "deepinfra", "$0.00 available · $0.00 spent this month", "0",
+			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
+		{"nothing left", "deepinfra", "$0.00 available · $0.00 spent this month", "100",
+			&providerBalance{Amount: "$0.00", Status: "empty", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
 		{"suspended", "deepinfra", "Suspended: card · declined · $5.00 available · $1.00 spent this month", "100",
 			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: card · declined", Rows: []balanceRow{{"Spent this month", "$1.00"}}}},
 		{"spending limit is a real quota", "deepinfra", "$12.50 available · $3.20 spent this month", "42", nil},
@@ -118,6 +122,107 @@ func TestDetailAndIdentityBalances(t *testing.T) {
 	require.Equal(t, []balanceRow{{"Purchased credits", "$5.00"}, {"Free credits", "$3.00"}}, usage.balance.Rows)
 	usage = balanceFrom(t, "moonshot", `{"loginMethod":"Balance: $2.00 · $1.00 in deficit"}`)
 	require.Equal(t, &providerBalance{Amount: "$2.00", Status: "available", Note: "$1.00 in deficit"}, usage.balance)
+}
+
+func TestRoundedZeroBalances(t *testing.T) {
+	for _, tt := range []struct{ provider, label, value, usageValue, amount, status string }{
+		{"tinyapi", "Available credits", "0 credits", "0.001", "<0.01 credits", "available"},
+		{"hyper", "Balance", "0 HC", "0.001", "<0.01 HC", "available"},
+		{"xapi", "Balance", "$0.00", "0.001", "<$0.01", "available"},
+		{"xapi", "Balance", "$0.00", "0", "$0.00", "empty"},
+		{"xapi", "Balance", "-$0.00", "-0.001", "-$0.00", "empty"},
+		{"xapi", "Balance", "$8.00", "8", "$8.00", "available"},
+	} {
+		usage := balanceFrom(t, tt.provider, `{"details":[{"rows":[{"label":"`+tt.label+`","value":"`+tt.value+`","usageValue":`+tt.usageValue+`}]}]}`)
+		require.Equal(t, &providerBalance{Amount: tt.amount, Status: tt.status}, usage.balance, tt)
+	}
+}
+
+func TestVercelTokenPassCreditIsNotExhausted(t *testing.T) {
+	for _, tt := range []struct{ team, pass, status string }{
+		{"$0.00", "$7.00", "available"},
+		{"$0.00", "Unavailable", "available"},
+		{"$0.00", "$0.00", "empty"},
+		{"$3.00", "$0.00", "available"},
+	} {
+		usage := balanceFrom(t, "vercel", `{"details":[{"title":"Team credits","rows":[{"label":"Available balance","value":"`+tt.team+
+			`"},{"label":"Lifetime spend","value":"$4.50"}]},{"title":"Token Pass","rows":[{"label":"Remaining credit","value":"`+tt.pass+
+			`"},{"label":"Monthly reset","value":"Jan 1"}]}]}`)
+		require.Equal(t, &providerBalance{Amount: tt.team, Status: tt.status, Rows: []balanceRow{
+			{"Lifetime spend", "$4.50"}, {"Token Pass: Remaining credit", tt.pass}, {"Token Pass: Monthly reset", "Jan 1"},
+		}}, usage.balance)
+	}
+}
+
+func TestBalanceKeepsScopeAndPeriod(t *testing.T) {
+	usage := balanceFrom(t, "flora", `{"details":[{"rows":[{"label":"Available","value":"$7.25","secondaryValue":"Your allowance"},`+
+		`{"label":"Member limit","value":"$50.00","secondaryValue":"Monthly"},{"label":"Spent this month","value":"Unavailable","secondaryValue":null}]}]}`)
+	require.Equal(t, &providerBalance{Amount: "$7.25", Status: "available", Note: "Your allowance", Rows: []balanceRow{
+		{"Member limit", "$50.00 · Monthly"}, {"Spent this month", "Unavailable"},
+	}}, usage.balance)
+}
+
+func TestWinDeepSeekUnusableBalanceKeepsItsAmount(t *testing.T) {
+	for login, amount := range map[string]string{
+		"USD balance: $1.00": "$1.00", "CNY balance: ¥1.00": "¥1.00", "EUR balance: $1.00": "", "USD balance: $-1.00": "", "": "",
+	} {
+		usage := balanceFrom(t, "deepseek", `{"primary":{"used_percent":100,"reset_description":"Balance unavailable for API calls"},"login_method":"`+login+`"}`)
+		require.Equal(t, &providerBalance{Amount: amount, Status: "unusable", Note: "Balance unavailable for API calls"}, usage.balance, login)
+	}
+}
+
+func TestQuotaProviderWalletIsNotABalance(t *testing.T) {
+	grok := balanceFrom(t, "grok", `{"providerCost":{"balance":0,"currencyCode":"USD","used":0,"limit":0}}`)
+	require.Nil(t, grok.balance)
+	require.Equal(t, "available", providerUsageRecord(*grok, time.Now(), time.Now(), 600)["availability_state"])
+}
+
+func TestBarModeStillShowsAnEmptyPoeBalance(t *testing.T) {
+	for points, wantBar := range map[string]bool{"0": false, "1500": true} {
+		text := "Balance: " + points + " points"
+		raw := []byte(`[{"provider":"poe","usage":{"primary":{"used_percent":0,"reset_description":"` + text + `"},"login_method":"` + text + `"}}]`)
+		p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all", configKeyBalance: "bar"}), nil, usageRunner(nil, raw, nil))
+		var report struct {
+			Providers []struct {
+				ProviderUsage
+				Balance *providerBalance `json:"balance"`
+			} `json:"providers"`
+		}
+		require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
+		require.Len(t, report.Providers, 1)
+		if wantBar {
+			require.Nil(t, report.Providers[0].Balance)
+			require.Len(t, report.Providers[0].Windows, 1)
+		} else {
+			require.Equal(t, &providerBalance{Amount: "0 points", Status: "empty"}, report.Providers[0].Balance)
+			require.Empty(t, report.Providers[0].Windows)
+		}
+	}
+}
+
+func TestSailResearchExhaustedErrorReplacesTheBalance(t *testing.T) {
+	raw := []byte(`[{"provider":"sailresearch","source":"api","usage":{"details":[{"rows":[{"label":"Credit balance","value":"$7.50"}]}]}}]`)
+	p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all"}), nil, nil)
+	p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		return usageRunner(nil, raw, nil)(ctx, name, args...)
+	}
+	record := func() map[string]any {
+		p.providersJSON(context.Background(), true)
+		snap, at := p.currentSnapshot()
+		providers := providerUsageProjection(snap, at, p.now(), "")["providers"].([]any)
+		require.Len(t, providers, 1)
+		return providers[0].(map[string]any)
+	}
+	require.Equal(t, "available", record()["availability_state"])
+
+	raw = []byte(`[{"provider":"sailresearch","source":"api","error":{"code":1,"kind":"provider","message":"Sail Research returned HTTP 503."}}]`)
+	require.Equal(t, "available", record()["availability_state"], "an ordinary failure retains the reading")
+
+	raw = []byte(`[{"provider":"sailresearch","source":"api","error":{"code":1,"kind":"provider","message":"` + sailResearchExhausted + `"}}]`)
+	exhausted := record()
+	require.Equal(t, "quota_exhausted", exhausted["availability_state"])
+	require.NotContains(t, exhausted, "warnings")
+	require.Contains(t, string(p.providersJSON(context.Background(), false)), `"status":"empty"`)
 }
 
 func TestBalanceDisplaySettingAndWebhookAccess(t *testing.T) {

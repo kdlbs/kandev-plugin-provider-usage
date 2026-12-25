@@ -557,11 +557,17 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i, usage := range snapshot.Providers {
 		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance}
-		if balance := usage.balance; balance != nil && (!snapshot.balanceAsBar || len(usage.Windows) == 0) {
+		balance := usage.balance
+		// Win-CodexBar's Poe window stays at 0% when the balance is empty, so a
+		// bar would hide that.
+		barFits := balance != nil && len(usage.Windows) > 0 &&
+			(balance.Status == balanceAvailable || usage.Windows[0].UtilizationPct >= 100)
+		if balance != nil && (!snapshot.balanceAsBar || !barFits) {
 			// The amount replaces the window and plan CodexBar carries it in.
 			providers[i].Balance = balance
 			usage.Windows = []UtilizationWindow{}
-			if balance.Amount != "" && strings.Contains(usage.Plan, balance.Amount) {
+			// Win-CodexBar's DeepInfra plan is always the balance, rounded.
+			if usage.Provider == "deepinfra" || (balance.Amount != "" && strings.Contains(usage.Plan, balance.Amount)) {
 				usage.Plan = ""
 			}
 		}
@@ -725,6 +731,10 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 
 	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
 	for _, e := range entries {
+		if u := e.exhaustedUsage(p.now()); u != nil {
+			report.Providers = append(report.Providers, *u)
+			continue
+		}
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
 			continue

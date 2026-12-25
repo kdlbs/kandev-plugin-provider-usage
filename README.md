@@ -126,8 +126,8 @@ the UI Refresh action when a fresh provider read is needed.
   left, such as `$6.14`, instead of a percentage bar. The panel and provider
   settings also list the breakdown CodexBar reports, such as paid and granted
   credit. An empty or unusable balance is marked in red. Set **Account
-  balances** to **Usage bar** to keep CodexBar's percentage bar. Providers for
-  which CodexBar reports no percentage still show the amount.
+  balances** to **Usage bar** to keep CodexBar's percentage bar. The amount is
+  still shown when CodexBar reports no percentage, or 0% for an empty balance.
   Supported in money: DeepSeek, Moonshot, DeepInfra, Atlas Cloud, fal, FLORA,
   Linkup, LithosAI, Parallel, Sail Research, SiliconFlow, Vercel AI Gateway and
   X API. Supported in points or credits: Poe, Charm Hyper, Sofya, TinyApi, Lumo,

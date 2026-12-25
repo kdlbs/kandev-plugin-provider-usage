@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -42,7 +43,9 @@ const (
 // identityBalances report "Balance: <amount>" as their login method.
 var identityBalances = map[string]string{"moonshot": unitMoney, "poe": unitPoints}
 
-// detailBalances report the amount in a labelled row of usage.details.
+// detailBalances report the amount in a labelled row of usage.details. Only
+// providers CodexBar marks as balance-only belong here: elsewhere, such as Grok,
+// a wallet can accompany a quota that is merely unknown.
 var detailBalances = map[string]struct{ label, unit string }{
 	"atlascloud":   {"Available balance", unitMoney},
 	"fal":          {"Credit balance", unitMoney},
@@ -67,14 +70,50 @@ var (
 	moneyPattern = regexp.MustCompile(`^-?(?:[A-Z]{0,3}\p{Sc}|[A-Z]{3}\x{00a0})([0-9][0-9,]*(?:\.[0-9]+)?)$`)
 	countPattern = regexp.MustCompile(`^-?([0-9][0-9,]*(?:\.[0-9]+)?)(?: (HC|points|credits?))?$`)
 
-	deepSeekPattern  = regexp.MustCompile(`^(\S+) \(Paid: (\S+) / Granted: (\S+)\)$`)
+	deepSeekPattern = regexp.MustCompile(`^(\S+) \(Paid: (\S+) / Granted: (\S+)\)$`)
+	// Win-CodexBar names the currency; any other pairing has a guessed symbol.
+	deepSeekLoginPattern = regexp.MustCompile(`^(?:USD balance: \$|(?:CNY|RMB) balance: ¥)[0-9]`)
+	zeroPattern          = regexp.MustCompile(`0(?:\.0+)?`)
+
 	deepInfraPattern = regexp.MustCompile(`^(?:(Suspended(?:: .+)?) · )?(\S+) (owed|available) · (\S+) spent this month$`)
 )
 
 const (
 	deepSeekEmptySuffix = " — add credits at platform.deepseek.com"
 	deepSeekUnusable    = "Balance unavailable for API calls"
+
+	sailResearchExhausted = "Sail Research disabled this API key because credits are exhausted."
 )
+
+type cbDetailSection struct {
+	Title string        `json:"title"`
+	Rows  []cbDetailRow `json:"rows"`
+}
+
+type cbDetailRow struct {
+	Label          string  `json:"label"`
+	Value          string  `json:"value"`
+	SecondaryValue string  `json:"secondaryValue"`
+	UsageValue     float64 `json:"usageValue"`
+}
+
+func (r cbDetailRow) balanceRow(prefix string) balanceRow {
+	value := r.Value
+	if r.SecondaryValue != "" {
+		value += " · " + r.SecondaryValue
+	}
+	return balanceRow{prefix + r.Label, value}
+}
+
+// exhaustedUsage turns the one provider error that states an empty balance into
+// a reading, so it replaces an earlier balance instead of retaining it.
+func (e cbEntry) exhaustedUsage(now time.Time) *ProviderUsage {
+	if e.Provider != "sailresearch" || e.Error == nil || e.Error.Message != sailResearchExhausted {
+		return nil
+	}
+	return &ProviderUsage{Provider: e.Provider, Source: e.Source, Windows: []UtilizationWindow{}, FetchedAt: now,
+		balance: &providerBalance{Status: balanceEmpty, Note: sailResearchExhausted}}
+}
 
 // balance returns nil unless the provider's text matches a known format, which
 // leaves the entry displayed exactly as CodexBar reported it.
@@ -106,21 +145,60 @@ func (e cbEntry) balance() *providerBalance {
 	if !ok || u.Primary != nil || u.Secondary != nil || u.Tertiary != nil || len(u.Extra) > 0 {
 		return nil
 	}
-	var sections []struct {
-		Rows []balanceRow `json:"rows"`
-	}
+	var sections []cbDetailSection
 	if json.Unmarshal(u.Details, &sections) != nil {
 		return nil
 	}
 	for _, section := range sections {
 		for i, row := range section.Rows {
-			if row.Label == source.label {
-				rows := append(section.Rows[:i:i], section.Rows[i+1:]...)
-				return newBalance(row.Value, source.unit, "", rows)
+			if row.Label != source.label {
+				continue
 			}
+			var rows []balanceRow
+			for j, other := range section.Rows {
+				if j != i {
+					rows = append(rows, other.balanceRow(""))
+				}
+			}
+			balance := newBalance(row.Value, source.unit, row.SecondaryValue, rows)
+			if balance == nil {
+				return nil
+			}
+			if balance.Status == balanceEmpty && row.UsageValue > 0 {
+				balance.markBelowCent()
+			}
+			if e.Provider == "vercel" {
+				balance.addTokenPass(sections)
+			}
+			return balance
 		}
 	}
 	return nil
+}
+
+// markBelowCent corrects a positive balance that CodexBar rounded to zero at two
+// decimals.
+func (b *providerBalance) markBelowCent() {
+	b.Amount = "<" + zeroPattern.ReplaceAllString(b.Amount, "0.01")
+	b.Status = balanceAvailable
+}
+
+// addTokenPass lists Vercel's separate Token Pass credit. An empty team balance
+// is not exhaustion unless that credit is known to be gone too.
+func (b *providerBalance) addTokenPass(sections []cbDetailSection) {
+	for _, section := range sections {
+		if section.Title != "Token Pass" {
+			continue
+		}
+		for _, row := range section.Rows {
+			b.Rows = append(b.Rows, row.balanceRow("Token Pass: "))
+			if row.Label == "Remaining credit" {
+				if _, positive, ok := parseBalanceAmount(row.Value, unitMoney); positive || !ok {
+					b.Status = balanceAvailable
+				}
+			}
+		}
+	}
 }
 
 func newBalance(text, unit, note string, rows []balanceRow) *providerBalance {
@@ -170,6 +248,9 @@ func (u *cbUsage) deepSeekBalance() *providerBalance {
 	if w.UsedPercent >= 100 {
 		if w.ResetDescription == deepSeekUnusable {
 			balance = &providerBalance{Status: balanceUnusable, Note: deepSeekUnusable}
+			if login := u.planName(); deepSeekLoginPattern.MatchString(login) {
+				_, balance.Amount, _ = strings.Cut(login, " balance: ")
+			}
 		} else if amount, found := strings.CutSuffix(w.ResetDescription, deepSeekEmptySuffix); found && moneyPattern.MatchString(amount) {
 			balance = &providerBalance{Amount: amount, Status: balanceEmpty, Note: "Add credits at platform.deepseek.com"}
 		}
@@ -205,6 +286,9 @@ func (u *cbUsage) deepInfraBalance() *providerBalance {
 	owed := m[3] == "owed"
 	if owed {
 		balance.Amount += " owed"
+	} else if w.UsedPercent == 0 && balance.Status == balanceEmpty {
+		// CodexBar reports a true zero as 100%.
+		balance.markBelowCent()
 	}
 	if w.UsedPercent == 100 {
 		switch {
