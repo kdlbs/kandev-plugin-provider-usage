@@ -567,6 +567,10 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
 		windows := usage.Windows
+		resets := slices.Clone(usage.accountResets)
+		for i, credits := range resets {
+			resets[i] = credits.remaining(p.now())
+		}
 		if usage.Provider == providerOmp {
 			windows = slices.Clone(windows)
 			for i := range windows {
@@ -576,7 +580,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 				w.LimitReached = &reached
 			}
 		}
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: usage.accountResets, Windows: windows}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: resets, Windows: windows}
 	}
 	report := struct {
 		*AllProvidersReport

@@ -293,7 +293,7 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		windows := r.windows(fetchedAt)
 		shown = append(shown, r)
 		card.accountProviders = append(card.accountProviders, r.Provider)
-		card.accountResets = append(card.accountResets, ompResetCredits(r.ResetCredits, now))
+		card.accountResets = append(card.accountResets, ompResetCredits(r.ResetCredits))
 		if fetchedAt.After(card.FetchedAt) {
 			card.FetchedAt = fetchedAt
 		}
@@ -304,8 +304,9 @@ func (d ompOutput) usage(now time.Time) (*ProviderUsage, error) {
 		}
 	}
 	for _, a := range d.AccountsWithoutUsage {
-		// omp also lists an account whose cached report it returned.
-		if slices.ContainsFunc(d.Reports, func(r ompReport) bool {
+		// omp also lists an account whose cached report it returned. A refused
+		// login can look like a report's account and still be another one.
+		if a.UsageAuthRejected == 0 && slices.ContainsFunc(d.Reports, func(r ompReport) bool {
 			return r.Provider == a.Provider && r.metadata("orgId") == a.OrgID && cmp.Or(a.Email, a.AccountID) != "" &&
 				strings.EqualFold(r.metadata("email"), a.Email) && (a.AccountID == "" || r.metadata("accountId") == a.AccountID)
 		}) {
@@ -587,10 +588,14 @@ func (p *plugin) startOmp(ctx context.Context, cfg map[string]any) func(*AllProv
 }
 
 // isOmpSession reports a session run by the omp agent, whichever model it uses.
+// Like providerForSession, it goes by the agent before the profile's own name.
 func isOmpSession(s pluginsdk.Session) bool {
 	for _, name := range []string{s.AgentDisplayName, s.AgentProfileName} {
 		if slices.Contains(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) }), providerOmp) {
 			return true
+		}
+		if providerForSession(pluginsdk.Session{AgentDisplayName: name}) != "" {
+			return false
 		}
 	}
 	return false

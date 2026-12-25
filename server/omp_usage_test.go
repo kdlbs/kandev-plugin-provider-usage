@@ -362,14 +362,19 @@ func TestOmpAccountsStayBehindSignIn(t *testing.T) {
 
 func TestOmpSessionUsesTheOmpCard(t *testing.T) {
 	doc := ompDoc(ompClaudeReport)
-	for name, tc := range map[string]struct{ enabled, agent, want string }{
-		"omp agent":               {"on", "omp", providerOmp},
-		"named profile":           {"on", "My omp (work)", providerOmp},
-		"word that contains omp":  {"on", "Claude compact", "claude"},
-		"omp off, follows a name": {"off", "omp claude", "claude"},
+	for name, tc := range map[string]struct{ enabled, agent, profile, want string }{
+		"omp agent":                  {"on", "omp", "Claude reviewer", providerOmp},
+		"named agent":                {"on", "My omp (work)", "", providerOmp},
+		"profile of a custom agent":  {"on", "Custom agent", "omp reviewer", providerOmp},
+		"profile of another agent":   {"on", "Claude", "omp reviewer", "claude"},
+		"word that contains omp":     {"on", "Claude compact", "", "claude"},
+		"omp off, follows a name":    {"off", "omp claude", "", "claude"},
+		"omp off, follows a profile": {"off", "omp", "Claude reviewer", "claude"},
 	} {
+		s := session("s", tc.agent)
+		s.AgentProfileName = tc.profile
 		p := ompPlugin(t, nil, nil, &doc)
-		p.SetHost(&fakeHost{config: map[string]any{"omp_usage_enabled": tc.enabled, "omp_usage_command": "omp"}, sessions: []pluginsdk.Session{session("s", tc.agent)}})
+		p.SetHost(&fakeHost{config: map[string]any{"omp_usage_enabled": tc.enabled, "omp_usage_command": "omp"}, sessions: []pluginsdk.Session{s}})
 		require.Equal(t, tc.want, p.resolveProvider(context.Background(), "task-1", "s"), name)
 	}
 	p := ompPlugin(t, nil, nil, &doc)
@@ -434,19 +439,20 @@ func TestOmpExhaustionNeedsEveryAccount(t *testing.T) {
 		state           string
 		partial, warned bool
 	}{
-		"every account spent":            {ompDoc(spent, ompSimple("openai-codex", "a@example.com", "1")), "quota_exhausted", false, false},
-		"another provider has some left": {ompDoc(spent, left), "available", false, true},
-		"another account is unread":      {unread(`{"provider":"openai-codex","type":"oauth","email":"b@example.com"}`, spent), "available", true, true},
-		"an API key without a quota":     {unread(`{"provider":"xai-oauth","type":"api_key"}`, spent), "available", false, true},
-		"an API key with a quota":        {unread(`{"provider":"opencode-go","type":"api_key"}`, spent), "available", true, true},
-		"a refused API key":              {unread(`{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}`, spent), "available", true, true},
-		"the same account listed twice":  {unread(`{"provider":"anthropic","type":"oauth","email":"A@example.com"}`, spent), "quota_exhausted", false, false},
-		"another organization is unread": {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","orgId":"o2"}`, spent), "available", true, true},
-		"Claude without its limits":      {ompDoc(spent, `{"provider":"anthropic","metadata":{"email":"b@example.com"},"limits":[]}`), "available", false, true},
-		"an account without a meter":     {ompDoc(spent, `{"provider":"zai","limits":[]}`), "available", false, true},
-		"combined balances":              {combined("commandcode", `"orgId":"o",`), "available", false, false},
-		"combined in one organization":   {combined("anthropic", `"orgId":"o",`), "quota_exhausted", false, false},
-		"extension":                      {ompDoc(ompSimple("my-extension", "a@example.com", "1")), "available", false, false},
+		"every account spent":                 {ompDoc(spent, ompSimple("openai-codex", "a@example.com", "1")), "quota_exhausted", false, false},
+		"another provider has some left":      {ompDoc(spent, left), "available", false, true},
+		"another account is unread":           {unread(`{"provider":"openai-codex","type":"oauth","email":"b@example.com"}`, spent), "available", true, true},
+		"an API key without a quota":          {unread(`{"provider":"xai-oauth","type":"api_key"}`, spent), "available", false, true},
+		"an API key with a quota":             {unread(`{"provider":"opencode-go","type":"api_key"}`, spent), "available", true, true},
+		"a refused API key":                   {unread(`{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}`, spent), "available", true, true},
+		"the same account listed twice":       {unread(`{"provider":"anthropic","type":"oauth","email":"A@example.com"}`, spent), "quota_exhausted", false, false},
+		"a refused login that looks the same": {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","usageAuthRejected":403}`, spent), "available", true, true},
+		"another organization is unread":      {unread(`{"provider":"anthropic","type":"oauth","email":"a@example.com","orgId":"o2"}`, spent), "available", true, true},
+		"Claude without its limits":           {ompDoc(spent, `{"provider":"anthropic","metadata":{"email":"b@example.com"},"limits":[]}`), "available", false, true},
+		"an account without a meter":          {ompDoc(spent, `{"provider":"zai","limits":[]}`), "available", false, true},
+		"combined balances":                   {combined("commandcode", `"orgId":"o",`), "available", false, false},
+		"combined in one organization":        {combined("anthropic", `"orgId":"o",`), "quota_exhausted", false, false},
+		"extension":                           {ompDoc(ompSimple("my-extension", "a@example.com", "1")), "available", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := tc.doc
@@ -800,14 +806,17 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 	p := ompPlugin(t, nil, nil, &doc)
 	report := p.pollOnce(context.Background(), 0)
 	require.Len(t, ompCard(t, report, providerOmp).accountNames, 7, "resets never hide an account")
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
-	var body struct {
-		Providers []struct {
-			Resets json.RawMessage `json:"account_reset_credits"`
+	resets := func() string {
+		resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+		require.NoError(t, err)
+		var body struct {
+			Providers []struct {
+				Resets json.RawMessage `json:"account_reset_credits"`
+			}
 		}
+		require.NoError(t, json.Unmarshal(resp.Body, &body))
+		return string(body.Providers[0].Resets)
 	}
-	require.NoError(t, json.Unmarshal(resp.Body, &body))
 	require.JSONEq(t, `[
 	  {"available_count":1,"credits":[{"status":"available","expires_at":"2026-12-26T06:21:29.647477Z"}]},
 	  null,
@@ -815,7 +824,13 @@ func TestOmpShowsSavedResetsPerAccount(t *testing.T) {
 	  null,
 	  {"available_count":2},
 	  {"available_count":0},
-	  {"available_count":1,"credits":[{"status":"available"}]}]`, string(body.Providers[0].Resets))
+	  {"available_count":1,"credits":[{"status":"available"}]}]`, resets())
+	fetched := resets()
+	p.now = func() time.Time { return time.Date(2027, 3, 9, 7, 59, 0, 0, time.UTC) }
+	require.JSONEq(t, `[{"available_count":0},null,{"available_count":1,"credits":[{"status":"available"}]},null,
+	  {"available_count":2},{"available_count":0},{"available_count":1,"credits":[{"status":"available"}]}]`, resets(), "a kept reading drops what expired since")
+	p.now = func() time.Time { return ompNow }
+	require.JSONEq(t, fetched, resets(), "reading the card does not change it")
 	public, err := json.Marshal(report)
 	require.NoError(t, err)
 	require.NotContains(t, string(public), "available_count")
