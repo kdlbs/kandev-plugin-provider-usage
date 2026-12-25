@@ -98,8 +98,10 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	state := "available"
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
-	var earliest time.Time
-	accounts, exhausted := map[int]bool{}, map[int]bool{}
+	accounts := map[int]bool{}
+	// recovery is when each exhausted account's last blocking window resets,
+	// or zero when one of them does not say.
+	recovery := map[int]time.Time{}
 	for i, w := range u.Windows {
 		stale, fetched := stale, fetched
 		if !w.FetchedAt.IsZero() {
@@ -115,9 +117,8 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			windowState = "quota_exhausted"
 		}
 		if !stale && full && !scoped && u.Provider != "augment" {
-			exhausted[w.Account] = true
-			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
-				earliest = w.ResetAt
+			if at, blocked := recovery[w.Account]; !blocked || w.ResetAt.IsZero() || !at.IsZero() && w.ResetAt.After(at) {
+				recovery[w.Account] = w.ResetAt
 			}
 		}
 		if !stale && full && scoped {
@@ -145,10 +146,15 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	}
 	// The provider stays usable through any account that is not known to be at
 	// its limit, including accounts without a reading.
-	if len(exhausted) > 0 && len(exhausted) == len(accounts) && u.accountsHidden == 0 {
+	var earliest time.Time
+	if len(recovery) > 0 && len(recovery) == len(accounts) && u.accountsHidden == 0 {
 		state = "quota_exhausted"
-	} else if len(exhausted) > 0 {
-		earliest = time.Time{}
+		for _, at := range recovery {
+			if at.After(now) && (earliest.IsZero() || at.Before(earliest)) {
+				earliest = at
+			}
+		}
+	} else if len(recovery) > 0 {
 		warnings = append(warnings, "One or more accounts have exhausted their quota.")
 	}
 	if stale {

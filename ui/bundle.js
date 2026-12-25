@@ -893,7 +893,19 @@ function openCodePicker(host, data, disabled, inPanel) {
     h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
 }
 
-function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
+// usageNotice says when a card is not completely up to date. Cursor shows its
+// own warning beside its details.
+function usageNotice(usage, unavailable) {
+  if (usage.provider === "cursor") return "";
+  var failed = usage.source === "omp" && (unavailable || []).some(function (failure) { return failure.provider === usage.provider; });
+  return [usage.detail_warning, failed ? "The last refresh was incomplete. Some details may be out of date." : ""].filter(Boolean).join(" ");
+}
+
+function usageNoticeText(h, notice) {
+  return notice ? h("p", { role: "note", style: { margin: 0, fontSize: "11px", lineHeight: 1.4, color: "var(--muted-foreground)" } }, notice) : null;
+}
+
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading, unavailable) {
   var h = host.jsx;
   var windows = p.windows || [];
   var creditBalance = codexCreditBalanceRow(h, p, translation);
@@ -936,6 +948,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
         )
       : null,
     p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
+    usageNoticeText(h, usageNotice(p, unavailable)),
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
@@ -1084,7 +1097,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
       providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading),
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, d.unavailable),
     ),
   );
 }
@@ -1425,7 +1438,7 @@ function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   );
 }
 
-function statusMeterDrawerRow(host, usage, warn, high, translation) {
+function statusMeterDrawerRow(host, usage, warn, high, translation, unavailable) {
   var h = host.jsx;
   var detail = statusMeterDetail(usage, false, translation);
   var title = statusMeterTitle(usage, detail);
@@ -1468,6 +1481,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
       resetCreditsPanel(h, usage),
       copilotCreditsPanel(h, usage, warn, high),
       cursorExtrasPanel(h, usage, translation),
+      usageNoticeText(h, usageNotice(usage, unavailable)),
     ),
   );
 }
@@ -1481,7 +1495,7 @@ function statusMeterDrawer(host, data, savedProvider, translation) {
     { className: "flex w-full min-w-0 flex-col", "aria-label": "Provider usage" },
     h("div", { className: "pb-1 text-xs font-medium text-muted-foreground" }, "Provider usage"),
     providers.map(function (usage) {
-      return statusMeterDrawerRow(host, usage, data.warn_threshold, data.high_threshold, translation);
+      return statusMeterDrawerRow(host, usage, data.warn_threshold, data.high_threshold, translation, data.unavailable);
     }),
   );
 }
@@ -2233,7 +2247,7 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
       cursorExtrasPanel(h, usage, translation),
       copilotCreditsPanel(h, usage, report && report.warn_threshold, report && report.high_threshold),
       resetCreditsPanel(h, usage),
-      usage.detail_warning && usage.provider !== "cursor" ? h("p", { className: "provider-settings-notice" }, usage.detail_warning) : null,
+      usageNotice(usage, report && report.unavailable) ? h("p", { className: "provider-settings-notice" }, usageNotice(usage, report.unavailable)) : null,
     ) : h("div", { className: "provider-settings-notice", "data-tone": connection.tone },
       h("strong", null, connection.summary), h("p", null, connection.hint)),
     !usage && failure && failure.setup && failure.setup.command ? h("div", { className: "provider-settings-notice" },

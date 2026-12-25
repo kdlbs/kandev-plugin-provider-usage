@@ -829,6 +829,18 @@ test("several accounts share a provider panel under their own names", () => {
     { label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
     { label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" },
   ] }, 75, 90);
+  const host = { jsx: element, ui: { Button: "button" } };
+  const partial = { provider: "codex", source: "omp", windows: windows.slice(0, 1), detail_warning: "omp could not read 1 of 2 accounts." };
+  const failure = [{ provider: "codex", message: "failed" }];
+  for (const [usage, unavailable, incomplete] of [[partial, failure, true], [partial, [], false], [{ ...partial, source: "oauth" }, failure, false]]) {
+    for (const rendered of [
+      providerPanel(host, usage, 75, 90, null, null, null, null, false, unavailable),
+      statusMeterDrawerRow(host, usage, 75, 90, null, unavailable),
+    ].map(renderedText)) {
+      assert.match(rendered, /omp could not read 1 of 2 accounts\./);
+      assert.equal(/last refresh was incomplete/.test(rendered), incomplete);
+    }
+  }
   const spent = { provider: "venice", windows: [{ label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" }] };
   const detail = statusMeterDetail(spent, true);
   assert.equal(detail.window, null);

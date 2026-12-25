@@ -39,8 +39,8 @@ type UtilizationWindow struct {
 	// FetchedAt is when this account's windows were read, which can be earlier
 	// than the card. Set only alongside Account.
 	FetchedAt time.Time `json:"fetched_at,omitzero"`
-	// partOnly marks a codexbar window that covers one model or feature. Unlike
-	// Scoped it still counts in the UI's headline percentage.
+	// partOnly marks a window that does not stop the whole account, such as one
+	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool
 	// limitReached is the source's own verdict. It wins over UtilizationPct.
 	limitReached *bool
@@ -104,8 +104,9 @@ type ProviderUsage struct {
 	codexCreditBalance *float64
 	// Private account identity for verifying Cursor details, matching cached
 	// Antigravity usage, and combining codexbar details with omp usage.
-	accountID    string
-	accountEmail string
+	accountID           string
+	accountEmail        string
+	accountOrganization string
 	// The omp accounts behind these windows, in Account order. accountNames is
 	// set for several accounts, and published only by the authenticated
 	// providers webhook.
@@ -181,6 +182,7 @@ type cbUsage struct {
 	ResetCredits              json.RawMessage `json:"codexResetCredits"`
 	ProviderCost              json.RawMessage `json:"providerCost"`
 	AccountEmail              string          `json:"accountEmail"`
+	AccountOrganization       string          `json:"accountOrganization"`
 	Details                   json.RawMessage `json:"details"`
 	CopilotMeteredZeroCredits bool            `json:"copilotMeteredZeroCredits"`
 }
@@ -227,6 +229,8 @@ type cbIdentity struct {
 	PlanName     string `json:"planName"`
 	AccountID    string `json:"accountID"`
 	AccountEmail string `json:"accountEmail"`
+
+	AccountOrganization string `json:"accountOrganization"`
 }
 
 type cbWindow struct {
@@ -335,9 +339,12 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 			pu.CopilotCredits = &CopilotCredits{}
 		}
 	}
-	pu.accountEmail = e.Usage.AccountEmail
+	pu.accountEmail, pu.accountOrganization = e.Usage.AccountEmail, e.Usage.AccountOrganization
 	if e.Usage.Identity != nil {
 		pu.accountID = e.Usage.Identity.AccountID
+		if e.Usage.Identity.AccountOrganization != "" {
+			pu.accountOrganization = e.Usage.Identity.AccountOrganization
+		}
 		if e.Usage.Identity.AccountEmail != "" {
 			pu.accountEmail = e.Usage.Identity.AccountEmail
 		}

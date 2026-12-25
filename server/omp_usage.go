@@ -9,7 +9,9 @@ import (
 	"log"
 	"maps"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -104,6 +106,7 @@ type ompAmount struct {
 	Used              *float64 `json:"used"`
 	Limit             *float64 `json:"limit"`
 	UsedFraction      *float64 `json:"usedFraction"`
+	Remaining         *float64 `json:"remaining"`
 	RemainingFraction *float64 `json:"remainingFraction"`
 	Unit              string   `json:"unit"`
 }
@@ -132,6 +135,9 @@ func (r ompReport) plan() string {
 			return plan
 		}
 	}
+	if r.Provider == "umans" {
+		return r.metadata("plan")
+	}
 	// These name their plan in each limit's tier.
 	if (r.Provider == "github-copilot" || r.Provider == "muse-code") && len(r.Limits) > 0 {
 		return r.Limits[0].Scope.Tier
@@ -154,9 +160,9 @@ type ompIdentity struct {
 	// Kimi's two deployments, and their accounts are unrelated.
 	provider                           string
 	email, accountID, projectID, orgID string
+	// credentialID is the login omp stored. Only reports carry it.
+	credentialID string
 }
-
-func (a ompIdentity) anonymous() bool { return a == ompIdentity{provider: a.provider} }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
 
@@ -169,11 +175,15 @@ func (a ompIdentity) shares(b ompIdentity) bool {
 	return a.email != "" && b.email != "" || a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
 }
 
-// same reports whether two omp identities share an identifier and disagree on
-// none. The organization must match even when absent: omp keeps a login without
-// one apart from the same login inside an organization.
+// same reports whether two omp identities are the same login, or share an
+// identifier and disagree on none. The organization must match even when absent:
+// omp keeps a login without one apart from the same login inside an
+// organization. An API key without a login has no identity to match.
 func (a ompIdentity) same(b ompIdentity) bool {
-	return a.provider == b.provider && a.shares(b) && !a.conflicts(b) && strings.EqualFold(a.orgID, b.orgID)
+	if a.provider != b.provider || a.conflicts(b) {
+		return false
+	}
+	return a.credentialID != "" && a.credentialID == b.credentialID || a.shares(b) && strings.EqualFold(a.orgID, b.orgID)
 }
 
 // ompAccount is one signed-in account and its latest known reading.
@@ -199,6 +209,9 @@ func (r ompReport) account(now time.Time) ompAccount {
 		// Usage-billed seats legitimately have no limits.
 		unread: len(r.Limits) == 0 && r.Metadata["spendOnly"] != true,
 	}
+	if id, ok := r.Metadata["credentialId"].(float64); ok {
+		account.credentialID = strconv.FormatFloat(id, 'f', -1, 64)
+	}
 	if account.fetchedAt.IsZero() || account.fetchedAt.After(now) {
 		account.fetchedAt = now
 	}
@@ -217,7 +230,22 @@ func (r ompReport) account(now time.Time) ompAccount {
 			window.Label = strings.TrimPrefix(window.Label+" · "+durations[i], " · ")
 		}
 	}
+	// Plans and window names are public, and omp extensions choose their own.
+	account.plan = account.withoutNames(account.plan)
+	for i := range account.windows {
+		account.windows[i].Label = account.withoutNames(account.windows[i].Label)
+	}
 	return account
+}
+
+// withoutNames replaces whatever identifies the account in a public label.
+func (a ompAccount) withoutNames(label string) string {
+	for _, name := range []string{a.email, a.accountID, a.projectID, a.orgID, a.orgName} {
+		if name != "" && strings.Contains(strings.ToLower(label), strings.ToLower(name)) {
+			label = regexp.MustCompile(`(?i)(^|[^\pL\pN])`+regexp.QuoteMeta(name)+`($|[^\pL\pN])`).ReplaceAllString(label, "${1}account${2}")
+		}
+	}
+	return label
 }
 
 func (r ompReport) limit(id string) *ompLimit {
@@ -271,6 +299,10 @@ func (l ompLimit) scoped(r ompReport) bool {
 // limitReached returns omp's verdict, or nil when it gave none.
 func (l ompLimit) limitReached(r ompReport) *bool {
 	if l.Status == "" {
+		if _, ok := l.Amount.usedPercent(); !ok && l.Amount.Remaining != nil {
+			spent := *l.Amount.Remaining <= 0
+			return &spent
+		}
 		return nil
 	}
 	reached := l.Status == "exhausted"
@@ -288,10 +320,13 @@ var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly ref
 
 func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
 	window := UtilizationWindow{
-		Label:         l.Label,
-		ResetAt:       ompTime(l.Window.ResetsAt),
-		ResetVerb:     ompResetVerbs[l.Window.ResetLabel],
-		Scoped:        l.scoped(r),
+		Label:     l.Label,
+		ResetAt:   ompTime(l.Window.ResetsAt),
+		ResetVerb: ompResetVerbs[l.Window.ResetLabel],
+		Scoped:    l.scoped(r),
+		// Whether a spent month stops requests depends on an account setting
+		// that omp cannot read.
+		partOnly:      r.Provider == "opencode-go" && l.ID == "monthly",
 		sourceExtraID: l.ID,
 		limitReached:  l.limitReached(r),
 	}
@@ -378,20 +413,6 @@ func (p ompProvider) earlierPositions(earlier []ompAccount) []int {
 			}
 		}
 	}
-	// API keys carry no identity. A provider's only key is still the same one.
-	sole := func(accounts []ompAccount, provider string) int {
-		of := func(a ompAccount) bool { return a.provider == provider }
-		i := slices.IndexFunc(accounts, of)
-		if i < 0 || !accounts[i].anonymous() || countAccounts(accounts, of) > 1 {
-			return -1
-		}
-		return i
-	}
-	for i, account := range p.accounts {
-		if positions[i] < 0 && sole(p.accounts, account.provider) == i {
-			positions[i] = sole(earlier, account.provider)
-		}
-	}
 	return positions
 }
 
@@ -410,8 +431,8 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 			if position >= 0 && ompHasReading(earlier[position]) &&
 				(!ompHasReading(account) || earlier[position].fetchedAt.After(account.fetchedAt)) {
 				account.windows, account.plan, account.fetchedAt = earlier[position].windows, earlier[position].plan, earlier[position].fetchedAt
-			} else if account.apiKey && !ompHasReading(account) {
-				continue // most API keys have no quota to read
+			} else if account.apiKey && account.provider == "anthropic" && !ompHasReading(account) {
+				continue // billed by use, so there is no quota to read
 			}
 		}
 		if position < 0 {
@@ -427,12 +448,44 @@ func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
 	return p
 }
 
+// codexbarAccount is the account codexbar read, as far as it says.
+type codexbarAccount struct{ email, accountID, organization string }
+
+func (u *ProviderUsage) codexbarAccount() codexbarAccount {
+	account := codexbarAccount{email: u.accountEmail, organization: u.accountOrganization}
+	if u.Provider == "codex" {
+		account.accountID = u.accountID // both sources use the ChatGPT account id
+	}
+	return account
+}
+
+func (c codexbarAccount) in(a ompAccount) bool {
+	return c.organization != "" && (strings.EqualFold(c.organization, a.orgName) || strings.EqualFold(c.organization, a.orgID))
+}
+
+func (c codexbarAccount) conflicts(a ompAccount) bool {
+	return identityConflict(c.email, a.email) || identityConflict(c.accountID, a.accountID) ||
+		c.organization != "" && a.orgName != "" && !c.in(a)
+}
+
+// identifies reports whether codexbar proves it read this account. An email is
+// not enough for a login that belongs to an organization.
+func (c codexbarAccount) identifies(a ompAccount) bool {
+	if c.conflicts(a) {
+		return false
+	}
+	if c.accountID != "" && a.accountID != "" {
+		return true
+	}
+	return c.email != "" && a.email != "" && (c.in(a) || c.organization == "" && a.orgName == "" && a.orgID == "")
+}
+
 // codexbarMatch finds the one account codexbar read, or -1 when it does not
 // say enough to be certain.
 func codexbarMatch(accounts []ompAccount, u *ProviderUsage) int {
-	codexbar, match := u.codexbarIdentity(), -1
+	codexbar, match := u.codexbarAccount(), -1
 	for i, account := range accounts {
-		if codexbar.conflicts(account.ompIdentity) {
+		if codexbar.conflicts(account) {
 			continue
 		}
 		if match >= 0 {
@@ -440,7 +493,7 @@ func codexbarMatch(accounts []ompAccount, u *ProviderUsage) int {
 		}
 		match = i
 	}
-	if match >= 0 && !codexbar.shares(accounts[match].ompIdentity) {
+	if match >= 0 && !codexbar.identifies(accounts[match]) {
 		return -1
 	}
 	return match
@@ -781,19 +834,10 @@ func (u *ProviderUsage) hasCodexbarDetails() bool {
 	return u.ResetCredits != nil || u.codexCreditBalance != nil || u.CopilotCredits != nil
 }
 
-// codexbarIdentity is the account codexbar read, as far as it says.
-func (u *ProviderUsage) codexbarIdentity() ompIdentity {
-	identity := ompIdentity{email: u.accountEmail}
-	if u.Provider == "codex" {
-		identity.accountID = u.accountID // both sources use the ChatGPT account id
-	}
-	return identity
-}
-
 // applyOmp updates a card's quota windows and plan. Details only codexbar has,
 // such as reset credits, stay unless they belong to a different account.
 func (u *ProviderUsage) applyOmp(card ProviderUsage) {
-	if codexbar := u.codexbarIdentity(); !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !codexbar.conflicts(a.ompIdentity) }) {
+	if codexbar := u.codexbarAccount(); !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !codexbar.conflicts(a) }) {
 		*u = card
 		return
 	}

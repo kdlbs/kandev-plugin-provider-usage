@@ -18,6 +18,7 @@
 ### Fixed
 
 - Stop telling agents that a quota is exhausted after its reset time has passed, or when only Claude's Sonnet or Opus limit or Copilot's chat or completions limit is reached.
+- Tell agents when an exhausted quota is usable again, instead of when its first limit resets.
 
 ## [0.22.0] - 2026-12-17
 
