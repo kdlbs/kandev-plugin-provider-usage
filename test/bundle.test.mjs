@@ -462,6 +462,10 @@ test("a balance shows its amount and breakdown in every panel without a meter or
       assert.doesNotMatch(JSON.stringify(tree), /"role":"meter"|"height":"3px"|"width":"0%"/, `${name} ${view}`);
     }
   }
+  for (const mode of ["percentage", "meter", "both"]) {
+    assert.equal(views("positive")[mode].props.style.flex, "0 0 auto");
+    assert.equal(views("quota")[mode].props.style.flex, undefined);
+  }
   assert.equal(everyElement(views("positive").drawer, node => /truncate/.test(node.props.className || "") && /Paid/.test(renderedText(node))).length, 0);
   for (const view of ["panel", "drawer"]) {
     assert.match(renderedText(views("positive")[view]), /Paid ?\$5\.00.*Granted ?\$1\.14/);

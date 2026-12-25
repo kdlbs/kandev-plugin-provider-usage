@@ -1382,6 +1382,8 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
         width: fixedWidth ? meterWidth : "auto",
         maxWidth: fixedWidth ? meterWidth : percentageMaxWidth,
         minWidth: 0,
+        // An amount cannot shrink, so an equal share would let it cover the next item.
+        flex: detail.balance ? "0 0 auto" : undefined,
         userSelect: "none",
         WebkitUserSelect: "none",
         cursor: "default",
