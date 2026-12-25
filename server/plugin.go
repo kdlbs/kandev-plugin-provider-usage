@@ -1,18 +1,15 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -68,9 +65,6 @@ const (
 	// providersAll is the config sentinel that opts into codexbar's full
 	// ~60-provider sweep (slow; most are web-only and error on this host).
 	providersAll = "all"
-
-	// providersBoth is CodexBar's own name for its primary providers.
-	providersBoth = "both"
 
 	statusBarModeOff        = "off"
 	statusBarModePercentage = "percentage"
@@ -234,14 +228,6 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		// previous poll. Retain it alongside the failure so agent-tool consumers
 		// receive a partial snapshot without triggering new provider I/O.
 		if prior != nil {
-			// mergeOmp has already kept the omp readings that are still valid.
-			maps.DeleteFunc(prior, func(id string, usage ProviderUsage) bool {
-				return usage.Source == sourceOmp || slices.Contains(report.ompOnlyFailures, id)
-			})
-			for id, usage := range prior {
-				usage.hideAccounts(report.ompAccounts[id])
-				prior[id] = usage
-			}
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.
@@ -264,9 +250,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 					seen[failure.Provider] = true
 				}
 				cfg := p.config(runCtx)
-				expanded := report.codexbarRestored
+				expanded := false
 				for id := range prior {
-					if seen[id] || providerDisabled(cfg, id) || (id == "cursor" && report.cursorVerificationFailed) {
+					// omp does not use CodexBar and reports its own failures.
+					if seen[id] || id == providerOmp || providerDisabled(cfg, id) || (id == "cursor" && report.cursorVerificationFailed) {
 						continue
 					}
 					// A removed Augment credential disables its independent API
@@ -541,10 +528,8 @@ type AllProvidersReport struct {
 	DetectedProviders []detectedProvider `json:"detected_providers"`
 	GeneratedAt       string             `json:"generated_at"`
 	Codexbar          InstallStatus      `json:"codexbar"`
-	// OmpUsage is the omp source's status, absent while the source is off.
-	OmpUsage      *InstallStatus `json:"omp_usage,omitempty"`
-	WarnThreshold float64        `json:"warn_threshold"`
-	HighThreshold float64        `json:"high_threshold"`
+	WarnThreshold     float64            `json:"warn_threshold"`
+	HighThreshold     float64            `json:"high_threshold"`
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
 	StatusBarMode      string   `json:"status_bar_mode"`
@@ -558,19 +543,6 @@ type AllProvidersReport struct {
 	// A failed saved-team check must not resurrect an unverified Cursor value
 	// from an earlier poll. Ordinary provider failures may retain their cache.
 	cursorVerificationFailed bool
-	// Providers omp has usage for, including ones the allowlist leaves out.
-	ompDetected []string
-	// Every known omp account by provider, with its last reading. Kept apart
-	// from Providers because a card can come from another source.
-	ompAccounts map[string][]ompAccount
-	// CodexBar's cards before omp changed them, including earlier ones that it
-	// failed to refresh.
-	codexbarCards map[string]ProviderUsage
-	// Set when mergeOmp brought back such a card with its own failure entry.
-	codexbarRestored bool
-	// Providers listed in Unavailable only because of omp. CodexBar did not
-	// fail for these, so its earlier card must not return.
-	ompOnlyFailures []string
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }
@@ -579,34 +551,28 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	type providerWithBalance struct {
 		*ProviderUsage
 		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
-		Accounts              []string `json:"accounts,omitempty"`
-		// These replace neutral public names with the source's own.
-		Plan    string              `json:"plan,omitempty"`
-		Windows []UtilizationWindow `json:"windows"`
+		// These can name the accounts behind the omp card.
+		Accounts []string            `json:"accounts,omitempty"`
+		Windows  []UtilizationWindow `json:"windows"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
 		windows := usage.Windows
-		if slices.ContainsFunc(windows, func(w UtilizationWindow) bool { return w.privateLabel != "" }) {
+		if usage.Provider == providerOmp {
 			windows = slices.Clone(windows)
 			for i := range windows {
-				windows[i].Label = cmp.Or(windows[i].privateLabel, windows[i].Label)
+				windows[i].AccountLabel = windows[i].accountLabel
 			}
 		}
-		providers[i] = providerWithBalance{
-			ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames,
-			Plan: cmp.Or(usage.privatePlan, usage.Plan), Windows: windows,
-		}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, Windows: windows}
 	}
 	report := struct {
 		*AllProvidersReport
 		Providers []providerWithBalance `json:"providers"`
 		OpenCode  *openCodeAccounts     `json:"opencode_accounts,omitempty"`
-		Names     map[string]string     `json:"provider_names"`
-		Usage     []string              `json:"usage_providers"`
-	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode, Names: providerNames(), Usage: snapshot.usageProviders()}
+	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode}
 	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 
@@ -666,7 +632,7 @@ func (p *plugin) pillProviders(ctx context.Context, snap *AllProvidersReport, cu
 				add(id)
 			}
 		default:
-			add(codexbarOutputID(tok))
+			add(tok)
 		}
 	}
 	return out
@@ -678,116 +644,6 @@ func (p *plugin) pillProviders(ctx context.Context, snap *AllProvidersReport, cu
 // or pill config saved before the switch keeps polling the right provider.
 var providerAliases = map[string]string{
 	"opencode": "opencodego",
-}
-
-// codexbarOutputIDs maps the other names that CodexBar's CLI accepts to the
-// provider ids in its output, as of CodexBar 0.83.0.
-var codexbarOutputIDs = func() map[string]string {
-	ids := map[string]string{}
-	for line := range strings.Lines(codexbarNames) {
-		id, names, _ := strings.Cut(line, ":")
-		for _, name := range strings.Fields(names) {
-			ids[name] = id
-		}
-	}
-	return ids
-}()
-
-const codexbarNames = `abacus: abacus-ai abacusai
-aiand: ai& ai-and
-alibaba: alibaba-coding-plan bailian
-alibabatokenplan: alibaba-token alibaba-token-plan bailian-token-plan
-azureopenai: aoai azure-openai
-bedrock: aws-bedrock
-chutes: chutes.ai
-claudeplatform: claude-platform
-clawrouter: claw-router
-codebuff: manicode
-commandcode: command-code
-deepgram: dg
-deepinfra: deep-infra di
-deepseek: deep-seek ds
-doubao: ark bytedance volcengine
-elevenlabs: 11labs eleven
-fireworks: fw
-gitkraken: gk
-groq: groq-api groqcloud
-helmcode: helm-code
-huggingface: hf
-ibmbob: bob bobshell ibm-bob
-kilo: kilo-ai
-kimi: kimi-ai
-kiro: kiro-cli
-litellm: litellm-proxy
-llmproxy: llm-api-key-proxy llm-proxy
-longcat: lc long-cat
-mimo: xiaomi-mimo
-minimax: mini-max
-mistral: mistral-ai
-muse: muse-code
-neuralwatt: neural nw
-notion: notion-ai notionai
-nous: hermes nous-portal
-openai: openai-api
-opendesign: open-design
-openrouter: or
-qwencloud: qwen qwen-cloud qwen-token-plan
-replicate: r8
-sakana: sakana-ai
-stepfun: sf step-fun
-sub2api: sub-2-api
-synthetic: synthetic.new
-t3chat: t3 t3-chat
-traecn: trae-cn
-venice: ven
-warp: warp-ai warp-terminal
-wayfinder: wayfinder-router
-zai: z.ai
-zenmux: zen-mux`
-
-// windowsCodexbar selects Win-CodexBar's meaning of names. It is a separate port,
-// and the only CodexBar for Windows.
-var windowsCodexbar = runtime.GOOS == "windows"
-
-func codexbarOutputID(id string) string {
-	if windowsCodexbar {
-		switch id {
-		case "openai":
-			return "codex"
-		case "openai-api":
-			return "openaiapi"
-		}
-	}
-	return cmp.Or(codexbarOutputIDs[id], id)
-}
-
-// providerNames tells Settings what a saved name means on this machine.
-func providerNames() map[string]string {
-	names := maps.Clone(codexbarOutputIDs)
-	maps.Copy(names, providerAliases)
-	for _, name := range []string{"openai", "openai-api"} {
-		names[name] = codexbarOutputID(name)
-	}
-	return names
-}
-
-func outputIDs(names []string) []string {
-	for i, name := range names {
-		names[i] = codexbarOutputID(name)
-	}
-	return names
-}
-
-// codexbarCLIName names a provider for CodexBar's CLI. The CLI does not accept
-// these output ids, and answers an unknown name with another provider's usage.
-func codexbarCLIName(id string) string {
-	switch id {
-	case "abacus":
-		return "abacus-ai"
-	case "alibabatokenplan":
-		return "alibaba-token-plan"
-	}
-	return id
 }
 
 // configuredList parses a comma-separated, lowercased config string into tokens,
@@ -822,7 +678,7 @@ func showTabPercentages(mode string, providerCount int) bool {
 // before returning the degraded report and setup guidance.
 func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllProvidersReport {
 	// Started first: resolving codexbar can spend the whole deadline on a download.
-	waitForOmp := p.startOmp(ctx, cfg)
+	addOmp := p.startOmp(ctx, cfg)
 	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
@@ -831,14 +687,13 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		WarnThreshold:      warn,
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
-		StatusBarProviders: outputIDs(parseProviderList(statusProviders)),
+		StatusBarProviders: parseProviderList(statusProviders),
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
 	}
 	defer func() {
-		earlier, _ := p.currentSnapshot()
-		report.mergeOmp(cfg, waitForOmp(), earlier, p.now())
+		addOmp(report)
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {
@@ -872,9 +727,8 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		return report
 	}
 
-	entries := dropUnrequested(cfg, p.queryProviders(ctx, cmd, p.providerList(ctx), report))
+	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
 	for _, e := range entries {
-		e.Provider = codexbarOutputID(e.Provider) // Win-CodexBar says qwen-cloud
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
 			continue
@@ -1082,7 +936,7 @@ func trimmedString(v any) string {
 // codexbar's full (slow) sweep, signalled by a nil return.
 func (p *plugin) providerList(ctx context.Context) []string {
 	configured := p.configuredProviders(ctx)
-	if slices.Contains(configured, providersAll) {
+	if len(configured) == 1 && configured[0] == providersAll {
 		return nil
 	}
 	if len(configured) == 0 {
@@ -1101,11 +955,10 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	}
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
-	providers, seen := []string{}, map[string]bool{}
+	providers := []string{}
 	for _, id := range withoutAugment(configured) {
-		if output := codexbarOutputID(id); !providerDisabled(cfg, id) && !seen[output] {
-			seen[output] = true // two spellings are one provider
-			providers = append(providers, codexbarCLIName(output))
+		if !providerDisabled(cfg, id) {
+			providers = append(providers, id)
 		}
 	}
 	return providers
@@ -1165,14 +1018,11 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 			es, err := p.queryProvider(cctx, cmd, prov)
 			if err != nil {
 				results[i] = result{perr: &ProviderError{
-					Provider: codexbarOutputID(prov),
+					Provider: prov,
 					Kind:     hardProviderFailureKind(err),
 					Message:  providerErrMessage(err, cctx, ctx),
 				}}
 				return
-			}
-			for j := range es {
-				es[j].requested = prov
 			}
 			results[i] = result{entries: es}
 		}(i, prov)
@@ -1315,6 +1165,13 @@ func (p *plugin) sessionUsageOnDemand(ctx context.Context, snap *AllProvidersRep
 func (p *plugin) fetchSessionUsage(ctx context.Context, provider string) (*ProviderUsage, string) {
 	runCtx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 	defer cancel()
+	if provider == providerOmp {
+		usage, err := p.ompUsage(runCtx, p.config(ctx))
+		if err != nil {
+			return nil, err.Error()
+		}
+		return usage, ""
+	}
 	entries, err := p.queryProvider(runCtx, p.resolveCommand(runCtx), provider)
 	if err != nil {
 		log.Printf("codexbar session run failed (degrading): %v", err)
@@ -1388,6 +1245,9 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 	}
 	for _, s := range sessions {
 		if s.ID == activeSessionID {
+			if ompEnabled(p.config(ctx)) && isOmpSession(s) {
+				return providerOmp
+			}
 			return providerForSession(s)
 		}
 	}
@@ -1417,15 +1277,7 @@ func (p *plugin) configuredCommand(ctx context.Context) string {
 // configuredProviders parses the comma-separated provider allowlist. Empty means
 // "use the curated default set".
 func (p *plugin) configuredProviders(ctx context.Context) []string {
-	return allowedProviders(p.config(ctx))
-}
-
-func allowedProviders(cfg map[string]any) []string {
-	names := parseProviderList(trimmedString(cfg[configKeyProviders]))
-	if i := slices.Index(names, providersBoth); i >= 0 { // CodexBar's selector for these two
-		names = slices.Replace(names, i, i+1, "codex", "claude")
-	}
-	return names
+	return p.configuredList(ctx, configKeyProviders)
 }
 
 // pollInterval reads the background refresh interval from config (minutes),

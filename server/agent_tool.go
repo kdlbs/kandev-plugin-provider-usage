@@ -41,7 +41,7 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 	result := map[string]any{
 		"schema_version": "1", "evaluated_at": now.Format(time.RFC3339),
 		"snapshot_generated_at": nil, "poll_interval_seconds": poll,
-		"stale_after_seconds": staleAfter, "partial": snap == nil || !snap.Codexbar.Installed || snap.OmpUsage != nil && !snap.OmpUsage.Installed,
+		"stale_after_seconds": staleAfter, "partial": snap == nil || !snap.Codexbar.Installed,
 		"scope":     map[string]any{"usage_scope": "instance", "user_scoped": false, "invocation_workspace_id": workspaceID},
 		"providers": []any{},
 	}
@@ -74,8 +74,7 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 		emitted[usage.Provider] = true
 	}
 	for _, unavailable := range snap.Unavailable {
-		// A failed CodexBar sweep is not a provider, and omp's readings stand without it.
-		if emitted[unavailable.Provider] || unavailable.Provider == providersAll && len(snap.ompAccounts) > 0 && len(snap.Providers) > 0 {
+		if emitted[unavailable.Provider] {
 			result["partial"] = true
 			continue
 		}

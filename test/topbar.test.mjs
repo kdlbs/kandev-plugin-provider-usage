@@ -123,14 +123,11 @@ const snapshot = { providers: [
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const trigger = tree => nodes(tree, n => n.props.id === "provider-usage-topbar")[0];
 
-const PROVIDER_NAMES = { groqcloud: "groq", "muse-code": "muse", "alibaba-token-plan": "alibabatokenplan", "synthetic.new": "synthetic", "abacus-ai": "abacus", opencode: "opencodego" };
-
 async function loadSettings(app, data, config = {}) {
   app.render();
-  const usage_providers = (data.detected_providers || []).filter(p => p.via === "usage").map(p => p.provider);
-  app.requests.find(r => r.url === "webhooks/providers").resolve({ usage_providers, ...data });
+  app.requests.find(r => r.url === "webhooks/providers").resolve(data);
   app.requests.find(r => r.url === "config").resolve({ config });
-  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: data.detected_providers || [], provider_names: data.provider_names || PROVIDER_NAMES });
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: data.detected_providers || [] });
   await flush();
   return app.render();
 }
@@ -304,268 +301,6 @@ test("saving releases a slow usage read before the host restarts and ignores its
   app.unmount();
 });
 
-test("Providers shown filters providers together with each section's Show usage switch", async () => {
-  const app = mount("plugin-settings");
-  const config = { disabled_providers: "cursor", codexbar_providers: "claude,cursor", unrelated: "keep" };
-  const report = { ...snapshot, detected_providers: ["claude", "codex", "cursor"].map(provider => ({ provider, via: "cli" })) };
-  let tree = await loadSettings(app, report, config);
-  const picker = () => settingsInput(tree, "shown_providers");
-  const summary = () => text(nodes(picker(), n => n.type === "summary"));
-  const box = id => nodes(picker(), n => n.props.value === id)[0];
-  const toggle = (id, checked) => { box(id).props.onChange({ target: { checked } }); tree = app.render(); };
-  assert.equal(summary(), "Claude");
-  assert.deepEqual(["claude", "codex", "cursor"].map(id => box(id).props.checked), [true, false, false]);
-
-  toggle("claude", false);
-  assert.equal(summary(), "None", "clearing every provider is a valid choice");
-  const section = nodes(tree, n => n.props["data-provider-settings"] === "claude")[0];
-  assert.equal(nodes(section, n => n.props.type === "checkbox")[0].props.checked, false, "the section switch follows");
-  toggle("codex", true);
-  toggle("cursor", true);
-  assert.equal(summary(), "Codex / OpenAI, Cursor");
-
-  saveSettings(tree).props.onClick();
-  app.requests.at(-1).resolve({ config }); await flush();
-  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config,
-    { disabled_providers: "claude", codexbar_providers: "claude,cursor,codex", unrelated: "keep" });
-  app.unmount();
-});
-
-test("Providers shown understands CodexBar's CLI spelling of a provider", async () => {
-  const report = { ...snapshot, detected_providers: ["alibabatokenplan", "codex"].map(provider => ({ provider, via: "usage" })) };
-  const saveAfter = async (config, id, checked) => {
-    const app = mount("plugin-settings");
-    let tree = await loadSettings(app, report, config);
-    const box = () => nodes(settingsInput(tree, "shown_providers"), n => n.props.value === id)[0];
-    assert.equal(box().props.checked, !checked);
-    box().props.onChange({ target: { checked } }); tree = app.render();
-    saveSettings(tree).props.onClick();
-    app.requests.at(-1).resolve({ config }); await flush();
-    const saved = JSON.parse(app.requests.at(-1).init.body).config;
-    app.unmount();
-    return saved;
-  };
-  const allowed = { codexbar_providers: "alibaba-token-plan" };
-  assert.deepEqual(await saveAfter(allowed, "alibabatokenplan", false), { ...allowed, disabled_providers: "alibabatokenplan" });
-  assert.deepEqual(await saveAfter({ ...allowed, disabled_providers: "alibaba-token-plan" }, "alibabatokenplan", true), allowed);
-  assert.deepEqual(await saveAfter(allowed, "codex", true), { codexbar_providers: "alibaba-token-plan,codex" });
-  assert.deepEqual(await saveAfter({ codexbar_providers: "codex" }, "alibabatokenplan", true), { codexbar_providers: "codex,alibaba-token-plan" });
-  report.detected_providers.push({ provider: "muse", via: "usage" });
-  const muse = { codexbar_providers: "muse-code" };
-  assert.deepEqual(await saveAfter(muse, "muse", false), { ...muse, disabled_providers: "muse" });
-  assert.deepEqual(await saveAfter({ ...muse, disabled_providers: "muse-code" }, "muse", true), muse);
-  report.detected_providers.push({ provider: "synthetic", via: "usage" });
-  assert.deepEqual(await saveAfter({ codexbar_providers: "synthetic.new", disabled_providers: "synthetic" }, "synthetic", true), { codexbar_providers: "synthetic.new" });
-});
-
-test("providers found only by usage stay in Settings when the scan finished first", async () => {
-  const app = mount("plugin-settings"); app.render();
-  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "codex", via: "cli" }] });
-  app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex" } }); await flush();
-  app.render();
-  app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [],
-    usage_providers: ["zai"], detected_providers: [{ provider: "zai", via: "usage" }, { provider: "grok", via: "cli" }] }); await flush();
-  const tree = app.render();
-  assert.deepEqual(nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").map(n => n.props.value), ["codex", "zai"],
-    "a local provider the later scan no longer finds is dropped");
-  app.unmount();
-});
-
-test("a provider that only usage found leaves Settings once usage no longer has it", async () => {
-  const app = mount("plugin-settings");
-  const detected_providers = [{ provider: "codex", via: "cli" }, { provider: "synthetic", via: "usage" }];
-  const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]);
-  const tree = await loadSettings(app, { ...snapshot, detected_providers, providers: [{ provider: "synthetic", windows: [] }] });
-  assert.ok(ids(tree).includes("synthetic"));
-  nodes(tree, n => n.type === "button" && text(n) === "Refresh usage")[0].props.onClick();
-  app.requests.at(-1).resolve({ ...snapshot, detected_providers: [], providers: [] }); await flush();
-  assert.deepEqual(ids(app.render()).filter(id => id !== "omp"), ["codex"], "the scan's local provider stays");
-  app.unmount();
-});
-
-test("Settings keeps a provider whose detection changes between usage and the scan", async () => {
-  for (const [name, config, usage] of [
-    ["its CLI was removed", {}, { usage_providers: ["muse"], detected_providers: [{ provider: "muse", via: "cli" }] }],
-    ["paused and signed out", { disabled_providers: "muse-code" }, { usage_providers: [], detected_providers: [{ provider: "muse", via: "configuration" }] }],
-  ]) {
-    const app = mount("plugin-settings"); app.render();
-    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "muse", via: "usage" }], provider_names: { "muse-code": "muse" } });
-    app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex", ...config } });
-    app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [], ...usage }); await flush();
-    assert.equal(nodes(app.render(), n => n.props["data-provider-settings"] === "muse").length, 1, name);
-    app.unmount();
-  }
-});
-
-test("pausing omp by name does not list it as a second provider", async () => {
-  const detected_providers = [{ provider: "omp", via: "configuration" }, { provider: "omp-omp", via: "configuration" }];
-  const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]).sort();
-  const app = mount("plugin-settings"); app.render();
-  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers });
-  app.requests.find(r => r.url === "config").resolve({ config: { disabled_providers: "omp,omp-omp" } }); await flush();
-  assert.deepEqual(ids(app.render()), ["omp", "omp-omp"], "before usage arrives");
-  app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [], usage_providers: [], detected_providers }); await flush();
-  const tree = app.render();
-  assert.deepEqual(ids(tree), ["omp", "omp-omp"]);
-  assert.deepEqual(nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").map(n => n.props.value), ["omp-omp"]);
-  app.unmount();
-});
-
-test("rescanning drops a provider whose local configuration was removed, unless it is paused", async () => {
-  for (const [config, expected] of [[{}, []], [{ disabled_providers: "devin" }, ["devin"]]]) {
-    const app = mount("plugin-settings");
-    const detected_providers = [{ provider: "devin", via: "configuration" }];
-    const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]).filter(id => id !== "omp");
-    const tree = await loadSettings(app, { ...snapshot, detected_providers, providers: [] }, config);
-    assert.deepEqual(ids(tree), ["devin"]);
-    nodes(tree, n => n.type === "button" && text(n) === "Rescan providers")[0].props.onClick();
-    const request = app.requests.at(-1);
-    assert.equal(request.url, "webhooks/discovery");
-    request.resolve({ detected_providers: expected.map(provider => ({ provider, via: "configuration" })) }); await flush();
-    assert.deepEqual(ids(app.render()), expected);
-    app.unmount();
-  }
-});
-
-test("both bars keep a provider that was saved under another name", async () => {
-  const data = { providers: [{ provider: "claude", windows: [{ utilization_pct: 17 }] }, { provider: "qwencloud", windows: [{ utilization_pct: 82 }] }],
-    provider_names: { "qwen-cloud": "qwencloud" }, status_bar_mode: "percentage", status_bar_providers: ["current"] };
-  for (const slot of ["main-top-bar", "app-status-bar-right"]) {
-    const app = mount(slot, undefined, "qwen-cloud"); app.render();
-    app.requests.at(-1).resolve(data); await flush();
-    const tree = JSON.stringify(app.render());
-    assert.match(tree, /82%/, slot);
-    assert.doesNotMatch(tree, /17%/, slot);
-    app.unmount();
-  }
-});
-
-test("omp has its own provider section, off by default", async () => {
-  const sections = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]);
-  const omp = tree => nodes(tree, n => n.props["data-provider-settings"] === "omp")[0];
-  const toggle = tree => nodes(omp(tree), n => n.props.type === "checkbox")[0];
-  const app = mount("plugin-settings");
-  const report = { ...snapshot, detected_providers: [{ provider: "zai", via: "usage" }, { provider: "codex", via: "cli" }] };
-  let tree = await loadSettings(app, report);
-  assert.deepEqual(sections(tree).filter(id => ["codex", "omp", "zai"].includes(id)), ["codex", "omp", "zai"], "listed among the providers by name");
-  assert.equal(toggle(tree).props.checked, false);
-  assert.match(text(omp(tree)), /Off/);
-  assert.equal(nodes(tree, n => n.props.id === "provider-setting-omp_usage_command").length, 1, "the path is only in the omp section");
-  assert.ok(settingsInput(omp(tree), "omp_usage_command"));
-  assert.ok(!nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").some(n => n.props.value === "omp"));
-
-  toggle(tree).props.onChange({ target: { checked: true } });
-  tree = app.render();
-  assert.match(text(omp(tree)), /Save settings to read accounts/);
-  saveSettings(tree).props.onClick();
-  app.requests.at(-1).resolve({ config: {} }); await flush();
-  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { omp_usage_enabled: "on" });
-  app.unmount();
-});
-
-test("Settings offers a usage refresh for omp logins that a local scan cannot find", async () => {
-  for (const [config, offered] of [[{ omp_usage_enabled: "on" }, true], [{}, false]]) {
-    const app = mount("plugin-settings");
-    const tree = await loadSettings(app, { ...snapshot, providers: [] }, config);
-    assert.match(text(tree), /No providers detected/);
-    assert.equal(/After signing in to omp, refresh usage/.test(text(tree)), offered);
-    assert.equal(nodes(tree, n => n.type === "button" && text(n) === "Refresh usage").length, offered ? 1 : 0);
-    app.unmount();
-  }
-});
-
-test("Settings resolves CodexBar's selectors and names to the providers they show", async () => {
-  for (const [codexbar_providers, id, off, on] of [
-    ["both", "claude", "claude", undefined],
-    ["claude, Both", "codex", "codex", undefined],
-    ["groqcloud", "groq", "groq", undefined],
-    ["both", "groq", undefined, "both,groq"],
-    ["openai-api, abacus-ai", "claude", undefined, "openai-api,abacus-ai,claude"],
-    ["claude", "abacus", undefined, "claude,abacus-ai"],
-  ]) {
-    const app = mount("plugin-settings");
-    let tree = await loadSettings(app, { ...snapshot, providers: [{ provider: id, windows: [] }] }, { codexbar_providers });
-    const box = () => nodes(settingsInput(app.render(), "shown_providers"), n => n.props.type === "checkbox" && n.props.value === id)[0];
-    assert.equal(box().props.checked, !on, codexbar_providers + " shows " + id);
-    box().props.onChange({ target: { checked: !!on } });
-    nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
-    app.requests.at(-1).resolve({ config: { codexbar_providers } }); await flush();
-    const saved = JSON.parse(app.requests.at(-1).init.body).config;
-    assert.deepEqual(saved, on ? { codexbar_providers: on } : { codexbar_providers, disabled_providers: off });
-    app.unmount();
-  }
-});
-
-test("Settings keeps paused provider names as they were saved", async () => {
-  const app = mount("plugin-settings"), config = { disabled_providers: "openai-api,groqcloud,Amp" };
-  await loadSettings(app, { ...snapshot, providers: [{ provider: "groq", windows: [] }] }, config);
-  nodes(settingsInput(app.render(), "shown_providers"), n => n.props.type === "checkbox" && n.props.value === "groq")[0].props.onChange({ target: { checked: true } });
-  nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
-  app.requests.at(-1).resolve({ config }); await flush();
-  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { disabled_providers: "openai-api,Amp" });
-  app.unmount();
-});
-
-test("Settings reads and keeps names as the Kandev machine means them", async () => {
-  const data = { ...snapshot, provider_names: { openai: "codex", "openai-api": "openaiapi" }, providers: ["claude", "codex", "openaiapi"].map(provider => ({ provider, windows: [] })) };
-  const saved = async (config, pick) => {
-    const app = mount("plugin-settings");
-    await loadSettings(app, data, config);
-    pick(app.render());
-    nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
-    app.requests.at(-1).resolve({ config }); await flush();
-    const result = JSON.parse(app.requests.at(-1).init.body).config;
-    app.unmount();
-    return result;
-  };
-  const shown = (tree, id) => nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox" && n.props.value === id)[0].props;
-  assert.deepEqual(await saved({ disabled_providers: "openai-api,openai" }, tree => {
-    assert.deepEqual([shown(tree, "openaiapi").checked, shown(tree, "codex").checked], [false, false]);
-    shown(tree, "openaiapi").onChange({ target: { checked: true } });
-  }), { disabled_providers: "openai" });
-  const bar = { display_status_bar_mode: "both", display_pill_providers: "openai-api,openai" };
-  assert.deepEqual(await saved(bar, tree => {
-    assert.equal(statusProvider(tree, "openaiapi").props.checked, true);
-    statusProvider(tree, "claude").props.onChange({ target: { checked: true } });
-  }), { ...bar, display_pill_providers: "openai-api,openai,claude" });
-  assert.deepEqual(await saved(bar, tree => statusProvider(tree, "codex").props.onChange({ target: { checked: false } })), { ...bar, display_pill_providers: "openai-api" });
-});
-
-test("Settings tells current limits with earlier details from earlier usage", async () => {
-  for (const quota_current of [true, false]) {
-    const app = mount("plugin-settings");
-    const tree = await loadSettings(app, { ...snapshot, providers: [{ provider: "codex", source: "omp", windows: [], quota_current }], unavailable: [{ provider: "codex", message: "CodexBar could not refresh this provider" }] });
-    const section = text(nodes(tree, n => n.props["data-provider-settings"] === "codex")[0]);
-    assert.equal(/Partly refreshed/.test(section), quota_current);
-    assert.equal(/Showing earlier usage/.test(section), !quota_current);
-    app.unmount();
-  }
-});
-
-test("Settings lists an omp extension whose id is a JavaScript object property", async () => {
-  for (const id of ["constructor", "__proto__", "toString"]) {
-    const app = mount("plugin-settings");
-    const tree = await loadSettings(app, { ...snapshot, providers: [{ provider: id, windows: [] }, { provider: "codex", windows: [] }] });
-    assert.equal(nodes(tree, n => n.props["data-provider-settings"] === id).length, 1);
-    app.unmount();
-  }
-});
-
-test("the omp section shows what omp supplied or why it failed", async () => {
-  for (const [omp_usage, expected] of [
-    [{ installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" }, /Connected.*Supplies Codex.*v19\.8\.11/s],
-    [{ installed: false, stage: "fetch", source: "path", error: "exit status 1", hint: "Run `omp usage`" }, /Unavailable.*exit status 1.*Run `omp usage`/s],
-  ]) {
-    const app = mount("plugin-settings"); app.render();
-    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [] });
-    app.requests.find(r => r.url === "config").resolve({ config: { omp_usage_enabled: "on" } });
-    app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, omp_usage, providers: [{ provider: "codex", source: "omp", windows: [] }] }); await flush();
-    const section = nodes(app.render(), n => n.props["data-provider-settings"] === "omp")[0];
-    assert.match(text(section), expected);
-    app.unmount();
-  }
-});
-
 test("a failed CLI update clears an interrupted usage check and allows retry", async () => {
   const app = mount("plugin-settings");
   await loadSettings(app, { ...snapshot, codexbar: { installed: true, source: "download" } });
@@ -576,7 +311,7 @@ test("a failed CLI update clears an interrupted usage check and allows retry", a
   const tree = app.render();
   assert.equal(nodes(tree, n => n.type === "button" && text(n) === "Refresh usage")[0].props.disabled, false);
   pendingUsage.resolve({ providers: [] }); await flush();
-  assert.equal(nodes(app.render(), n => n.props["data-provider-settings"]).length, 3, "both providers and omp");
+  assert.equal(nodes(app.render(), n => n.props["data-provider-settings"]).length, 2);
   app.unmount();
 });
 
@@ -587,7 +322,7 @@ test("settings groups only discovered providers, keeping a signed-out installed 
     unavailable: [{ provider: "copilot", message: "Sign in to Copilot" }, { provider: "augment", message: "Not installed" }],
   }, { cursor_cookie_header: "********" });
   const sections = nodes(tree, n => n.props["data-provider-settings"]);
-  assert.deepEqual(sections.map(n => n.props["data-provider-settings"]), ["claude", "codex", "cursor", "copilot", "omp"]);
+  assert.deepEqual(sections.map(n => n.props["data-provider-settings"]), ["claude", "codex", "cursor", "copilot"]);
   assert.equal(nodes(tree, n => n.type === "function").length, 0);
   assert.ok(settingsInput(sections.find(n => n.props["data-provider-settings"] === "cursor"), "cursor_cookie_header"));
   assert.equal(settingsInput(sections.find(n => n.props["data-provider-settings"] === "cursor"), "cursor_agent_keychain").props.value, "off");
@@ -756,6 +491,73 @@ test("saved secrets can be replaced or cleared explicitly and are masked after s
   assert.equal(config.cursor_cookie_header, undefined);
   assert.equal(config.augment_api_token, "********");
   app.unmount();
+});
+
+test("Providers shown filters providers together with each section's Show usage switch", async () => {
+  const app = mount("plugin-settings");
+  const config = { disabled_providers: "cursor", codexbar_providers: "claude,cursor", unrelated: "keep" };
+  const report = { ...snapshot, detected_providers: ["claude", "codex", "cursor"].map(provider => ({ provider, via: "cli" })) };
+  let tree = await loadSettings(app, report, config);
+  const picker = () => settingsInput(tree, "shown_providers");
+  const summary = () => text(nodes(picker(), n => n.type === "summary"));
+  const box = id => nodes(picker(), n => n.props.value === id)[0];
+  const toggle = (id, checked) => { box(id).props.onChange({ target: { checked } }); tree = app.render(); };
+  assert.equal(summary(), "Claude");
+  assert.deepEqual(["claude", "codex", "cursor"].map(id => box(id).props.checked), [true, false, false]);
+
+  toggle("claude", false);
+  assert.equal(summary(), "None", "clearing every provider is a valid choice");
+  const section = nodes(tree, n => n.props["data-provider-settings"] === "claude")[0];
+  assert.equal(nodes(section, n => n.props.type === "checkbox")[0].props.checked, false, "the section switch follows");
+  toggle("codex", true);
+  toggle("cursor", true);
+  assert.equal(summary(), "Codex / OpenAI, Cursor");
+
+  saveSettings(tree).props.onClick();
+  app.requests.at(-1).resolve({ config }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config,
+    { disabled_providers: "claude", codexbar_providers: "claude,cursor,codex", unrelated: "keep" });
+  app.unmount();
+});
+
+test("omp is switched on and off like any provider, by its own setting", async () => {
+  const report = { ...snapshot, detected_providers: ["claude", "omp"].map(provider => ({ provider, via: "cli" })) };
+  const section = tree => nodes(tree, n => n.props["data-provider-settings"] === "omp")[0];
+  const box = tree => nodes(section(tree), n => n.props.type === "checkbox")[0];
+  const pick = (tree, id) => nodes(settingsInput(tree, "shown_providers"), n => n.props.value === id)[0];
+  for (const [config, from, saved] of [
+    [{ codexbar_providers: "claude" }, false, { codexbar_providers: "claude", omp_usage_enabled: "on" }],
+    [{ disabled_providers: "omp", omp_usage_enabled: "on" }, false, { omp_usage_enabled: "on" }],
+    [{ codexbar_providers: "claude", omp_usage_enabled: "on" }, true, { codexbar_providers: "claude", omp_usage_enabled: "off" }],
+  ]) for (const control of [box, tree => pick(tree, "omp")]) {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, report, config);
+    assert.equal(box(tree).props.checked, from);
+    assert.equal(pick(tree, "omp").props.checked, from);
+    assert.equal(nodes(section(tree), n => n.props.id === "provider-setting-omp_usage_command").length, 1);
+    control(tree).props.onChange({ target: { checked: !from } });
+    tree = app.render();
+    assert.equal(box(tree).props.checked, !from);
+    saveSettings(tree).props.onClick();
+    app.requests.at(-1).resolve({ config }); await flush();
+    assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, saved);
+    app.unmount();
+  }
+});
+
+test("the omp section shows its usage or why there is none", async () => {
+  const omp = { provider: "omp", source: "omp", accounts: ["Claude · a@example.com"], windows: [{ account: 1, label: "Claude weekly", account_label: "weekly", utilization_pct: 41 }] };
+  const failure = { provider: "omp", message: "exit status 1" };
+  for (const [data, expected] of [
+    [{ providers: [omp] }, /Connected.*41% used.*Claude · a@example\.com.*omp CLI/s],
+    [{ providers: [], unavailable: [failure] }, /Unavailable.*Run omp usage.*exit status 1/s],
+    [{ providers: [omp], unavailable: [failure] }, /Refresh failed.*41% used/s],
+  ]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, { ...snapshot, detected_providers: [{ provider: "omp", via: "cli" }], ...data }, { omp_usage_enabled: "on" });
+    assert.match(text(nodes(tree, n => n.props["data-provider-settings"] === "omp")[0]), expected);
+    app.unmount();
+  }
 });
 
 test("settings edits survive rescanning and do not accept invalid numeric values", async () => {

@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,8 +33,7 @@ func (p *plugin) discoveryWebhook(ctx context.Context, method string) *pluginsdk
 	report := struct {
 		DetectedProviders []detectedProvider `json:"detected_providers"`
 		ScannedAt         string             `json:"scanned_at"`
-		Names             map[string]string  `json:"provider_names"`
-	}{p.discoverProviders(p.config(ctx), snapshot), p.now().UTC().Format(time.RFC3339), providerNames()}
+	}{p.discoverProviders(p.config(ctx), snapshot), p.now().UTC().Format(time.RFC3339)}
 	return jsonResponse(http.StatusOK, marshalOr(report, `{"error":"Cannot scan providers."}`))
 }
 
@@ -114,6 +112,7 @@ func (s providerScanner) scan(cfg map[string]any) []detectedProvider {
 		{"opencodego", []string{"opencode"}, []string{filepath.Join(configHome, "opencode", "opencode.json"), filepath.Join(s.home, ".local", "share", "opencode", "auth.json")}},
 		{"amp", []string{"amp", "amp-acp"}, []string{filepath.Join(configHome, "amp", "settings.json")}},
 		{"augment", []string{"auggie"}, nil},
+		{providerOmp, []string{"omp"}, []string{filepath.Join(s.home, ".omp", "agent")}},
 	}
 	found := map[string]string{}
 	for _, rule := range rules {
@@ -141,6 +140,9 @@ func (s providerScanner) scan(cfg map[string]any) []detectedProvider {
 	}
 	if trimmedString(cfg[configKeyAugmentToken]) != "" || trimmedString(cfg[configKeyAugmentEmail]) != "" {
 		found["augment"] = "configuration"
+	}
+	if found[providerOmp] == "" && (cfg[configKeyOmpEnabled] == "on" || trimmedString(cfg[configKeyOmpCommand]) != "") {
+		found[providerOmp] = "configuration"
 	}
 	return sortedDetectedProviders(found)
 }
@@ -217,17 +219,10 @@ func sortedDetectedProviders(found map[string]string) []detectedProvider {
 		if alias := providerAliases[id]; alias != "" {
 			id = alias
 		}
-		providers = append(providers, detectedProvider{Provider: codexbarOutputID(id), Via: via})
+		providers = append(providers, detectedProvider{Provider: id, Via: via})
 	}
-	sort.Slice(providers, func(i, j int) bool {
-		a, b := providers[i], providers[j]
-		if a.Provider != b.Provider {
-			return a.Provider < b.Provider
-		}
-		// Of two spellings, a real detection says more than a setting.
-		return a.Via != "configuration" && b.Via == "configuration" || (a.Via == "configuration") == (b.Via == "configuration") && a.Via < b.Via
-	})
-	return slices.CompactFunc(providers, func(a, b detectedProvider) bool { return a.Provider == b.Provider })
+	sort.Slice(providers, func(i, j int) bool { return providers[i].Provider < providers[j].Provider })
+	return providers
 }
 
 func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersReport) []detectedProvider {
@@ -243,36 +238,24 @@ func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersRepor
 			found[provider.Provider] = provider.Via
 		}
 	}
-	for _, id := range report.usageProviders() {
-		if found[id] == "" {
-			found[id] = "usage"
+	for _, provider := range report.Providers {
+		if found[provider.Provider] == "" {
+			found[provider.Provider] = "usage"
 		}
 	}
 	return sortedDetectedProviders(found)
-}
-
-// usageProviders lists the providers with usage, and those that only omp has a
-// login for, whether or not something else also detects them.
-func (r *AllProvidersReport) usageProviders() []string {
-	ids := slices.Clone(r.ompDetected)
-	for _, provider := range r.Providers {
-		ids = append(ids, provider.Provider)
-	}
-	slices.Sort(ids)
-	return slices.Compact(ids)
 }
 
 func providerDisabled(cfg map[string]any, id string) bool {
 	if id == "" {
 		return false
 	}
-	id = codexbarOutputID(id)
 	for _, value := range strings.Split(trimmedString(cfg[configKeyDisabledProviders]), ",") {
 		value = strings.ToLower(strings.TrimSpace(value))
 		if alias := providerAliases[value]; alias != "" {
 			value = alias
 		}
-		if codexbarOutputID(value) == id {
+		if value == id {
 			return true
 		}
 	}

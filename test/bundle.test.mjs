@@ -26,7 +26,6 @@ function statusMeterHelpers(now) {
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
       " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
-      " statusMeterTitle: statusMeterTitle," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
       " tabStrip: typeof tabStrip === 'function' ? tabStrip : null," +
@@ -34,8 +33,7 @@ function statusMeterHelpers(now) {
       " saveTopBarProviderPreference: typeof saveTopBarProviderPreference === 'function' ? saveTopBarProviderPreference : null," +
       " topBarSelectedProvider: typeof topBarSelectedProvider === 'function' ? topBarSelectedProvider : null," +
       " codexbarRow: typeof codexbarRow === 'function' ? codexbarRow : null," +
-      " installProblem: installProblem," +
-      " ompRow: ompRow," +
+      " codexbarProblem: typeof codexbarProblem === 'function' ? codexbarProblem : null," +
       " translations: TRANSLATIONS" +
       " };",
     sandbox,
@@ -700,14 +698,9 @@ test("provider preference persists and falls back to the first available subscri
   assert.equal(readTopBarProviderPreference(localStorage), "");
   saveTopBarProviderPreference("grok", localStorage);
   assert.equal(readTopBarProviderPreference(localStorage), "grok");
-  const data = { providers, provider_names: { supergrok: "grok", gone: "amp" } };
-  for (const [saved, shown] of [["grok", "grok"], ["missing", "claude"], ["", "claude"], ["supergrok", "grok"], ["claude", "claude"], ["gone", "claude"], ["constructor", "claude"]]) {
-    assert.equal(topBarSelectedProvider(data, saved).provider, shown, saved);
-  }
-  assert.equal(topBarSelectedProvider({ providers }, "grok").provider, "grok");
-  const openCodes = { providers: [{ provider: "opencode" }, { provider: "opencodego" }], provider_names: { opencode: "opencodego" } };
-  assert.equal(topBarSelectedProvider(openCodes, "opencode").provider, "opencodego", "as before, also when CodexBar's sweep has both");
-  assert.equal(topBarSelectedProvider(null, "grok"), null);
+  assert.equal(topBarSelectedProvider(providers, "grok").provider, "grok");
+  assert.equal(topBarSelectedProvider(providers, "missing").provider, "claude");
+  assert.equal(topBarSelectedProvider(providers, "").provider, "claude");
 });
 
 test("status display defaults to the user-selected subscription", () => {
@@ -786,90 +779,43 @@ test("settings status card separates a broken binary from a missing one", () => 
   assert.doesNotMatch(workingText, /missing|not working/);
 });
 
-test("hover panel repeats a failed source's reason", () => {
-  const { installProblem } = statusMeterHelpers();
+test("hover panel repeats the codexbar failure reason", () => {
+  const { codexbarProblem } = statusMeterHelpers();
 
-  assert.equal(installProblem({ installed: true, version: "0.45.2" }), "");
-  assert.equal(installProblem(null), "");
-  assert.equal(installProblem({ installed: false, error: "raw", hint: "do this" }), "do this");
-  assert.equal(installProblem({ installed: false, error: "raw" }), "raw", "falls back to the raw error");
+  assert.equal(codexbarProblem({ installed: true, version: "0.45.2" }), "");
+  assert.equal(codexbarProblem(null), "");
+  assert.equal(codexbarProblem({ installed: false, error: "raw", hint: "do this" }), "do this");
+  assert.equal(codexbarProblem({ installed: false, error: "raw" }), "raw", "falls back to the raw error");
 });
 
-test("omp status row appears only while the source is on and names what it supplied", () => {
-  const { ompRow } = statusMeterHelpers();
-
-  assert.equal(ompRow(element, { providers: [] }), null);
-  const working = renderedText(ompRow(element, {
-    omp_usage: { installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" },
-    providers: [{ provider: "claude", source: "omp" }, { provider: "cursor", source: "web" }],
-  }));
-  assert.match(working, /v19\.8\.11 · source: PATH/);
-  assert.match(working, /providers: Claude/);
-  assert.doesNotMatch(working, /Cursor/);
-  assert.match(renderedText(ompRow(element, { omp_usage: { installed: true }, providers: [{ provider: "cursor", source: "web" }] })),
-    /supplies none of the providers shown/);
-  const failed = renderedText(ompRow(element, {
-    omp_usage: { installed: false, stage: "fetch", source: "path", error: "exit status 1", hint: "Run `omp usage`" },
-  }));
-  assert.match(failed, /not working/);
-  assert.match(failed, /exit status 1/);
-  assert.match(failed, /Run `omp usage`/);
-});
-
-test("several accounts share a provider panel under their own names", () => {
-  const { providerPanel, statusMeterDetail, statusMeterTitle, statusMeterDrawerRow } = statusMeterHelpers();
-  const windows = [
-    { account: 1, label: "5-hour", utilization_pct: 90, pace: { summary: "40% in deficit | Expected 50% used" } },
-    { account: 1, label: "weekly", utilization_pct: 20 },
-    { account: 2, label: "5-hour", utilization_pct: 10 },
-  ];
-  const headings = (usage) => everyElement(providerPanel({ jsx: element, ui: { Button: "button" } }, usage, 75, 90),
-    (node) => node.props && node.props["data-usage-account"]).map(renderedText).map((s) => s.trim());
-
-  assert.deepEqual(headings({ provider: "claude", windows, accounts: ["a@example.com", ""] }), ["a@example.com", "Account 2"]);
-  assert.deepEqual(headings({ provider: "cursor", windows }), ["Account 1", "Account 2"]);
-  assert.deepEqual(headings({ provider: "claude", windows: [{ label: "5-hour", utilization_pct: 1 }] }), []);
-  const soon = new Date(Date.now() + 90 * 60e3).toISOString();
-  const special = providerPanel({ jsx: element, ui: { Button: "button" } }, { provider: "kiro", windows: [
-    { label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
-    { label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" },
-  ] }, 75, 90);
+test("the omp card groups each account's limits under its name", () => {
+  const { providerPanel, statusMeterDetail, statusMeterDrawerRow } = statusMeterHelpers();
   const host = { jsx: element, ui: { Button: "button" } };
-  const partial = { provider: "codex", source: "omp", windows: windows.slice(0, 1), detail_warning: "omp could not read 1 of 2 accounts." };
-  const failure = [{ provider: "codex", message: "failed" }];
-  for (const [usage, unavailable, incomplete] of [[partial, failure, true], [partial, [], false], [{ ...partial, source: "oauth" }, failure, false]]) {
-    for (const rendered of [
-      providerPanel(host, usage, 75, 90, null, null, null, null, false, unavailable),
-      statusMeterDrawerRow(host, usage, 75, 90, null, unavailable),
-    ].map(renderedText)) {
-      assert.match(rendered, /omp could not read 1 of 2 accounts\./);
-      assert.equal(/last refresh was incomplete/.test(rendered), incomplete);
-    }
-  }
-  const split = [{ account: 1, label: "Auto Usage", utilization_pct: 90, scoped: true }, { account: 1, label: "API Usage", utilization_pct: 30, scoped: true }];
-  const peak = (windows) => statusMeterDetail({ provider: "cursor", windows }, true).pct;
-  assert.equal(peak(split), 90);
-  assert.equal(peak([...split, { account: 2, label: "Total Usage", utilization_pct: 10 }]), 90, "another account does not lower the headline");
-  assert.equal(peak([...split, { account: 1, label: "Total Usage", utilization_pct: 10 }]), 10, "scoped windows yield to the same account's total");
-  const spent = { provider: "venice", windows: [{ label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" }] };
-  const detail = statusMeterDetail(spent, true);
-  assert.equal(detail.window, null);
-  assert.equal(detail.compactText, undefined, "no percentage is made up");
-  assert.equal(detail.verdict, "Limit reached");
-  assert.equal(statusMeterTitle(spent, detail), "Venice · Limit reached");
-  const drawer = renderedText(statusMeterDrawerRow({ jsx: element }, spent, 75, 90));
-  assert.match(drawer, /Limit reached/);
-  assert.doesNotMatch(drawer, /unavailable/);
-  assert.match(renderedText(special), /expires in 1h/);
-  assert.match(renderedText(special), /USD balanceLimit reached/);
-  assert.equal(everyElement(special, (node) => node.props && node.props.role === "meter").length, 1, "an unknown percentage has no meter");
   const now = new Date().toISOString(), earlier = new Date(Date.now() - 2 * 3600e3).toISOString();
-  assert.deepEqual(headings({ provider: "claude", fetched_at: now, accounts: ["a", "b"], windows: [
-    { account: 1, fetched_at: now, label: "5-hour", utilization_pct: 1 },
-    { account: 2, fetched_at: earlier, label: "5-hour", utilization_pct: 1 },
-  ] }), ["a", "b · updated 2h ago"]);
-  const text = renderedText(providerPanel({ jsx: element, ui: { Button: "button" } }, { provider: "claude", windows }, 75, 90));
-  assert.match(text, /40% in deficit/, "a window's own pace is shown for every provider");
+  const soon = new Date(Date.now() + 90 * 60e3).toISOString();
+  const usage = { provider: "omp", source: "omp", fetched_at: now, accounts: ["Claude · a@example.com", "Kiro"], detail_warning: "omp could not read 1 of 3 accounts.", windows: [
+    { account: 1, fetched_at: now, label: "Claude 5-hour", account_label: "5-hour", utilization_pct: 90, pace: { summary: "40% in deficit" } },
+    { account: 1, fetched_at: now, label: "Claude Opus", account_label: "Opus", utilization_pct: 99, scoped: true },
+    { account: 2, fetched_at: earlier, label: "Kiro Bonus", account_label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
+    { account: 3, fetched_at: now, label: "Account limit", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" },
+  ] };
+  const accounts = tree => everyElement(tree, node => node.props && node.props["data-usage-account"]).map(renderedText);
+  for (const tree of [providerPanel(host, usage, 75, 90), statusMeterDrawerRow(host, usage, 75, 90)]) {
+    assert.equal(accounts(tree).length, 3);
+    assert.match(accounts(tree)[0], /^\s*Claude · a@example\.com\s*5-hour.*Opus/s, "all of an account's limits are below its name");
+    assert.match(accounts(tree)[1], /^\s*Kiro · updated 2h ago\s*Bonus/);
+    assert.match(accounts(tree)[2], /^\s*Account 3\s*Account limit/);
+    const text = renderedText(tree);
+    assert.match(text, /40% in deficit/);
+    assert.match(text, /expires in 1h/);
+    assert.match(text, /Account limitLimit reached/);
+    assert.equal(everyElement(tree, node => node.props && node.props.role === "meter").length >= 3, true);
+  }
+  assert.match(renderedText(providerPanel(host, usage, 75, 90)), /could not read 1 of 3 accounts/);
+  assert.equal(everyElement(providerPanel(host, usage, 75, 90), node => node.props && node.props.role === "meter").length, 3, "an unknown percentage has no meter");
+  const detail = statusMeterDetail(usage, true);
+  assert.equal(detail.pct, 90, "an extra limit does not set the headline of an account that has others");
+  assert.equal(detail.label, "Claude 5-hour", "the headline names the provider");
 });
 
 test("repeated initialize/destroy removes shared styles without duplicating them", () => {

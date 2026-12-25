@@ -33,21 +33,21 @@ type UtilizationWindow struct {
 	// Keep Codex pace with its window: omitted primary/secondary slots are
 	// removed from Windows, so array indices cannot identify their pace sides.
 	Pace *Pace `json:"pace,omitempty"`
-	// Account is the 1-based account this window belongs to when a provider
-	// reports several accounts, else 0.
+	// Account is the 1-based omp account this window belongs to, else 0.
 	Account int `json:"account,omitempty"`
 	// FetchedAt is when this account's windows were read, which can be earlier
 	// than the card. Set only alongside Account.
 	FetchedAt time.Time `json:"fetched_at,omitzero"`
+	// AccountLabel is the window's own name, for display below its account's.
+	// Only the authenticated providers webhook sets it, from accountLabel.
+	AccountLabel string `json:"account_label,omitempty"`
+	accountLabel string
 	// partOnly marks a window that does not stop the whole account, such as one
 	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool
 	// alternative marks windows that stand in for each other: the account stops
 	// only when all of them are spent.
 	alternative bool
-	// privateLabel is the source's own name for a window whose Label had to be
-	// neutral. Published only by the authenticated providers webhook.
-	privateLabel string
 	// limitReached is the source's own verdict. It wins over UtilizationPct.
 	limitReached *bool
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
@@ -105,25 +105,17 @@ type ProviderUsage struct {
 	DailyUsage    *DailyUsage   `json:"daily_usage,omitempty"`
 	ExtraUsage    *UsageSpend   `json:"extra_usage,omitempty"`
 	DetailWarning string        `json:"detail_warning,omitempty"`
-	// QuotaCurrent marks a card whose windows are new although the provider also
-	// has a failure: only the details from CodexBar are from an earlier refresh.
-	QuotaCurrent   bool            `json:"quota_current,omitempty"`
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
 	// Published only by the authenticated providers webhook.
 	codexCreditBalance *float64
-	// Private account identity for verifying Cursor details, matching cached
-	// Antigravity usage, and combining codexbar details with omp usage.
-	accountID           string
-	accountEmail        string
-	accountOrganization string
-	// The omp accounts behind these windows, in Account order. accountNames is
-	// set for several accounts, and published only by the authenticated
-	// providers webhook.
-	accounts     []ompAccount
+	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
+	accountID    string
+	accountEmail string
+	// The omp accounts behind the windows, in Account order. Published only by
+	// the authenticated providers webhook.
 	accountNames []string
-	privatePlan  string // like privateLabel
-	// Known accounts this card has no windows for, and those that could not be
-	// read this time.
+	// Accounts that may have quota left beyond what the windows say, and those
+	// that could not be read.
 	accountsHidden, accountsUnread int
 }
 
@@ -159,8 +151,6 @@ type cbEntry struct {
 	Error    *cbError        `json:"error"`
 	Credits  json.RawMessage `json:"credits"`
 	Cost     json.RawMessage `json:"cost"`
-	// requested is the name CodexBar was asked for, unless it was "all".
-	requested string
 }
 
 type cbError struct {
@@ -194,7 +184,6 @@ type cbUsage struct {
 	ResetCredits              json.RawMessage `json:"codexResetCredits"`
 	ProviderCost              json.RawMessage `json:"providerCost"`
 	AccountEmail              string          `json:"accountEmail"`
-	AccountOrganization       string          `json:"accountOrganization"`
 	Details                   json.RawMessage `json:"details"`
 	CopilotMeteredZeroCredits bool            `json:"copilotMeteredZeroCredits"`
 }
@@ -241,8 +230,6 @@ type cbIdentity struct {
 	PlanName     string `json:"planName"`
 	AccountID    string `json:"accountID"`
 	AccountEmail string `json:"accountEmail"`
-
-	AccountOrganization string `json:"accountOrganization"`
 }
 
 type cbWindow struct {
@@ -351,14 +338,13 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 			pu.CopilotCredits = &CopilotCredits{}
 		}
 	}
-	pu.accountEmail, pu.accountOrganization = e.Usage.AccountEmail, e.Usage.AccountOrganization
-	if e.Usage.Identity != nil {
-		pu.accountID = e.Usage.Identity.AccountID
-		if e.Usage.Identity.AccountOrganization != "" {
-			pu.accountOrganization = e.Usage.Identity.AccountOrganization
-		}
-		if e.Usage.Identity.AccountEmail != "" {
-			pu.accountEmail = e.Usage.Identity.AccountEmail
+	if e.Provider == "cursor" || e.Provider == "antigravity" {
+		pu.accountEmail = e.Usage.AccountEmail
+		if e.Usage.Identity != nil {
+			pu.accountID = e.Usage.Identity.AccountID
+			if e.Usage.Identity.AccountEmail != "" {
+				pu.accountEmail = e.Usage.Identity.AccountEmail
+			}
 		}
 	}
 	if e.Provider == "cursor" {

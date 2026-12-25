@@ -154,9 +154,6 @@ the UI Refresh action when a fresh provider read is needed.
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
-- **omp usage (opt-in)**: turn on **Show usage** in the **omp** section to also read
-  the accounts signed in to the [omp](https://github.com/can1357/oh-my-pi) CLI on the machine running Kandev.
-  See [omp usage](#omp-usage).
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can
@@ -239,13 +236,10 @@ freshness, plus setup guidance and expandable diagnostics for unavailable usage.
 Each section retains its **Show usage** switch and provider controls. Cursor's
 named team picker and session cookie live inside **Cursor**. Augment's token,
 email, budget and plan unit live inside **Augment**, when detected or configured.
-Paused connections retain their section so they can be enabled again.
+Copilot requires separate CodexBar authorization, described below. Paused connections
+retain their section so they can be enabled again.
 
-To read Copilot through CodexBar, authorize CodexBar separately, as described
-below. [omp usage](#omp-usage) needs no CodexBar authorization: it reads quota
-for the accounts signed in to omp, but not CodexBar's Copilot credit details.
-
-To read Devin through CodexBar, connect it there. On macOS, sign in to Devin in a
+Devin's quota connection is managed in CodexBar. On macOS, sign in to Devin in a
 supported Chromium browser and open the organization's **Usage & Limits** page;
 CodexBar imports the browser session. CodexBar's browser import is macOS-only.
 On Linux, configure manual Devin authentication in the CodexBar configuration
@@ -291,7 +285,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
 | `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
 | `disabled_providers`        | Paused provider IDs, managed by **Providers shown** and each section's Show usage switch. Their usage stays out of every panel. |
-| `omp_usage_enabled`         | `off` (default) or `on`. Also read usage with `omp usage --json`. |
+| `omp_usage_enabled`         | `off` (default) or `on`. Show the accounts signed in to the omp CLI as their own provider. |
 | `omp_usage_command`         | Explicit omp path. Empty = `omp` on PATH. The plugin never downloads omp. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
@@ -320,56 +314,26 @@ could be resolved (download blocked, unsupported platform, checksum mismatch),
 the next step to take. The same reason also appears in the hover panel, so a
 blank pill explains itself without a trip to Settings.
 
-### omp usage
+### omp
 
-With `omp_usage_enabled` set to `on`, each refresh runs `omp usage --json`
-alongside CodexBar. It works without CodexBar, and a failure of either source
-leaves the other's readings in place.
+omp is a provider with its own card, off by default. Turn it on with **Show
+usage** in the **omp** section, which appears when omp is installed on the
+machine running Kandev. Each refresh then runs `omp usage --json`.
 
-- omp's quota windows and plan replace CodexBar's for the same provider. Details
-  only CodexBar reports, such as Codex reset credits and credit balance, stay on
-  the card unless CodexBar reports a different account from omp. If CodexBar then
-  fails, its last details stay and the provider is marked as partly refreshed.
-- When omp has several accounts for one provider, they share its card. Each
-  account's windows appear under its name, and the top bar shows the highest
-  usage among them. The MCP tool calls them "Account 1", "Account 2" and so on,
-  never by name, and reports exhausted quota only when every account is known to
-  be exhausted. It follows omp's verdict, so a fully used window that paid
-  overage keeps working is not exhausted. As with CodexBar, Codex counts as
-  exhausted when its main limit is, even if Spark has quota left.
-- When omp fails, or cannot read an account that is still signed in, that
-  account's last reading stays with its age. Signing out of omp removes it. A
-  reading that omp does return always replaces the last one.
-- omp stops mentioning Claude API keys once it has usage for a Claude
-  subscription. As with CodexBar, exhausted quota then means the subscription's.
-  A pay-as-you-go key can still work.
-- Quota from the two sources is never combined, because CodexBar rarely says
-  which login it read. If omp could not read any account, a newer CodexBar card
-  is shown instead. While an account is unread and CodexBar has quota for the
-  provider, the MCP tool does not report exhausted quota.
-- omp does not say which account an unread API key belongs to, so the last
-  reading of that key is not kept.
-- omp extensions can add providers and name their plans and limits freely. The
-  panels show those names. The MCP tool and the `overview` webhook, which needs
-  no sign-in, use neutral names such as "Limit 1 · weekly".
-- An extension whose id already means something else in the settings, such as
-  `neural` (CodexBar's other name for Neuralwatt) or `all`, is listed with a
-  prefix, as `omp-neural`. A comma in its id is written as `%2c`.
-- omp combines logins of one user. Except for named members of Codex and Claude
-  organizations, it does not say when they have separate quotas, so the MCP tool
-  does not report exhausted quota for them.
-- omp can return an old reading when a provider does not answer. After two
-  refresh intervals, and at least 10 minutes, it counts as not read.
-- Cursor keeps its own integration and selected team. omp supplies Cursor usage
-  only when that integration has none. The integration knows which login it read,
-  so its exhausted quota counts even if omp could not read the same login. A **Login source** other than Automatic
-  keeps OpenCode on the selected login, and Augment always uses its Analytics API.
-- `codexbar_providers` and **Providers shown** also apply to omp.
-
-Turn it on in the **omp** section, which is listed with the other providers. The
-section also holds the CLI path, and shows the omp version, command and the
-providers it supplied, or why it could not run. The limits themselves appear in
-each provider's own section.
+- The card lists every account signed in to omp, whichever provider it belongs
+  to, under a heading such as "Claude · you@example.com · Team". The top bar
+  shows the highest usage among them.
+- The Claude, Codex and other cards are not affected. An account signed in to
+  both omp and that provider's own CLI appears on both cards.
+- A chat session run by the omp agent uses the omp card.
+- The MCP tool and the webhooks that need no sign-in never name the accounts.
+  They say "Account 1", "Account 2" and so on, and use neutral names such as
+  "Limit 1 · weekly" for providers added by omp extensions.
+- The MCP tool reports exhausted quota for omp only when every account is known
+  to be exhausted. It follows omp's own verdict, so a fully used window that
+  paid overage keeps working is not exhausted.
+- When omp fails, its last reading stays with its age, as for other providers.
+- `codexbar_providers` selects CodexBar's providers and does not apply to omp.
 
 ### Switching OpenCode Go accounts
 
@@ -419,9 +383,8 @@ on failure. Remove separate CodexBar API key overrides. The auth.json option onl
 
 ### Copilot authorization
 
-This applies when CodexBar reads Copilot. Copilot CLI sign-in and CodexBar
-authorization are separate. An installed Copilot CLI does not prove that CodexBar
-can read usage.
+Copilot CLI sign-in and CodexBar authorization are separate. An installed Copilot
+CLI does not prove that CodexBar can read usage.
 
 If Copilot needs authorization, expand **GitHub Copilot** in the plugin settings.
 Use the command in that section. The command targets the effective CLI, including
@@ -583,8 +546,7 @@ It does not assume that the account summary or RPC accepts a team query paramete
   for the selected Cursor team, and the validation/secret-masking schema.
 - `server/` — Go backend half (`pluginsdk.Plugin`), spawned by kandev over the
   gRPC plugin contract. Runs a background poller that shells out to codexbar
-  and supplements it with Cursor's dashboard, Augment's Analytics API and,
-  when enabled, `omp usage`.
+  and supplements it with Cursor's dashboard and Augment's Analytics API.
   Usage webhooks share the cached snapshot; discovery scans local connections
   without waiting for that poll.
 - `ui/bundle.js` — hand-written, no-build ES module using the shared host React

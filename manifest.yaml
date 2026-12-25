@@ -218,13 +218,11 @@ config_schema:
       type: string
       enum: ["off", "on"]
       default: "off"
-      title: "omp usage · Source"
-      description: >-
-        Also read usage for the accounts signed in to the omp CLI. Its limits
-        replace CodexBar's for the same provider.
+      title: "omp · Show usage"
+      description: "Show the limits of every account signed in to the omp CLI, as their own provider."
     omp_usage_command:
       type: string
-      title: "omp usage · CLI path"
+      title: "omp · CLI path"
       description: "Leave empty to use the omp command on PATH."
     opencodego_login:
       type: string

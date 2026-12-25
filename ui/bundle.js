@@ -385,10 +385,6 @@ function statusMeterDetail(usage, skipExpired, translation) {
     });
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
   var used = fmtPct(pct);
-  // A spent balance can be known without a percentage.
-  var known = !selected && windows.find(function (window) {
-    return window.usage_unknown && window.detail && !(skipExpired && window.reset_at && Date.parse(window.reset_at) <= now);
-  });
   var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
   var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
@@ -397,7 +393,6 @@ function statusMeterDetail(usage, skipExpired, translation) {
     pct: pct,
     compactText: missingGemini ? lastReported : selected ? used : undefined,
     partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
-    verdict: known ? known.detail : "",
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -464,24 +459,41 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   );
 }
 
-function accountName(usage, account) {
-  return (usage.accounts || [])[account - 1] || "Account " + account;
+// ompWindows lists each omp account's limits below the account's name.
+function ompWindows(h, p, warn, high) {
+  var accounts = [];
+  (p.windows || []).forEach(function (w) {
+    var last = accounts[accounts.length - 1];
+    if (last && last[0].account === w.account) last.push(w);
+    else accounts.push([w]);
+  });
+  return accounts.map(function (windows) {
+    var account = windows[0].account, read = windows[0].fetched_at;
+    // omp can return an older reading for one account.
+    var old = Date.parse(p.fetched_at) - Date.parse(read) >= 10 * 60e3;
+    return h("div", { key: account, "data-usage-account": account, style: { display: "flex", flexDirection: "column", gap: "9px" } },
+      h("div", { style: { fontSize: "11px", fontWeight: 500, color: "var(--muted-foreground)", overflowWrap: "anywhere" } },
+        ((p.accounts || [])[account - 1] || "Account " + account) + (old ? " · updated " + relTime(read) : "")),
+      windows.map(function (w, i) {
+        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }), warn, high, paceText(w.pace)));
+      }));
+  });
+}
+
+function ompWarning(h, p) {
+  return p.provider === "omp" && p.detail_warning
+    ? h("p", { role: "note", style: { margin: 0, fontSize: "11px", lineHeight: 1.4, color: "var(--muted-foreground)" } }, p.detail_warning) : null;
 }
 
 function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
   if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p, warn, high, translation);
+  if (p.provider === "omp") return ompWindows(h, p, warn, high);
   var paceFor = [p.pace_primary, p.pace_secondary];
-  var hasAccounts = windows.some(function (w) { return w.account; });
-  if (p.provider !== "cursor" || hasAccounts) {
+  if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
-      var pace = w.pace || (p.provider !== "codex" && i < 2 ? paceFor[i] : null);
-      var startsAccount = w.account && (!i || windows[i - 1].account !== w.account);
-      var age = startsAccount && relTime(w.fetched_at);
-      return h("div", { key: i },
-        startsAccount ? h("div", { "data-usage-account": w.account, style: { fontSize: "11px", color: "var(--muted-foreground)", marginBottom: "6px", overflowWrap: "anywhere" } },
-          accountName(p, w.account) + (age && age !== relTime(p.fetched_at) ? " · updated " + age : "")) : null,
-        cleanWindow(h, w, warn, high, paceText(pace)));
+      var pace = p.provider === "codex" ? w.pace : i < 2 ? paceFor[i] : null;
+      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace)));
     });
   }
   // Missing plan-specific metrics are distinct from a reported 0% usage.
@@ -672,11 +684,12 @@ function saveTopBarProviderPreference(provider, storage) {
 // topBarSelectedProvider resolves the client preference against the latest
 // overview without overwriting it. This lets a temporarily absent saved
 // provider return on a later refresh, while a panel always has a useful tab.
-function topBarSelectedProvider(data, saved) {
-  var list = (data && data.providers) || [];
-  // An earlier version can have saved another name, such as `opencode`.
-  var names = Object.assign(Object.create(null), data && data.provider_names);
-  return providerByName(list, names[saved] || saved) || list[0] || null;
+function topBarSelectedProvider(providers, saved) {
+  var list = providers || [];
+  // Legacy alias: the saved id was `opencode` before the Go-CLI provider
+  // (opencodego) replaced it; keep honoring the stored selection.
+  if (saved === "opencode") saved = "opencodego";
+  return providerByName(list, saved) || list[0] || null;
 }
 
 var providerPreferenceListeners = new Set();
@@ -909,19 +922,7 @@ function openCodePicker(host, data, disabled, inPanel) {
     h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
 }
 
-// usageNotice says when a card is not completely up to date. Cursor shows its
-// own warning beside its details.
-function usageNotice(usage, unavailable) {
-  if (usage.provider === "cursor") return "";
-  var failed = usage.source === "omp" && (unavailable || []).some(function (failure) { return failure.provider === usage.provider; });
-  return [usage.detail_warning, failed ? "The last refresh was incomplete. Some details may be out of date." : ""].filter(Boolean).join(" ");
-}
-
-function usageNoticeText(h, notice) {
-  return notice ? h("p", { role: "note", style: { margin: 0, fontSize: "11px", lineHeight: 1.4, color: "var(--muted-foreground)" } }, notice) : null;
-}
-
-function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading, unavailable) {
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
   var h = host.jsx;
   var windows = p.windows || [];
   var creditBalance = codexCreditBalanceRow(h, p, translation);
@@ -964,7 +965,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
         )
       : null,
     p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
-    usageNoticeText(h, usageNotice(p, unavailable)),
+    ompWarning(h, p),
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
@@ -1020,7 +1021,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       if (showPercentage) {
         var detail = statusMeterDetail(p, true, translation);
         text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
-        label += " · " + (detail.partialDescription || (detail.window ? detail.used : detail.verdict || "Usage unavailable"));
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
       }
       return h(
         "button",
@@ -1055,10 +1056,10 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
 }
 
 // ---- the panel body (tabs + selected provider) ----------------------------
-// installProblem condenses a failed usage source into one explanatory line for
-// the hover panel: the backend's hint when it produced one (it names the fix),
-// else the raw error. "" when the source is fine.
-function installProblem(st) {
+// codexbarProblem condenses a failed codexbar install into one explanatory line
+// for the hover panel: the backend's hint when it produced one (it names the
+// fix), else the raw error. "" when codexbar is fine.
+function codexbarProblem(st) {
   if (!st || st.installed !== false) return "";
   return st.hint || st.error || "";
 }
@@ -1082,12 +1083,9 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     providers = providers.concat([{ provider: "opencodego", detail: d.opencode_accounts.pending ? "Checking quota…" : "Quota unavailable. Refresh to retry." }]);
   }
   if (!providers.length) {
-    var broken = [["codexbar", d.codexbar], ["omp usage", d.omp_usage]].find(function (source) {
-      return source[1] && source[1].installed === false;
-    });
-    var problem = broken && installProblem(broken[1]);
+    var broken = d.codexbar && d.codexbar.installed === false;
     var msg = broken
-      ? broken[0] + " isn't available — see Settings → Plugins → Provider Usage."
+      ? "codexbar isn't available — see Settings → Plugins → Provider Usage."
       : "No provider usage yet. Sign in to an agent CLI (Claude, Codex, …) on this machine.";
     return wrap(
       h(
@@ -1096,24 +1094,24 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
         h("div", { style: { fontSize: "12px", opacity: 0.75, lineHeight: 1.4 } }, msg),
         // The same reason the Settings card shows, so a hover explains itself
         // without a trip to Settings.
-        problem
+        broken && codexbarProblem(d.codexbar)
           ? h(
               "div",
               { style: { fontSize: "11px", opacity: 0.6, lineHeight: 1.4 } },
-              problem,
+              codexbarProblem(d.codexbar),
             )
           : null,
       ),
     );
   }
 
-  var p = topBarSelectedProvider({ providers: providers, provider_names: d.provider_names }, savedProvider);
+  var p = topBarSelectedProvider(providers, savedProvider);
   return wrap(
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
       providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, d.unavailable),
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading),
     ),
   );
 }
@@ -1223,7 +1221,7 @@ function makeTopBarStatus(host) {
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
 
     var d = state.data;
-    var selected = topBarSelectedProvider(d, selectedProvider);
+    var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
     var detail = statusMeterDetail(selected, true, translation);
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
     var actionText = detail.compactText;
@@ -1231,7 +1229,7 @@ function makeTopBarStatus(host) {
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    var actionDescription = detail.partialDescription || actionText || detail.verdict;
+    var actionDescription = detail.partialDescription || actionText;
     if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
@@ -1312,7 +1310,7 @@ function providerByName(providers, name) {
 function statusMeterProviders(data, savedProvider) {
   var ids = (data && data.status_bar_providers) || [];
   var providers = (data && data.providers) || [];
-  var selected = topBarSelectedProvider(data, savedProvider);
+  var selected = topBarSelectedProvider(providers, savedProvider);
   if (!ids.length) return selected ? [selected] : [];
   if (ids.indexOf("all") >= 0) return providers;
   var out = [];
@@ -1331,7 +1329,6 @@ function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
   if (detail.partialDescription) bits.push(detail.partialDescription);
-  if (detail.verdict) bits.push(detail.verdict);
   if (detail.window) {
     bits.push(detail.label + " · " + detail.used);
     bits.push(detail.remaining);
@@ -1454,7 +1451,7 @@ function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   );
 }
 
-function statusMeterDrawerRow(host, usage, warn, high, translation, unavailable) {
+function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var h = host.jsx;
   var detail = statusMeterDetail(usage, false, translation);
   var title = statusMeterTitle(usage, detail);
@@ -1462,7 +1459,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation, unavailable)
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
   var usageText = detail.window ? detail.used + " · " + detail.remaining
-    : hasCreditUsage ? "AI credit usage" : usage.detail || detail.verdict || "Usage unavailable";
+    : hasCreditUsage ? "AI credit usage" : usage.detail || "Usage unavailable";
   return h(
     "div",
     {
@@ -1490,14 +1487,13 @@ function statusMeterDrawerRow(host, usage, warn, high, translation, unavailable)
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
-      quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
+      quotaGroups || usage.provider === "cursor" || usage.provider === "omp" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
-      detail.window && paceText(detail.window.pace)
+      usage.provider === "codex" && detail.window && paceText(detail.window.pace)
         ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, paceText(detail.window.pace)) : null,
       resetCreditsPanel(h, usage),
       copilotCreditsPanel(h, usage, warn, high),
       cursorExtrasPanel(h, usage, translation),
-      usageNoticeText(h, usageNotice(usage, unavailable)),
     ),
   );
 }
@@ -1511,7 +1507,7 @@ function statusMeterDrawer(host, data, savedProvider, translation) {
     { className: "flex w-full min-w-0 flex-col", "aria-label": "Provider usage" },
     h("div", { className: "pb-1 text-xs font-medium text-muted-foreground" }, "Provider usage"),
     providers.map(function (usage) {
-      return statusMeterDrawerRow(host, usage, data.warn_threshold, data.high_threshold, translation, data.unavailable);
+      return statusMeterDrawerRow(host, usage, data.warn_threshold, data.high_threshold, translation);
     }),
   );
 }
@@ -1782,34 +1778,6 @@ function codexbarRow(h, st) {
   });
 }
 
-function ompSupplied(providers) {
-  return (providers || []).filter(function (p) { return p.source === "omp"; }).map(function (p) { return providerLabel(p.provider); });
-}
-
-// ompRow: the omp source's health and which providers it supplied. The backend
-// omits the status while the source is off, and so does this row.
-function ompRow(h, d) {
-  var st = d.omp_usage;
-  if (!st) return null;
-  if (!st.installed) {
-    return statusRow(h, {
-      ok: false,
-      title: "omp usage",
-      detail: [sourceText(st) + (st.command ? " · " + st.command : ""), st.error],
-      hint: st.hint,
-      badge: st.stage === "resolve" ? "missing" : "not working",
-    });
-  }
-  var supplied = ompSupplied(d.providers);
-  return statusRow(h, {
-    ok: true,
-    title: "omp usage",
-    detail: [(st.version ? "v" + st.version + " · " : "") + sourceText(st), st.command,
-      supplied.length ? "providers: " + supplied.join(", ") : "supplies none of the providers shown"],
-    badge: "working",
-  });
-}
-
 // refreshGlyph: a circular-arrows icon for the header re-check affordance.
 function refreshGlyph(h) {
   return h(
@@ -2018,45 +1986,27 @@ var SETTINGS_FIELDS = {
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
   display_threshold_high: { label: "High usage at (%)", type: "number", min: 0, max: 100, default: 90 },
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
-  omp_usage_enabled: { label: "omp usage", default: "off" },
+  omp_usage_enabled: { label: "Show usage", default: "off" },
   omp_usage_command: { label: "omp CLI path", hint: "Leave empty to use the omp command on PATH." },
 };
 var PROVIDER_SETTING_FIELDS = {
+  omp: ["omp_usage_command"],
   opencodego: ["opencodego_login"],
   copilot: ["copilot_monthly_credits"],
   cursor: ["cursor_cookie_header", "cursor_desktop_keychain", "cursor_agent_keychain"],
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
 };
 
-// What saved provider names mean on the Kandev machine. The server sends this,
-// because CodexBar accepts several names, and others on Windows.
-var settingsNames = Object.create(null);
-// CodexBar's CLI does not accept these ids from its own output.
-var CODEXBAR_CLI_NAMES = { abacus: "abacus-ai", alibabatokenplan: "alibaba-token-plan" };
-// An omp extension can use any id, such as "constructor".
-[PROVIDER_LABELS, PROVIDER_ICON, PROVIDER_SVG, PROVIDER_SETTING_FIELDS, CODEXBAR_CLI_NAMES].forEach(function (map) { Object.setPrototypeOf(map, null); });
-
-function settingsTokens(value) {
-  return String(value || "").split(",").map(function (name) { return name.trim(); }).filter(Boolean);
-}
-
-function settingsID(name) {
-  name = name.toLowerCase();
-  return settingsNames[name] || name;
-}
-
-function settingsList(value) { return settingsTokens(value).map(settingsID); }
-
-// "both" is CodexBar's selector for Codex and Claude.
-function settingsAllowed(config) {
-  return settingsList(String(config.codexbar_providers || "").replace(/(^|,)\s*both\s*(?=,|$)/i, "$1codex,claude"))
-    .filter(function (id, i, list) { return list.indexOf(id) === i; });
+function settingsList(value) {
+  return String(value || "").toLowerCase().split(",").map(function (id) { return id.trim() === "opencode" ? "opencodego" : id.trim(); }).filter(Boolean);
 }
 
 function settingsProviderEnabled(config, id) {
-  var allowed = settingsAllowed(config);
+  // omp is off until someone turns it on, and CodexBar's list does not apply to it.
+  if (id === "omp" && config.omp_usage_enabled !== "on") return false;
+  var allowed = settingsList(config.codexbar_providers);
   return settingsList(config.disabled_providers).indexOf(id) < 0 &&
-    (id === "augment" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
+    (id === "augment" || id === "omp" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
 }
 
 function settingsValue(config, key) {
@@ -2082,13 +2032,17 @@ function applySettingsChanges(config, changed) {
   Object.keys(changed).forEach(function (key) {
     var value = changed[key];
     if (key.indexOf("enabled:") === 0) {
-      var id = key.slice(8), disabled = settingsTokens(next.disabled_providers).filter(function (other) { return settingsID(other) !== id; });
-      if (!value) disabled.push(id);
+      var id = key.slice(8), disabled = settingsList(next.disabled_providers).filter(function (other) { return other !== id; });
+      if (!value && id !== "omp") disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
       else delete next.disabled_providers;
-      var allowed = settingsAllowed(next);
+      if (id === "omp") {
+        next.omp_usage_enabled = value ? "on" : "off";
+        return;
+      }
+      var allowed = settingsList(next.codexbar_providers);
       if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
-        next.codexbar_providers = settingsTokens(next.codexbar_providers).concat(CODEXBAR_CLI_NAMES[id] || id).join(",");
+        next.codexbar_providers = allowed.concat(id).join(",");
       }
       return;
     }
@@ -2126,8 +2080,6 @@ function settingsProviders(data) {
   ((data && data.providers) || []).forEach(function (provider) {
     if (!found[provider.provider]) found[provider.provider] = { provider: provider.provider, via: "usage" };
   });
-  // omp is a source with its own section, also when someone listed it as paused.
-  delete found.omp;
   return Object.keys(found).sort(function (a, b) { return providerLabel(a).localeCompare(providerLabel(b)); }).map(function (id) { return found[id]; });
 }
 
@@ -2167,9 +2119,8 @@ function shownProvidersField(host, value, change, disabled, providers) {
 }
 
 function statusProvidersField(host, key, value, change, disabled, providers) {
-  var saved = settingsTokens(value);
-  if (!saved.length) saved = ["current"];
-  var selected = saved.map(settingsID).filter(function (item, i, list) { return list.indexOf(item) === i; });
+  var selected = settingsList(value).filter(function (item, i, list) { return list.indexOf(item) === i; });
+  if (!selected.length) selected = ["current"];
   var options = [["current", "Selected provider"], ["all", "All providers"]];
   providers.map(function (provider) { return provider.provider; }).concat(selected).forEach(function (provider) {
     if (!options.some(function (option) { return option[0] === provider; })) options.push([provider, providerLabel(provider)]);
@@ -2181,7 +2132,7 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   return pickerField(host, key, "Status bar providers", summary, options.map(function (option) {
     return [option[0], option[1], all ? option[0] === "all" : selected.indexOf(option[0]) >= 0];
   }), function (id, checked) {
-    var next = all ? [] : saved.filter(function (name) { return settingsID(name) !== id; });
+    var next = all ? [] : selected.filter(function (provider) { return provider !== id; });
     if (checked) next = id === "all" ? ["all"] : next.concat(id);
     change(key, next.join(","));
   }, disabled, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.");
@@ -2218,7 +2169,7 @@ function settingsFoundVia(via) {
 }
 
 function settingsSource(source) {
-  return { omp: "omp usage", oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
+  return { omp: "omp CLI", oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
 }
 
 function settingsUpdated(at) {
@@ -2233,7 +2184,6 @@ function settingsUpdated(at) {
 function settingsConnection(provider, usage, failure, enabled, pending, config) {
   var id = provider.provider, name = providerLabel(id);
   if (!enabled) return { label: "Paused", tone: "neutral", summary: "Usage is paused", hint: "Enable Show usage to include this provider in your usage displays." };
-  if (usage && failure && usage.quota_current) return { label: "Partly refreshed", tone: "warning", summary: settingsPlan(usage.plan) || settingsSource(usage.source), hint: "Limits are up to date. CodexBar could not refresh the other details, such as credits, so those are from its last check." };
   if (usage && failure) return { label: "Refresh failed", tone: "warning", summary: "Showing earlier usage", hint: "The latest refresh failed. Check the connection details below and refresh again." };
   if (usage) return { label: "Connected", tone: "good", summary: settingsPlan(usage.plan) || settingsSource(usage.source) };
   if (id === "augment" && (!config.augment_api_token || !config.augment_email)) {
@@ -2241,6 +2191,9 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
   }
   if (pending) return { label: "Checking usage", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "Reading usage in the background. You can configure this provider while it loads." };
   if (failure) {
+    if (id === "omp") {
+      return { label: "Unavailable", tone: "warning", summary: "omp usage could not be read", hint: "Run omp usage on the machine running Kandev to see why, then refresh usage. The error is in Connection details below." };
+    }
     if (id === "devin" && failure.code === "devin_authorization") {
       return { label: "Needs setup", tone: "warning", summary: "Configure Devin authentication in CodexBar", hint: failure.setup && failure.setup.hint || "Set up Devin authentication in the CodexBar installation used by Kandev, then refresh usage." };
     }
@@ -2261,35 +2214,6 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
     };
   }
   return { label: "Detected", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "No usage has been reported yet. Check your " + name + " connection on this machine, then refresh usage." };
-}
-
-// ompConnection describes the omp section. Unlike other providers, omp has no
-// quota of its own: it reads usage for the providers its accounts belong to.
-function ompConnection(status, providers, enabled, pending) {
-  if (!enabled) return { label: "Off", tone: "neutral", summary: "Usage from omp accounts is not shown" };
-  if (status && !status.installed) return { label: "Unavailable", tone: "warning", summary: "omp usage could not be read" };
-  if (status) {
-    var names = ompSupplied(providers);
-    return { label: "Connected", tone: "good", summary: names.length ? "Supplies " + names.join(", ") : "Supplies none of the providers shown" };
-  }
-  return pending ? { label: "Checking usage", tone: "neutral", summary: "Reading accounts signed in to omp" }
-    : { label: "Not checked yet", tone: "neutral", summary: "Save settings to read accounts signed in to omp" };
-}
-
-function ompSettings(host, data, enabled, pending, busy, change, commandField) {
-  var h = host.jsx, provider = { provider: "omp" };
-  var connection = ompConnection(data.omp_usage, data.providers, enabled, pending);
-  return h(host.ui.Card, { key: "omp", style: { padding: 0, minWidth: 0, gap: 0 } }, h("details", { "data-provider-settings": "omp" },
-    settingsProviderSummary(host, provider, null, connection, enabled),
-    h("div", { className: "provider-settings-body" },
-      h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" } },
-        h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("omp_usage_enabled", event.target.checked ? "on" : "off"); } }), "Show usage"),
-      h("div", { className: "provider-settings-notice" },
-        "Reads usage for every account signed in to the omp CLI on the machine running Kandev. The limits appear in each provider's own section and replace CodexBar's for that provider."),
-      enabled ? ompRow(h, data) : null,
-      commandField,
-    ),
-  ));
 }
 
 function settingsProviderSummary(host, provider, usage, connection, enabled, warn, high) {
@@ -2319,7 +2243,7 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
       cursorExtrasPanel(h, usage, translation),
       copilotCreditsPanel(h, usage, report && report.warn_threshold, report && report.high_threshold),
       resetCreditsPanel(h, usage),
-      usageNotice(usage, report && report.unavailable) ? h("p", { className: "provider-settings-notice" }, usageNotice(usage, report.unavailable)) : null,
+      usage.detail_warning && usage.provider !== "cursor" ? h("p", { className: "provider-settings-notice" }, usage.detail_warning) : null,
     ) : h("div", { className: "provider-settings-notice", "data-tone": connection.tone },
       h("strong", null, connection.summary), h("p", null, connection.hint)),
     !usage && failure && failure.setup && failure.setup.command ? h("div", { className: "provider-settings-notice" },
@@ -2661,20 +2585,7 @@ function makeSettingsStatus(host) {
     }, []);
 
     var config = configState.data || {};
-    var providerData = state.data || {};
-    var names = (discovery.data || providerData).provider_names;
-    if (names) settingsNames = Object.assign(Object.create(null), names);
-    if (discovery.data) {
-      var detected = discovery.data.detected_providers || [];
-      if (state.data) {
-        // The latest usage decides which providers it found, the saved settings
-        // which are paused, and the scan which are local.
-        detected = (state.data.usage_providers || []).map(function (id) { return { provider: id, via: "usage" }; })
-          .concat(settingsList(config.disabled_providers).map(function (id) { return { provider: id, via: "configuration" }; }))
-          .concat(detected.filter(function (provider) { return provider.via !== "usage"; }));
-      }
-      providerData = Object.assign({}, providerData, { detected_providers: detected });
-    }
+    var providerData = Object.assign({}, state.data || {}, discovery.data ? { detected_providers: discovery.data.detected_providers } : {});
     var providers = settingsProviders(providerData);
     var hasProviders = providers.length > 0;
     var ready = !!(configState.data && (discovery.data || state.data));
@@ -2682,14 +2593,11 @@ function makeSettingsStatus(host) {
     var rescanPrimary = !hasProviders || !!discovery.error;
     var rescan = h(ui.Button, { key: "rescan", type: "button", variant: rescanPrimary ? "default" : "outline", onClick: loadDiscovery, disabled: discovery.loading || busy },
       discovery.loading ? "Scanning…" : translatedText(translation, "rescanProviders", "Rescan providers"));
-    // omp can find a login that a local scan cannot.
-    var ompOn = settingsValue(config, "omp_usage_enabled") === "on";
-    var refresh = hasProviders || ompOn ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
+    var refresh = hasProviders ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
       state.loading ? "Checking usage…" : "Refresh usage") : null;
     var providerStatus = "Usage and connections on the machine running Kandev.";
     if (discovery.loading) providerStatus = "Scanning for providers on this machine…";
-    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan." +
-      (ompOn ? " After signing in to omp, refresh usage." : "");
+    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.";
     else if (ready && state.loading) providerStatus = "Checking usage in the background. Settings are ready to edit.";
     var statusRole = !hasProviders || discovery.loading ? "status" : undefined;
     function value(key) { return key in draft ? draft[key] : settingsValue(config, key); }
@@ -2714,8 +2622,7 @@ function makeSettingsStatus(host) {
       configState.error ? h("div", { role: "alert" }, configState.error, " ", h(ui.Button, { type: "button", onClick: loadConfig }, "Retry settings")) : null,
       state.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, state.error) : null,
       !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? translatedText(translation, "loadingSettings", "Loading settings…") : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-        providers.concat({ provider: "omp" }).sort(function (a, b) { return providerLabel(a.provider).localeCompare(providerLabel(b.provider)); }).map(function (provider) {
-          if (provider.provider === "omp") return ompSettings(host, state.data || {}, value("omp_usage_enabled") === "on", state.loading, busy, change, field("omp_usage_command"));
+        providers.map(function (provider) {
           var id = provider.provider, enabled = value("enabled:" + id);
           var usage = ((state.data && state.data.providers) || []).find(function (p) { return p.provider === id; });
           var failure = ((state.data && state.data.unavailable) || []).find(function (p) { return p.provider === id; });
