@@ -361,7 +361,8 @@ leaves the other's readings in place.
 - omp can return an old reading when a provider does not answer. After two
   refresh intervals, and at least 10 minutes, it counts as not read.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage
-  only when that integration has none. A **Login source** other than Automatic
+  only when that integration has none. The integration knows which login it read,
+  so its exhausted quota counts even if omp could not read the same login. A **Login source** other than Automatic
   keeps OpenCode on the selected login, and Augment always uses its Analytics API.
 - `codexbar_providers` and **Providers shown** also apply to omp.
 

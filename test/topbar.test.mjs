@@ -370,6 +370,31 @@ test("providers found only by usage stay in Settings when the scan finished firs
   app.unmount();
 });
 
+test("a provider that only usage found leaves Settings once usage no longer has it", async () => {
+  const app = mount("plugin-settings");
+  const detected_providers = [{ provider: "codex", via: "cli" }, { provider: "synthetic", via: "usage" }];
+  const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]);
+  const tree = await loadSettings(app, { ...snapshot, detected_providers, providers: [{ provider: "synthetic", windows: [] }] });
+  assert.ok(ids(tree).includes("synthetic"));
+  nodes(tree, n => n.type === "button" && text(n) === "Refresh usage")[0].props.onClick();
+  app.requests.at(-1).resolve({ ...snapshot, detected_providers: [], providers: [] }); await flush();
+  assert.deepEqual(ids(app.render()).filter(id => id !== "omp"), ["codex"], "the scan's local provider stays");
+  app.unmount();
+});
+
+test("both bars keep a provider that was saved under another name", async () => {
+  const data = { providers: [{ provider: "claude", windows: [{ utilization_pct: 17 }] }, { provider: "qwencloud", windows: [{ utilization_pct: 82 }] }],
+    provider_names: { "qwen-cloud": "qwencloud" }, status_bar_mode: "percentage", status_bar_providers: ["current"] };
+  for (const slot of ["main-top-bar", "app-status-bar-right"]) {
+    const app = mount(slot, undefined, "qwen-cloud"); app.render();
+    app.requests.at(-1).resolve(data); await flush();
+    const tree = JSON.stringify(app.render());
+    assert.match(tree, /82%/, slot);
+    assert.doesNotMatch(tree, /17%/, slot);
+    app.unmount();
+  }
+});
+
 test("omp has its own provider section, off by default", async () => {
   const sections = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]);
   const omp = tree => nodes(tree, n => n.props["data-provider-settings"] === "omp")[0];

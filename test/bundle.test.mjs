@@ -700,9 +700,12 @@ test("provider preference persists and falls back to the first available subscri
   assert.equal(readTopBarProviderPreference(localStorage), "");
   saveTopBarProviderPreference("grok", localStorage);
   assert.equal(readTopBarProviderPreference(localStorage), "grok");
-  assert.equal(topBarSelectedProvider(providers, "grok").provider, "grok");
-  assert.equal(topBarSelectedProvider(providers, "missing").provider, "claude");
-  assert.equal(topBarSelectedProvider(providers, "").provider, "claude");
+  const data = { providers, provider_names: { supergrok: "grok", claude: "grok", gone: "amp" } };
+  for (const [saved, shown] of [["grok", "grok"], ["missing", "claude"], ["", "claude"], ["supergrok", "grok"], ["claude", "claude"], ["gone", "claude"], ["constructor", "claude"]]) {
+    assert.equal(topBarSelectedProvider(data, saved).provider, shown, saved);
+  }
+  assert.equal(topBarSelectedProvider({ providers }, "grok").provider, "grok");
+  assert.equal(topBarSelectedProvider(null, "grok"), null);
 });
 
 test("status display defaults to the user-selected subscription", () => {

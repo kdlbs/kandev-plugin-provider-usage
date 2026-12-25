@@ -672,12 +672,10 @@ function saveTopBarProviderPreference(provider, storage) {
 // topBarSelectedProvider resolves the client preference against the latest
 // overview without overwriting it. This lets a temporarily absent saved
 // provider return on a later refresh, while a panel always has a useful tab.
-function topBarSelectedProvider(providers, saved) {
-  var list = providers || [];
-  // Legacy alias: the saved id was `opencode` before the Go-CLI provider
-  // (opencodego) replaced it; keep honoring the stored selection.
-  if (saved === "opencode") saved = "opencodego";
-  return providerByName(list, saved) || list[0] || null;
+function topBarSelectedProvider(data, saved) {
+  var list = (data && data.providers) || [], names = (data && data.provider_names) || {};
+  // An earlier version can have saved another name, such as `opencode`.
+  return providerByName(list, saved) || providerByName(list, names[saved]) || list[0] || null;
 }
 
 var providerPreferenceListeners = new Set();
@@ -1108,7 +1106,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     );
   }
 
-  var p = topBarSelectedProvider(providers, savedProvider);
+  var p = topBarSelectedProvider({ providers: providers, provider_names: d.provider_names }, savedProvider);
   return wrap(
     h(
       "div",
@@ -1224,7 +1222,7 @@ function makeTopBarStatus(host) {
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
 
     var d = state.data;
-    var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
+    var selected = topBarSelectedProvider(d, selectedProvider);
     var detail = statusMeterDetail(selected, true, translation);
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
     var actionText = detail.compactText;
@@ -1313,7 +1311,7 @@ function providerByName(providers, name) {
 function statusMeterProviders(data, savedProvider) {
   var ids = (data && data.status_bar_providers) || [];
   var providers = (data && data.providers) || [];
-  var selected = topBarSelectedProvider(providers, savedProvider);
+  var selected = topBarSelectedProvider(data, savedProvider);
   if (!ids.length) return selected ? [selected] : [];
   if (ids.indexOf("all") >= 0) return providers;
   var out = [];
@@ -2664,9 +2662,12 @@ function makeSettingsStatus(host) {
     var names = (discovery.data || providerData).provider_names;
     if (names) settingsNames = Object.assign(Object.create(null), names);
     if (discovery.data) {
-      // A scan can finish before usage does. Keep providers that only usage found.
-      var usageOnly = (providerData.detected_providers || []).filter(function (provider) { return provider.via === "usage"; });
-      providerData = Object.assign({}, providerData, { detected_providers: usageOnly.concat(discovery.data.detected_providers || []) });
+      // The scan finds local providers. Those that only usage found come from the
+      // latest usage, which can be newer or older than the scan.
+      var foundBy = function (usage) { return function (provider) { return (provider.via === "usage") === usage; }; };
+      var scanned = discovery.data.detected_providers || [];
+      providerData = Object.assign({}, providerData, { detected_providers: !state.data ? scanned
+        : (state.data.detected_providers || []).filter(foundBy(true)).concat(scanned.filter(foundBy(false))) });
     }
     var providers = settingsProviders(providerData);
     var hasProviders = providers.length > 0;
