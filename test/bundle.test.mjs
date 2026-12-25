@@ -700,11 +700,13 @@ test("provider preference persists and falls back to the first available subscri
   assert.equal(readTopBarProviderPreference(localStorage), "");
   saveTopBarProviderPreference("grok", localStorage);
   assert.equal(readTopBarProviderPreference(localStorage), "grok");
-  const data = { providers, provider_names: { supergrok: "grok", claude: "grok", gone: "amp" } };
+  const data = { providers, provider_names: { supergrok: "grok", gone: "amp" } };
   for (const [saved, shown] of [["grok", "grok"], ["missing", "claude"], ["", "claude"], ["supergrok", "grok"], ["claude", "claude"], ["gone", "claude"], ["constructor", "claude"]]) {
     assert.equal(topBarSelectedProvider(data, saved).provider, shown, saved);
   }
   assert.equal(topBarSelectedProvider({ providers }, "grok").provider, "grok");
+  const openCodes = { providers: [{ provider: "opencode" }, { provider: "opencodego" }], provider_names: { opencode: "opencodego" } };
+  assert.equal(topBarSelectedProvider(openCodes, "opencode").provider, "opencodego", "as before, also when CodexBar's sweep has both");
   assert.equal(topBarSelectedProvider(null, "grok"), null);
 });
 

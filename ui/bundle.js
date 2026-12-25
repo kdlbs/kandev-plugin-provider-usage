@@ -673,9 +673,10 @@ function saveTopBarProviderPreference(provider, storage) {
 // overview without overwriting it. This lets a temporarily absent saved
 // provider return on a later refresh, while a panel always has a useful tab.
 function topBarSelectedProvider(data, saved) {
-  var list = (data && data.providers) || [], names = (data && data.provider_names) || {};
+  var list = (data && data.providers) || [];
   // An earlier version can have saved another name, such as `opencode`.
-  return providerByName(list, saved) || providerByName(list, names[saved]) || list[0] || null;
+  var names = Object.assign(Object.create(null), data && data.provider_names);
+  return providerByName(list, names[saved] || saved) || list[0] || null;
 }
 
 var providerPreferenceListeners = new Set();
@@ -2662,12 +2663,15 @@ function makeSettingsStatus(host) {
     var names = (discovery.data || providerData).provider_names;
     if (names) settingsNames = Object.assign(Object.create(null), names);
     if (discovery.data) {
-      // The scan finds local providers. Those that only usage found come from the
-      // latest usage, which can be newer or older than the scan.
-      var foundBy = function (usage) { return function (provider) { return (provider.via === "usage") === usage; }; };
-      var scanned = discovery.data.detected_providers || [];
-      providerData = Object.assign({}, providerData, { detected_providers: !state.data ? scanned
-        : (state.data.detected_providers || []).filter(foundBy(true)).concat(scanned.filter(foundBy(false))) });
+      var detected = discovery.data.detected_providers || [];
+      if (state.data) {
+        // The latest usage decides which providers it found. The scan decides
+        // which are local, and either can know that a provider is paused.
+        detected = (state.data.usage_providers || []).map(function (id) { return { provider: id, via: "usage" }; })
+          .concat((state.data.detected_providers || []).filter(function (provider) { return provider.via === "configuration"; }))
+          .concat(detected.filter(function (provider) { return provider.via !== "usage"; }));
+      }
+      providerData = Object.assign({}, providerData, { detected_providers: detected });
     }
     var providers = settingsProviders(providerData);
     var hasProviders = providers.length > 0;

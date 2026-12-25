@@ -1182,6 +1182,21 @@ func TestSettingsLearnsWhatNamesMeanHere(t *testing.T) {
 	}
 }
 
+func TestSettingsLearnsWhatUsageFoundBesideOtherDetections(t *testing.T) {
+	doc := ompDoc(ompSimple("anthropic", "a@example.com", "0.1"), ompSimple("muse-code", "a@example.com", "0.2"), ompSimple("synthetic", "a@example.com", "0.3"))
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "synthetic", "disabled_providers": "muse-code"}, nil, &doc)
+	p.scanProviders = func(map[string]any) []detectedProvider { return []detectedProvider{{Provider: "claude", Via: "cli"}} }
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	var body struct {
+		Usage    []string           `json:"usage_providers"`
+		Detected []detectedProvider `json:"detected_providers"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Body, &body))
+	require.Equal(t, []string{"claude", "muse", "synthetic"}, body.Usage)
+	require.Contains(t, body.Detected, detectedProvider{Provider: "claude", Via: "cli"})
+}
+
 func TestOmpDropsCodexbarsCopilotDetailsAfterSignOut(t *testing.T) {
 	missing, err := os.ReadFile("testdata/codexbar-v0.83.0-copilot-missing.json")
 	require.NoError(t, err)

@@ -605,7 +605,8 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		Providers []providerWithBalance `json:"providers"`
 		OpenCode  *openCodeAccounts     `json:"opencode_accounts,omitempty"`
 		Names     map[string]string     `json:"provider_names"`
-	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode, Names: providerNames()}
+		Usage     []string              `json:"usage_providers"`
+	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode, Names: providerNames(), Usage: snapshot.usageProviders()}
 	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 

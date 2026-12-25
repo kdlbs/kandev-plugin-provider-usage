@@ -243,17 +243,23 @@ func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersRepor
 			found[provider.Provider] = provider.Via
 		}
 	}
-	for _, provider := range report.Providers {
-		if found[provider.Provider] == "" {
-			found[provider.Provider] = "usage"
-		}
-	}
-	for _, id := range report.ompDetected {
+	for _, id := range report.usageProviders() {
 		if found[id] == "" {
 			found[id] = "usage"
 		}
 	}
 	return sortedDetectedProviders(found)
+}
+
+// usageProviders lists the providers with usage, and those that only omp has a
+// login for, whether or not something else also detects them.
+func (r *AllProvidersReport) usageProviders() []string {
+	ids := slices.Clone(r.ompDetected)
+	for _, provider := range r.Providers {
+		ids = append(ids, provider.Provider)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 func providerDisabled(cfg map[string]any, id string) bool {

@@ -127,7 +127,8 @@ const PROVIDER_NAMES = { groqcloud: "groq", "muse-code": "muse", "alibaba-token-
 
 async function loadSettings(app, data, config = {}) {
   app.render();
-  app.requests.find(r => r.url === "webhooks/providers").resolve(data);
+  const usage_providers = (data.detected_providers || []).filter(p => p.via === "usage").map(p => p.provider);
+  app.requests.find(r => r.url === "webhooks/providers").resolve({ usage_providers, ...data });
   app.requests.find(r => r.url === "config").resolve({ config });
   app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: data.detected_providers || [], provider_names: data.provider_names || PROVIDER_NAMES });
   await flush();
@@ -363,7 +364,7 @@ test("providers found only by usage stay in Settings when the scan finished firs
   app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex" } }); await flush();
   app.render();
   app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [],
-    detected_providers: [{ provider: "zai", via: "usage" }, { provider: "grok", via: "cli" }] }); await flush();
+    usage_providers: ["zai"], detected_providers: [{ provider: "zai", via: "usage" }, { provider: "grok", via: "cli" }] }); await flush();
   const tree = app.render();
   assert.deepEqual(nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").map(n => n.props.value), ["codex", "zai"],
     "a local provider the later scan no longer finds is dropped");
@@ -380,6 +381,20 @@ test("a provider that only usage found leaves Settings once usage no longer has 
   app.requests.at(-1).resolve({ ...snapshot, detected_providers: [], providers: [] }); await flush();
   assert.deepEqual(ids(app.render()).filter(id => id !== "omp"), ["codex"], "the scan's local provider stays");
   app.unmount();
+});
+
+test("Settings keeps a provider whose detection changes between usage and the scan", async () => {
+  for (const [scan, usage] of [
+    [[{ provider: "claude", via: "usage" }], { usage_providers: ["claude"], detected_providers: [{ provider: "claude", via: "cli" }] }], // its CLI was removed
+    [[{ provider: "claude", via: "usage" }], { usage_providers: [], detected_providers: [{ provider: "claude", via: "configuration" }] }], // paused and signed out
+  ]) {
+    const app = mount("plugin-settings"); app.render();
+    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: scan });
+    app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex" } });
+    app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [], ...usage }); await flush();
+    assert.equal(nodes(app.render(), n => n.props["data-provider-settings"] === "claude").length, 1);
+    app.unmount();
+  }
 });
 
 test("both bars keep a provider that was saved under another name", async () => {
