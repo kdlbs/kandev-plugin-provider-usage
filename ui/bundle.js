@@ -1231,7 +1231,7 @@ function makeTopBarStatus(host) {
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    var actionDescription = detail.partialDescription || actionText;
+    var actionDescription = detail.partialDescription || (actionText === detail.problem ? "" : actionText);
     // A warning already names the provider.
     if (detail.balance && !warning) actionLabel += " · " + providerLabel(selected.provider);
     if (actionDescription) actionLabel += " · " + actionDescription;
@@ -1458,8 +1458,12 @@ function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
     "div",
     {
       className: "flex h-full min-w-0 max-w-full items-center gap-1 overflow-hidden text-muted-foreground",
+      "data-provider-usage-balances": hasBalance || undefined,
       style: style,
     },
+    // The host keeps status items at full width and clips the group, so the bar
+    // would never learn that it does not fit.
+    hasBalance ? h("style", null, "[data-status-item-id]:has([data-provider-usage-balances]){flex-shrink:1}") : null,
     providers.map(function (usage) {
       return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation, hasBalance);
     }),

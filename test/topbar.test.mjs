@@ -288,6 +288,7 @@ test("the top bar and tabs show a balance as an amount and flag one that cannot 
   assert.match(empty.tab.props["aria-label"], /No balance left/);
   const unusable = await render({ status: "unusable" });
   assert.equal(unusable.action.text, "Unusable");
+  assert.equal(unusable.action.label, "Provider usage · Deepseek: Unusable");
   assert.equal(unusable.action.tone, "danger");
   // Two providers get name tabs by default; the state must still be there.
   const name = tab => nodes(tab, n => n.type === "span").at(-1);

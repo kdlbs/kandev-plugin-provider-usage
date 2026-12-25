@@ -470,9 +470,13 @@ test("a balance shows its amount and breakdown in every panel without a meter or
     const mixed = bar(quota, balanceUsage("positive"));
     assert.match(mixed.props.className, /overflow-hidden/);
     assert.deepEqual(layout(mixed).slice(0, 2), ["wrap", "24px"]);
+    // The host's item does not shrink by itself, so wrapping depends on this rule.
+    assert.equal(mixed.props["data-provider-usage-balances"], true);
+    assert.match(renderedText(mixed), /^\[data-status-item-id\]:has\(\[data-provider-usage-balances\]\)\{flex-shrink:1\}/);
     assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "60px", "hidden"], [undefined, undefined, "0 0 auto", 0, undefined]]);
     const quotaOnly = bar(quota);
     assert.deepEqual(layout(quotaOnly).slice(0, 2), [undefined, undefined]);
+    assert.equal(everyElement(quotaOnly, node => node.type === "style").length, 0);
     assert.deepEqual(items(quotaOnly), [[undefined, undefined, undefined, 0, undefined]]);
   }
   assert.equal(everyElement(views("positive").drawer, node => /truncate/.test(node.props.className || "") && /Paid/.test(renderedText(node))).length, 0);
