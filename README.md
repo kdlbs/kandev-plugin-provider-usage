@@ -336,6 +336,8 @@ leaves the other's readings in place.
 - When omp fails, or cannot read an account that is still signed in, a newer
   CodexBar reading of the same account is used. Otherwise the account's last
   reading stays with its age. Signing out of omp removes it.
+- CodexBar does not always say which account it read. Its newer reading then
+  replaces the card, and omp's accounts count as not read.
 - omp can return an old reading when a provider does not answer. After two
   refresh intervals, and at least 10 minutes, it counts as not read.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage

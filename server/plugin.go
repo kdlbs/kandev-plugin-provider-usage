@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -229,10 +230,12 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		// receive a partial snapshot without triggering new provider I/O.
 		if prior != nil {
 			// mergeOmp has already kept the omp readings that are still valid.
-			maps.DeleteFunc(prior, func(_ string, usage ProviderUsage) bool { return usage.Source == sourceOmp })
+			maps.DeleteFunc(prior, func(id string, usage ProviderUsage) bool {
+				return usage.Source == sourceOmp || slices.Contains(report.ompOnlyFailures, id)
+			})
 			for id, usage := range prior {
-				if len(report.ompAccounts[id]) == 0 {
-					usage.accountsHidden, usage.accountsUnread = 0, 0
+				if id != "cursor" { // its own integration does not combine with omp
+					usage.hideAccounts(report.ompAccounts[id])
 					prior[id] = usage
 				}
 			}
@@ -557,6 +560,9 @@ type AllProvidersReport struct {
 	// Every known omp account by provider, with its last reading. Kept apart
 	// from Providers because a card can come from another source.
 	ompAccounts map[string][]ompAccount
+	// Providers listed in Unavailable only because of omp. CodexBar did not
+	// fail for these, so its earlier card must not return.
+	ompOnlyFailures []string
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }

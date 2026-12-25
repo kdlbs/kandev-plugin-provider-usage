@@ -368,6 +368,10 @@ function statusMeterDetail(usage, skipExpired, translation) {
   }
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
   var used = fmtPct(pct);
+  // A spent balance can be known without a percentage.
+  var known = !selected && windows.find(function (window) {
+    return window.usage_unknown && window.detail && !(skipExpired && window.reset_at && Date.parse(window.reset_at) <= now);
+  });
   var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
   var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
@@ -376,6 +380,7 @@ function statusMeterDetail(usage, skipExpired, translation) {
     pct: pct,
     compactText: missingGemini ? lastReported : selected ? used : undefined,
     partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
+    verdict: known ? known.detail : "",
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -986,7 +991,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       if (showPercentage) {
         var detail = statusMeterDetail(p, true, translation);
         text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
-        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : detail.verdict || "Usage unavailable"));
       }
       return h(
         "button",
@@ -1197,7 +1202,7 @@ function makeTopBarStatus(host) {
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    var actionDescription = detail.partialDescription || actionText;
+    var actionDescription = detail.partialDescription || actionText || detail.verdict;
     if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
@@ -1297,6 +1302,7 @@ function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
   if (detail.partialDescription) bits.push(detail.partialDescription);
+  if (detail.verdict) bits.push(detail.verdict);
   if (detail.window) {
     bits.push(detail.label + " · " + detail.used);
     bits.push(detail.remaining);
@@ -1427,7 +1433,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
   var usageText = detail.window ? detail.used + " · " + detail.remaining
-    : hasCreditUsage ? "AI credit usage" : usage.detail || "Usage unavailable";
+    : hasCreditUsage ? "AI credit usage" : usage.detail || detail.verdict || "Usage unavailable";
   return h(
     "div",
     {

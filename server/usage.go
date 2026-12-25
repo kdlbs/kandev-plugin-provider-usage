@@ -39,6 +39,9 @@ type UtilizationWindow struct {
 	// FetchedAt is when this account's windows were read, which can be earlier
 	// than the card. Set only alongside Account.
 	FetchedAt time.Time `json:"fetched_at,omitzero"`
+	// partOnly marks a codexbar window that covers one model or feature. Unlike
+	// Scoped it still counts in the UI's headline percentage.
+	partOnly bool
 	// limitReached is the source's own verdict. It wins over UtilizationPct.
 	limitReached *bool
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
@@ -476,6 +479,9 @@ func (u *cbUsage) windows(provider string) []UtilizationWindow {
 			window.Scoped = i > 0
 		case "copilot":
 			window.Label = []string{"Premium interactions", "Chat", "Completions"}[i]
+			window.partOnly = i > 0
+		case "claude":
+			window.partOnly = i == 2 // Sonnet or Opus
 		}
 		out = append(out, window)
 	}

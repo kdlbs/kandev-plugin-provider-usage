@@ -26,6 +26,7 @@ function statusMeterHelpers(now) {
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
       " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
+      " statusMeterTitle: statusMeterTitle," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
       " tabStrip: typeof tabStrip === 'function' ? tabStrip : null," +
@@ -811,7 +812,7 @@ test("omp status row appears only while the source is on and names what it suppl
 });
 
 test("several accounts share a provider panel under their own names", () => {
-  const { providerPanel } = statusMeterHelpers();
+  const { providerPanel, statusMeterDetail, statusMeterTitle, statusMeterDrawerRow } = statusMeterHelpers();
   const windows = [
     { account: 1, label: "5-hour", utilization_pct: 90, pace: { summary: "40% in deficit | Expected 50% used" } },
     { account: 1, label: "weekly", utilization_pct: 20 },
@@ -828,6 +829,15 @@ test("several accounts share a provider panel under their own names", () => {
     { label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
     { label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" },
   ] }, 75, 90);
+  const spent = { provider: "venice", windows: [{ label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" }] };
+  const detail = statusMeterDetail(spent, true);
+  assert.equal(detail.window, null);
+  assert.equal(detail.compactText, undefined, "no percentage is made up");
+  assert.equal(detail.verdict, "Limit reached");
+  assert.equal(statusMeterTitle(spent, detail), "Venice · Limit reached");
+  const drawer = renderedText(statusMeterDrawerRow({ jsx: element }, spent, 75, 90));
+  assert.match(drawer, /Limit reached/);
+  assert.doesNotMatch(drawer, /unavailable/);
   assert.match(renderedText(special), /expires in 1h/);
   assert.match(renderedText(special), /USD balanceLimit reached/);
   assert.equal(everyElement(special, (node) => node.props && node.props.role === "meter").length, 1, "an unknown percentage has no meter");

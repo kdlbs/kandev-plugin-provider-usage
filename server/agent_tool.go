@@ -41,7 +41,7 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 	result := map[string]any{
 		"schema_version": "1", "evaluated_at": now.Format(time.RFC3339),
 		"snapshot_generated_at": nil, "poll_interval_seconds": poll,
-		"stale_after_seconds": staleAfter, "partial": snap == nil || !snap.Codexbar.Installed,
+		"stale_after_seconds": staleAfter, "partial": snap == nil || !snap.Codexbar.Installed || snap.OmpUsage != nil && !snap.OmpUsage.Installed,
 		"scope":     map[string]any{"usage_scope": "instance", "user_scoped": false, "invocation_workspace_id": workspaceID},
 		"providers": []any{},
 	}
@@ -107,20 +107,20 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter
 		}
 		accounts[w.Account] = true
-		full := w.exhausted(fetched, now)
+		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly
 		windowState := "available"
 		if stale {
 			windowState = "telemetry_stale"
 		} else if full && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
-		if !stale && full && !w.Scoped && u.Provider != "augment" {
+		if !stale && full && !scoped && u.Provider != "augment" {
 			exhausted[w.Account] = true
 			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
 				earliest = w.ResetAt
 			}
 		}
-		if !stale && full && w.Scoped {
+		if !stale && full && scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")
 		}
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
@@ -134,7 +134,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		if w.Account > 0 {
 			name = fmt.Sprintf("Account %d · %s", w.Account, name)
 		}
-		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": name, "window_seconds": nil, "scoped": w.Scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
+		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": name, "window_seconds": nil, "scoped": scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
 		if w.WindowSeconds != nil && *w.WindowSeconds >= 0 {
 			window["window_seconds"] = *w.WindowSeconds
 		}
