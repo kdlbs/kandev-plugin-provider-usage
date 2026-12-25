@@ -230,6 +230,12 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		if prior != nil {
 			// mergeOmp has already kept the omp readings that are still valid.
 			maps.DeleteFunc(prior, func(_ string, usage ProviderUsage) bool { return usage.Source == sourceOmp })
+			for id, usage := range prior {
+				if len(report.ompAccounts[id]) == 0 {
+					usage.accountsHidden, usage.accountsUnread = 0, 0
+					prior[id] = usage
+				}
+			}
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.
@@ -548,6 +554,9 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Providers omp has usage for, including ones the allowlist leaves out.
 	ompDetected []string
+	// Every known omp account by provider, with its last reading. Kept apart
+	// from Providers because a card can come from another source.
+	ompAccounts map[string][]ompAccount
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }
@@ -562,7 +571,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.ompAccountNames()}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames}
 	}
 	report := struct {
 		*AllProvidersReport
@@ -690,7 +699,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	}
 	defer func() {
 		earlier, _ := p.currentSnapshot()
-		report.mergeOmp(cfg, waitForOmp(), earlier)
+		report.mergeOmp(cfg, waitForOmp(), earlier, p.now())
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {

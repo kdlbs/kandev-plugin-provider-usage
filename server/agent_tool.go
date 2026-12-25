@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +65,7 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 			record["warnings"] = append(warnings, "Latest provider refresh failed; cached telemetry is retained.")
 			result["partial"] = true
 		}
-		if slices.ContainsFunc(usage.omp, ompUnread) {
+		if usage.accountsUnread > 0 {
 			warnings, _ := record["warnings"].([]any)
 			record["warnings"] = append(warnings, "One or more accounts could not be read.")
 			result["partial"] = true
@@ -100,29 +99,35 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
 	var earliest time.Time
-	exhausted := map[int]bool{}
+	accounts, exhausted := map[int]bool{}, map[int]bool{}
 	for i, w := range u.Windows {
-		stale := stale
+		stale, fetched := stale, fetched
 		if !w.FetchedAt.IsZero() {
-			stale = int64(now.Sub(w.FetchedAt).Seconds()) >= staleAfter
+			fetched = w.FetchedAt
+			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter
 		}
+		accounts[w.Account] = true
+		full := w.exhausted(fetched, now)
 		windowState := "available"
 		if stale {
 			windowState = "telemetry_stale"
-		} else if w.exhausted() && u.Provider != "augment" {
+		} else if full && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
-		if !stale && w.exhausted() && !w.Scoped && u.Provider != "augment" {
+		if !stale && full && !w.Scoped && u.Provider != "augment" {
 			exhausted[w.Account] = true
 			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
 				earliest = w.ResetAt
 			}
 		}
-		if !stale && w.exhausted() && w.Scoped {
+		if !stale && full && w.Scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")
 		}
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
 			warnings = append(warnings, "Augment display budget reached; provider quota is unverified.")
+		}
+		if w.UsageUnknown {
+			continue // the schema has no unknown percentage; the state covers it
 		}
 		percent := boundedPercent(w.UtilizationPct)
 		name := w.Label
@@ -140,7 +145,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	}
 	// The provider stays usable through any account that is not known to be at
 	// its limit, including accounts without a reading.
-	if len(exhausted) > 0 && len(exhausted) >= len(u.omp) {
+	if len(exhausted) > 0 && len(exhausted) == len(accounts) && u.accountsHidden == 0 {
 		state = "quota_exhausted"
 	} else if len(exhausted) > 0 {
 		earliest = time.Time{}

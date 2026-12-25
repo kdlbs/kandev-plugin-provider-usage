@@ -287,17 +287,18 @@ function fmtPct(n) {
 // fmtReset renders a compact relative countdown from reset_at (fallback: the
 // provider's own reset string, de-run-together).
 function fmtReset(w) {
+  var verb = w.reset_verb || "resets";
   if (w.reset_at) {
     var ms = new Date(w.reset_at).getTime() - Date.now();
     if (isFinite(ms)) {
-      if (ms <= 0) return "resets now";
+      if (ms <= 0) return verb + " now";
       var mins = Math.floor(ms / 60000);
       var days = Math.floor(mins / 1440);
       var hours = Math.floor((mins % 1440) / 60);
       var rem = mins % 60;
-      if (days > 0) return "resets in " + days + "d " + hours + "h";
-      if (hours > 0) return "resets in " + hours + "h " + rem + "m";
-      return "resets in " + rem + "m";
+      if (days > 0) return verb + " in " + days + "d " + hours + "h";
+      if (hours > 0) return verb + " in " + hours + "h " + rem + "m";
+      return verb + " in " + rem + "m";
     }
   }
   if (w.reset_description) return String(w.reset_description).replace(/([a-z])([A-Z0-9])/g, "$1 $2").trim();
@@ -425,7 +426,7 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
       w.label || "window",
       showLimitReached && pct >= 100 ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
     ),
-    h(
+    w.usage_unknown ? null : h(
       "div",
       { role: "meter", "aria-label": (w.label || "Usage") + " used", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.max(0, Math.min(100, pct)), style: { height: "4px", borderRadius: "9999px", background: COLOR.track, overflow: "hidden" } },
       h("div", { style: { height: "100%", width: Math.max(0, Math.min(100, pct)) + "%", background: color, borderRadius: "9999px", transition: "width 240ms ease" } }),
@@ -433,10 +434,10 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
     h(
       "div",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px", fontSize: "11px" } },
-      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, fmtPct(pct) + " used"),
+      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, w.usage_unknown ? w.detail || "Usage unknown" : fmtPct(pct) + " used"),
       reset ? h("span", { style: { opacity: 0.5 } }, reset) : null,
     ),
-    w.detail ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
+    w.detail && !w.usage_unknown ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
     pace ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, pace) : null,
   );
 }

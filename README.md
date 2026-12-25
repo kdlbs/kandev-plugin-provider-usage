@@ -333,9 +333,11 @@ leaves the other's readings in place.
   never by name, and reports exhausted quota only when every account is known to
   be exhausted. It follows omp's verdict, so a fully used window that paid
   overage keeps working is not exhausted.
-- When omp fails, or cannot read an account that is still signed in, that
-  account's last reading stays with its age. Signing out of omp removes it.
-- A provider that omp cannot read at all leaves CodexBar's card unchanged.
+- When omp fails, or cannot read an account that is still signed in, a newer
+  CodexBar reading of the same account is used. Otherwise the account's last
+  reading stays with its age. Signing out of omp removes it.
+- omp can return an old reading when a provider does not answer. After two
+  refresh intervals, and at least 10 minutes, it counts as not read.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage
   only when that integration has none. A **Login source** other than Automatic
   keeps OpenCode on the selected login, and Augment always uses its Analytics API.

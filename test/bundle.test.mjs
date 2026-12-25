@@ -823,6 +823,14 @@ test("several accounts share a provider panel under their own names", () => {
   assert.deepEqual(headings({ provider: "claude", windows, accounts: ["a@example.com", ""] }), ["a@example.com", "Account 2"]);
   assert.deepEqual(headings({ provider: "cursor", windows }), ["Account 1", "Account 2"]);
   assert.deepEqual(headings({ provider: "claude", windows: [{ label: "5-hour", utilization_pct: 1 }] }), []);
+  const soon = new Date(Date.now() + 90 * 60e3).toISOString();
+  const special = providerPanel({ jsx: element, ui: { Button: "button" } }, { provider: "kiro", windows: [
+    { label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
+    { label: "USD balance", utilization_pct: 0, usage_unknown: true, detail: "Limit reached" },
+  ] }, 75, 90);
+  assert.match(renderedText(special), /expires in 1h/);
+  assert.match(renderedText(special), /USD balanceLimit reached/);
+  assert.equal(everyElement(special, (node) => node.props && node.props.role === "meter").length, 1, "an unknown percentage has no meter");
   const now = new Date().toISOString(), earlier = new Date(Date.now() - 2 * 3600e3).toISOString();
   assert.deepEqual(headings({ provider: "claude", fetched_at: now, accounts: ["a", "b"], windows: [
     { account: 1, fetched_at: now, label: "5-hour", utilization_pct: 1 },

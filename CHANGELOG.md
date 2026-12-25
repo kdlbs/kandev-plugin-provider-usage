@@ -15,6 +15,10 @@
 - Choose which providers to show from one dropdown in Shared settings.
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
 
+### Fixed
+
+- Stop telling agents that a quota is exhausted after its reset time has passed.
+
 ## [0.22.0] - 2026-12-17
 
 ### Changed

@@ -20,6 +20,9 @@ type UtilizationWindow struct {
 	// ResetDescription is codexbar's human-friendly reset string, kept verbatim
 	// because it already carries the provider's own timezone/wording.
 	ResetDescription string `json:"reset_description,omitempty"`
+	// ResetVerb replaces "resets" when ResetAt is not a full reset, such as
+	// credits that expire.
+	ResetVerb string `json:"reset_verb,omitempty"`
 	// Scoped marks a narrow/extra window (e.g. codexbar's "Fable only") so the UI
 	// can exclude it from the at-a-glance peak while still listing it.
 	Scoped       bool   `json:"scoped,omitempty"`
@@ -46,7 +49,12 @@ type UtilizationWindow struct {
 	sourceExtraAt *int
 }
 
-func (w UtilizationWindow) exhausted() bool {
+// exhausted reports whether the window is at its limit now. A reading taken
+// before the window reset says nothing about the current one.
+func (w UtilizationWindow) exhausted(fetched, now time.Time) bool {
+	if !w.ResetAt.IsZero() && fetched.Before(w.ResetAt) && !w.ResetAt.After(now) {
+		return false
+	}
 	if w.limitReached != nil {
 		return *w.limitReached
 	}
@@ -95,9 +103,14 @@ type ProviderUsage struct {
 	// Antigravity usage, and combining codexbar details with omp usage.
 	accountID    string
 	accountEmail string
-	// Every omp account behind this card, in Account order. Their names are
-	// published only by the authenticated providers webhook.
-	omp []ompAccount
+	// The omp accounts behind these windows, in Account order. accountNames is
+	// set for several accounts, and published only by the authenticated
+	// providers webhook.
+	accounts     []ompAccount
+	accountNames []string
+	// Known accounts this card has no windows for, and those that could not be
+	// read this time.
+	accountsHidden, accountsUnread int
 }
 
 type UsageSpend struct {

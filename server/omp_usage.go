@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -83,11 +85,13 @@ type ompLimit struct {
 	Scope struct {
 		Tier    string `json:"tier"`
 		ModelID string `json:"modelId"`
+		Shared  bool   `json:"shared"` // covers the whole account
 	} `json:"scope"`
 	Window struct {
+		Label      string  `json:"label"`
 		DurationMs float64 `json:"durationMs"`
-		ResetsAt   float64 `json:"resetsAt"` // epoch ms
-		ResetLabel string  `json:"resetLabel"`
+		ResetsAt   float64 `json:"resetsAt"`   // epoch ms
+		ResetLabel string  `json:"resetLabel"` // set when resetsAt is not a full reset
 	} `json:"window"`
 	Amount ompAmount `json:"amount"`
 	// Status is omp's verdict. It can differ from the percentage, for example
@@ -128,8 +132,8 @@ func (r ompReport) plan() string {
 			return plan
 		}
 	}
-	// Copilot names its plan in each limit's tier.
-	if r.Provider == "github-copilot" && len(r.Limits) > 0 {
+	// These name their plan in each limit's tier.
+	if (r.Provider == "github-copilot" || r.Provider == "muse-code") && len(r.Limits) > 0 {
 		return r.Limits[0].Scope.Tier
 	}
 	return ""
@@ -156,17 +160,20 @@ func (a ompIdentity) conflicts(b ompIdentity) bool {
 		identityConflict(a.projectID, b.projectID) || identityConflict(a.orgID, b.orgID)
 }
 
-// same reports whether two identities share an identifier and disagree on none.
-// An organization alone is not enough: its members have separate quotas.
+func (a ompIdentity) shares(b ompIdentity) bool {
+	return a.email != "" && b.email != "" || a.accountID != "" && b.accountID != "" || a.projectID != "" && b.projectID != ""
+}
+
+// same reports whether two omp identities share an identifier and disagree on
+// none. The organization must match even when absent: omp keeps a login without
+// one apart from the same login inside an organization.
 func (a ompIdentity) same(b ompIdentity) bool {
-	return !a.conflicts(b) && (a.email != "" && b.email != "" || a.accountID != "" && b.accountID != "" ||
-		a.projectID != "" && b.projectID != "")
+	return a.shares(b) && !a.conflicts(b) && strings.EqualFold(a.orgID, b.orgID)
 }
 
 // ompAccount is one signed-in account and its latest known reading.
 type ompAccount struct {
 	ompIdentity
-	name      string
 	orgName   string
 	plan      string
 	fetchedAt time.Time
@@ -190,9 +197,19 @@ func (r ompReport) account(now time.Time) ompAccount {
 	if account.fetchedAt.IsZero() || account.fetchedAt.After(now) {
 		account.fetchedAt = now
 	}
+	labels := map[string]int{}
+	var durations []string
 	for _, limit := range r.Limits {
 		if window, ok := limit.toWindow(r, account.fetchedAt); ok {
 			account.windows = append(account.windows, window)
+			durations = append(durations, limit.Window.Label)
+			labels[window.Label]++
+		}
+	}
+	for i := range account.windows {
+		// Some providers give every limit the same name, told apart by window.
+		if window := &account.windows[i]; labels[window.Label] > 1 && durations[i] != "" {
+			window.Label = strings.TrimPrefix(window.Label+" · "+durations[i], " · ")
 		}
 	}
 	return account
@@ -214,12 +231,18 @@ func (l ompLimit) scoped(r ompReport) bool {
 		return true
 	}
 	switch r.Provider {
-	case "github-copilot", "muse-code":
+	case "github-copilot":
+		return l.ID == "copilot:chat" || l.ID == "copilot:completions"
+	case "muse-code":
 		return false // tier names the plan
 	case "devin":
-		return !strings.HasPrefix(l.ID, "devin:quota:")
+		// Some plans leave a model outside the quota.
+		return !strings.HasPrefix(l.ID, "devin:quota:") || r.Metadata["sweFree"] == true
 	case "anthropic":
-		return l.Scope.Tier != "" || l.ID == "anthropic:extra"
+		if l.ID == "anthropic:extra" {
+			// Usage-billed seats have no other quota.
+			return r.Metadata["spendOnly"] != true || slices.ContainsFunc(r.Limits, func(l ompLimit) bool { return l.Scope.Shared })
+		}
 	case "openai-codex":
 		if l.ID == "openai-codex:spend-cap" {
 			// The cap limits the account only on seats without plan windows.
@@ -255,25 +278,32 @@ func (l ompLimit) limitReached(r ompReport) *bool {
 	return &reached
 }
 
+// ompResetVerbs covers limits whose resetsAt is not a full reset.
+var ompResetVerbs = map[string]string{"expires": "expires", "regen": "partly refills", "tick": "partly refills"}
+
 func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow, bool) {
+	window := UtilizationWindow{
+		Label:         l.Label,
+		ResetAt:       ompTime(l.Window.ResetsAt),
+		ResetVerb:     ompResetVerbs[l.Window.ResetLabel],
+		Scoped:        l.scoped(r),
+		sourceExtraID: l.ID,
+		limitReached:  l.limitReached(r),
+	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
-		return UtilizationWindow{}, false
+		// A balance can be spent without having a percentage.
+		if window.limitReached == nil || !*window.limitReached {
+			return UtilizationWindow{}, false
+		}
+		window.UsageUnknown, window.Detail = true, "Limit reached"
 	}
-	window := UtilizationWindow{
-		Label:            l.Label,
-		UtilizationPct:   pct,
-		ResetAt:          ompTime(l.Window.ResetsAt),
-		ResetDescription: l.Window.ResetLabel,
-		Scoped:           l.scoped(r),
-		sourceExtraID:    l.ID,
-		limitReached:     l.limitReached(r),
-	}
+	window.UtilizationPct = pct
 	duration := time.Duration(l.Window.DurationMs) * time.Millisecond
 	if duration > 0 {
 		seconds := int64(duration / time.Second)
 		window.WindowSeconds = &seconds
-		if !window.ResetAt.IsZero() && pct <= 100 {
+		if ok && !window.ResetAt.IsZero() && l.Window.ResetLabel == "" && pct <= 100 {
 			window.Pace = linearUsagePace(pct, window.ResetAt.Add(-duration), window.ResetAt, fetchedAt)
 		}
 	}
@@ -331,45 +361,115 @@ func (d ompOutput) providers(now time.Time) []ompProvider {
 	return providers
 }
 
-// withEarlierReadings gives each unread account its own last reading, and keeps
-// accounts in their earlier order so their numbers stay stable.
-func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
-	position := func(account ompAccount) int {
-		i := slices.IndexFunc(earlier, func(e ompAccount) bool { return e.same(account.ompIdentity) })
-		if i < 0 && len(p.accounts) == 1 && len(earlier) == 1 && account.ompIdentity == (ompIdentity{}) &&
-			(account.apiKey || earlier[0].ompIdentity == (ompIdentity{})) {
-			return 0 // API keys carry no identity; a sole account is still itself
+// earlierPositions finds each account in the earlier list, or -1.
+func (p ompProvider) earlierPositions(earlier []ompAccount) []int {
+	positions, claimed := make([]int, len(p.accounts)), make([]bool, len(earlier))
+	for i, account := range p.accounts {
+		positions[i] = -1
+		for j, e := range earlier {
+			if !claimed[j] && e.same(account.ompIdentity) {
+				positions[i], claimed[j] = j, true
+				break
+			}
 		}
-		return i
 	}
-	accounts := make([]ompAccount, 0, len(p.accounts))
-	order := map[int]int{}
-	for _, account := range p.accounts {
-		i := position(account)
+	for i, account := range p.accounts {
+		if positions[i] >= 0 {
+			continue
+		}
+		// omp can learn a login's organization between polls.
+		match := -1
+		for j, e := range earlier {
+			if claimed[j] || !e.shares(account.ompIdentity) || e.conflicts(account.ompIdentity) {
+				continue
+			}
+			if match >= 0 {
+				match = -1
+				break
+			}
+			match = j
+		}
+		// API keys carry no identity. A sole key is still the same account.
+		if len(p.accounts) == 1 && len(earlier) == 1 && account.ompIdentity == (ompIdentity{}) && earlier[0].ompIdentity == (ompIdentity{}) {
+			match = 0
+		}
+		if match >= 0 {
+			positions[i], claimed[match] = match, true
+		}
+	}
+	return positions
+}
+
+// withEarlierReadings gives each unread account its own newest reading, and
+// keeps accounts in their earlier order so their numbers stay stable.
+func (p ompProvider) withEarlierReadings(earlier []ompAccount) ompProvider {
+	type placed struct {
+		ompAccount
+		position int
+	}
+	var accounts []placed
+	positions := p.earlierPositions(earlier)
+	for i, account := range p.accounts {
+		position := positions[i]
 		if account.unread {
-			if i >= 0 && len(earlier[i].windows) > 0 {
-				account = earlier[i]
+			if position >= 0 && ompHasReading(earlier[position]) &&
+				(!ompHasReading(account) || earlier[position].fetchedAt.After(account.fetchedAt)) {
+				account = earlier[position]
 				account.unread = true
-			} else if account.apiKey {
+			} else if account.apiKey && !ompHasReading(account) {
 				continue // most API keys have no quota to read
 			}
 		}
-		if i < 0 {
-			i = len(earlier) + len(accounts)
+		if position < 0 {
+			position = len(earlier) + i
 		}
-		order[len(accounts)] = i
-		accounts = append(accounts, account)
+		accounts = append(accounts, placed{account, position})
 	}
-	indices := make([]int, len(accounts))
-	for i := range indices {
-		indices[i] = i
-	}
-	slices.SortStableFunc(indices, func(a, b int) int { return order[a] - order[b] })
+	slices.SortStableFunc(accounts, func(a, b placed) int { return a.position - b.position })
 	p.accounts = make([]ompAccount, len(accounts))
-	for to, from := range indices {
-		p.accounts[to] = accounts[from]
+	for i, account := range accounts {
+		p.accounts[i] = account.ompAccount
 	}
 	return p
+}
+
+// readFromCodexbar replaces the reading of an unread account with codexbar's
+// newer one. It needs to be certain which account codexbar read.
+func (p ompProvider) readFromCodexbar(u *ProviderUsage) bool {
+	codexbar, match := u.codexbarIdentity(), -1
+	for i, account := range p.accounts {
+		if codexbar.conflicts(account.ompIdentity) {
+			continue
+		}
+		if match >= 0 {
+			return false
+		}
+		match = i
+	}
+	if match < 0 || len(u.Windows) == 0 || len(p.accounts) > 1 && !codexbar.shares(p.accounts[match].ompIdentity) {
+		return false
+	}
+	account := &p.accounts[match]
+	if !account.unread || u.FetchedAt.Before(account.fetchedAt) {
+		return false
+	}
+	account.windows = slices.Clone(u.Windows)
+	for i, pace := range []*Pace{u.PacePrime, u.PaceSec} {
+		if i < len(account.windows) && account.windows[i].Pace == nil && u.Provider != "codex" {
+			account.windows[i].Pace = pace
+		}
+	}
+	account.plan, account.fetchedAt, account.unread = u.Plan, u.FetchedAt, false
+	return true
+}
+
+func countAccounts(accounts []ompAccount, match func(ompAccount) bool) (count int) {
+	for _, account := range accounts {
+		if match(account) {
+			count++
+		}
+	}
+	return count
 }
 
 func (p ompProvider) any(match func(ompAccount) bool) bool {
@@ -377,26 +477,45 @@ func (p ompProvider) any(match func(ompAccount) bool) bool {
 }
 
 func ompHasReading(a ompAccount) bool   { return len(a.windows) > 0 }
+func ompNoReading(a ompAccount) bool    { return len(a.windows) == 0 }
 func ompFreshReading(a ompAccount) bool { return len(a.windows) > 0 && !a.unread }
 func ompUnread(a ompAccount) bool       { return a.unread }
+
+// ompAccountNames labels accounts, adding detail only to names that repeat.
+func ompAccountNames(accounts []ompAccount) []string {
+	names := make([]string, len(accounts))
+	for i, account := range accounts {
+		names[i] = cmp.Or(account.email, account.accountID, account.projectID)
+	}
+	for _, detail := range []func(ompAccount) string{
+		func(a ompAccount) string { return a.orgName },
+		func(a ompAccount) string { return a.orgID },
+		func(a ompAccount) string { return a.accountID },
+	} {
+		seen := map[string]int{}
+		for _, name := range names {
+			seen[strings.ToLower(name)]++
+		}
+		for i, account := range accounts {
+			if extra := detail(account); names[i] != "" && extra != "" && extra != names[i] && seen[strings.ToLower(names[i])] > 1 {
+				names[i] += " · " + extra
+			}
+		}
+	}
+	return names
+}
 
 // card combines the accounts into one provider card. With several accounts each
 // window carries its account's 1-based position; the names stay private.
 func (p ompProvider) card() ProviderUsage {
-	card := ProviderUsage{Provider: p.id, Source: sourceOmp, omp: slices.Clone(p.accounts)}
-	unread, planSet := 0, false
-	for i := range card.omp {
-		account := &card.omp[i]
-		account.name = account.email
-		if account.orgName != "" && account.email != "" && slices.ContainsFunc(card.omp[:i], func(other ompAccount) bool {
-			return strings.EqualFold(other.email, account.email)
-		}) {
-			account.name += " · " + account.orgName // one login with several organizations
-		}
-		if account.unread {
-			unread++
-		}
-		if !ompHasReading(*account) {
+	card := ProviderUsage{
+		Provider: p.id, Source: sourceOmp, accounts: p.accounts,
+		accountsUnread: countAccounts(p.accounts, ompUnread),
+		accountsHidden: countAccounts(p.accounts, ompNoReading),
+	}
+	several, planSet := len(p.accounts) > 1, false
+	for i, account := range p.accounts {
+		if ompNoReading(account) {
 			continue
 		}
 		if !planSet {
@@ -408,29 +527,23 @@ func (p ompProvider) card() ProviderUsage {
 			card.FetchedAt = account.fetchedAt
 		}
 		for _, window := range account.windows {
-			if len(card.omp) > 1 {
-				window.Account = i + 1
-				window.FetchedAt = account.fetchedAt
-				window.sourceExtraID = fmt.Sprintf("%d/%s", i+1, window.sourceExtraID)
+			if several {
+				window.Account, window.FetchedAt = i+1, account.fetchedAt
+				window.sourceSlot = nil // a slot is unique only within one account
+				if window.sourceExtraID != "" {
+					window.sourceExtraID = fmt.Sprintf("%d/%s", i+1, window.sourceExtraID)
+				}
 			}
 			card.Windows = append(card.Windows, window)
 		}
 	}
-	if unread > 0 && len(card.omp) > 1 {
-		card.DetailWarning = fmt.Sprintf("omp could not read %d of %d accounts.", unread, len(card.omp))
+	if several {
+		card.accountNames = ompAccountNames(p.accounts)
+		if card.accountsUnread > 0 {
+			card.DetailWarning = fmt.Sprintf("omp could not read %d of %d accounts.", card.accountsUnread, len(p.accounts))
+		}
 	}
 	return card
-}
-
-func (u *ProviderUsage) ompAccountNames() []string {
-	if len(u.omp) < 2 {
-		return nil
-	}
-	names := make([]string, len(u.omp))
-	for i, account := range u.omp {
-		names[i] = account.name
-	}
-	return names
 }
 
 // --- command -------------------------------------------------------------------
@@ -535,101 +648,99 @@ func ompAllowed(cfg map[string]any, id string) bool {
 	return len(allowed) == 0 || slices.Contains(allowed, providersAll) || slices.Contains(allowed, id)
 }
 
+// ompUnreadAfter is the age at which a reading counts as unread. omp returns an
+// account's last good report when it cannot fetch a new one.
+func ompUnreadAfter(pollMinutes float64) time.Duration {
+	return max(10*time.Minute, time.Duration(2*pollMinutes*float64(time.Minute)))
+}
+
 // mergeOmp adds omp's readings to a report that the other sources have filled.
 // earlier is the previous report. An account keeps its reading from there only
 // while omp fails or still has the account but could not read it.
-func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, earlier *AllProvidersReport) {
+func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, earlier *AllProvidersReport, now time.Time) {
 	if result == nil {
 		return
 	}
-	r.OmpUsage = &result.status
-	cached := map[string]*ProviderUsage{}
-	if earlier != nil {
-		for i := range earlier.Providers {
-			cached[earlier.Providers[i].Provider] = &earlier.Providers[i]
-		}
+	r.OmpUsage, r.ompAccounts = &result.status, map[string][]ompAccount{}
+	if earlier == nil {
+		earlier = &AllProvidersReport{}
 	}
 	providers, reason := result.providers, "omp could not read usage for this provider"
 	if !result.status.Installed {
 		reason = "omp usage failed: " + result.status.Error
-		for id, card := range cached {
-			if len(card.omp) == 0 {
-				continue
+		for _, id := range slices.Sorted(maps.Keys(earlier.ompAccounts)) {
+			accounts := slices.Clone(earlier.ompAccounts[id])
+			for i := range accounts {
+				accounts[i].unread = true
 			}
-			provider := ompProvider{id: id, accounts: slices.Clone(card.omp)}
-			for i := range provider.accounts {
-				provider.accounts[i].unread = true
-			}
-			providers = append(providers, provider)
+			providers = append(providers, ompProvider{id: id, accounts: accounts})
 		}
-		slices.SortFunc(providers, func(a, b ompProvider) int { return strings.Compare(a.id, b.id) })
 	}
 	for _, provider := range providers {
 		id := provider.id
-		before := cached[id]
-		if before != nil {
-			provider = provider.withEarlierReadings(before.omp)
-		} else {
-			provider = provider.withEarlierReadings(nil)
+		for i := range provider.accounts {
+			if account := &provider.accounts[i]; now.Sub(account.fetchedAt) > ompUnreadAfter(r.PollMinutes) && ompHasReading(*account) {
+				account.unread = true
+			}
 		}
+		provider = provider.withEarlierReadings(earlier.ompAccounts[id])
 		if len(provider.accounts) == 0 || id == "augment" || id == "auggie" {
 			continue // Augment is read from its own Analytics API
 		}
 		// Listed in Settings even when the allowlist excludes it, so its Show
 		// usage switch can add it.
 		r.ompDetected = append(r.ompDetected, id)
-		if !ompAllowed(cfg, id) {
+		if !ompAllowed(cfg, id) || providerDisabled(cfg, id) {
 			continue
 		}
-		existing := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id })
-		switch id {
-		case "opencodego":
-			if useAuthJSON(cfg) || openCodeOAuth(cfg) {
-				continue // the operator pinned which login to report
-			}
-		case "cursor":
+		if id == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
+			continue // the operator pinned which login to report
+		}
+		r.ompAccounts[id] = provider.accounts
+		var current *ProviderUsage
+		if i := slices.IndexFunc(r.Providers, func(u ProviderUsage) bool { return u.Provider == id }); i >= 0 {
+			current = &r.Providers[i]
+		}
+		if id == "cursor" && (current != nil || r.cursorVerificationFailed) {
 			// Cursor's own integration has more detail and honors the selected
 			// team. omp only fills in when it has no usage and no team failed.
-			if existing >= 0 || r.cursorVerificationFailed {
-				continue
-			}
+			continue
 		}
-		if !provider.any(ompFreshReading) {
-			// Another source's fresh reading beats an earlier one from omp.
-			if existing >= 0 {
+		if current != nil {
+			if provider.readFromCodexbar(current) && len(provider.accounts) == 1 {
+				continue // codexbar's card already shows this account
+			}
+			if !provider.any(ompFreshReading) {
+				// A fresh reading beats earlier ones, but says nothing about
+				// omp's accounts.
+				current.accountsHidden = len(provider.accounts)
+				current.accountsUnread = countAccounts(provider.accounts, ompUnread)
 				continue
 			}
-			if provider.any(ompUnread) {
-				r.addFailure(id, reason)
-			}
-			if provider.any(ompHasReading) {
-				card := provider.card()
-				if before != nil && before.hasCodexbarDetails() {
-					details := *before
-					details.applyOmp(card)
-					card = details
-				}
-				r.Providers = append(r.Providers, card)
-			}
+			current.applyOmp(provider.card())
+			continue
+		}
+		fresh := provider.any(ompFreshReading)
+		if !fresh && provider.any(ompUnread) {
+			r.addFailure(id, reason)
+		}
+		if !provider.any(ompHasReading) {
 			continue
 		}
 		card := provider.card()
-		if existing < 0 && before != nil && before.hasCodexbarDetails() && r.codexbarFailed(id) {
-			details := *before
-			details.applyOmp(card)
-			if details.hasCodexbarDetails() {
-				// The failure entry marks these details as an earlier reading.
-				r.addFailure(id, "CodexBar could not refresh this provider's extra details")
-				r.Providers = append(r.Providers, details)
-				continue
+		if i := slices.IndexFunc(earlier.Providers, func(u ProviderUsage) bool { return u.Provider == id }); i >= 0 && r.codexbarFailed(id) {
+			if details := earlier.Providers[i]; details.hasCodexbarDetails() {
+				details.applyOmp(card)
+				card = details
 			}
 		}
-		if existing >= 0 {
-			r.Providers[existing].applyOmp(card)
-		} else {
-			r.Providers = append(r.Providers, card)
+		if card.hasCodexbarDetails() {
+			// The failure entry marks these details as an earlier reading.
+			r.addFailure(id, "CodexBar could not refresh this provider's extra details")
+		} else if fresh {
+			r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
 		}
-		r.Unavailable = slices.DeleteFunc(r.Unavailable, func(e ProviderError) bool { return e.Provider == id })
+		r.Providers = append(r.Providers, card)
 	}
 }
 
@@ -652,22 +763,28 @@ func (u *ProviderUsage) hasCodexbarDetails() bool {
 	return u.ResetCredits != nil || u.codexCreditBalance != nil || u.CopilotCredits != nil
 }
 
+// codexbarIdentity is the account codexbar read, as far as it says.
+func (u *ProviderUsage) codexbarIdentity() ompIdentity {
+	identity := ompIdentity{email: u.accountEmail}
+	if u.Provider == "codex" {
+		identity.accountID = u.accountID // both sources use the ChatGPT account id
+	}
+	return identity
+}
+
 // applyOmp updates a card's quota windows and plan. Details only codexbar has,
 // such as reset credits, stay unless they belong to a different account.
 func (u *ProviderUsage) applyOmp(card ProviderUsage) {
-	codexbar := ompIdentity{email: u.accountEmail}
-	if u.Provider == "codex" {
-		codexbar.accountID = u.accountID // both sources use the ChatGPT account id
-	}
-	if !slices.ContainsFunc(card.omp, func(a ompAccount) bool { return !codexbar.conflicts(a.ompIdentity) }) {
+	if codexbar := u.codexbarIdentity(); !slices.ContainsFunc(card.accounts, func(a ompAccount) bool { return !codexbar.conflicts(a.ompIdentity) }) {
 		*u = card
 		return
 	}
-	if card.Plan != "" || len(card.omp) > 1 {
+	if card.Plan != "" || len(card.accounts) > 1 {
 		u.Plan = card.Plan
 	}
 	u.Windows, u.FetchedAt, u.Source = card.Windows, card.FetchedAt, card.Source
-	u.omp, u.DetailWarning = card.omp, card.DetailWarning
+	u.DetailWarning, u.accounts, u.accountNames = card.DetailWarning, card.accounts, card.accountNames
+	u.accountsHidden, u.accountsUnread = card.accountsHidden, card.accountsUnread
 	// These described codexbar's windows. omp's windows carry their own pace.
 	u.PacePrime, u.PaceSec = nil, nil
 }
