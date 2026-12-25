@@ -340,8 +340,9 @@ leaves the other's readings in place.
 - When omp fails, or cannot read an account that is still signed in, that
   account's last reading stays with its age. Signing out of omp removes it. A
   reading that omp does return always replaces the last one.
-- A Claude API key without usage is not listed. It can still work when a
-  subscription is used up, so the MCP tool then does not report exhausted quota.
+- omp stops mentioning Claude API keys once it has usage for a Claude
+  subscription. As with CodexBar, exhausted quota then means the subscription's.
+  A pay-as-you-go key can still work.
 - Quota from the two sources is never combined, because CodexBar rarely says
   which login it read. If omp could not read any account, a newer CodexBar card
   is shown instead. While an account is unread and CodexBar has quota for the

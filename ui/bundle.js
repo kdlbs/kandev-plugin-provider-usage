@@ -2029,21 +2029,80 @@ var PROVIDER_SETTING_FIELDS = {
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
 };
 
-// Other names that CodexBar's CLI accepts, by the id in its output. The CLI does
-// not accept every output id, so the allowlist is written with its own names.
-var PROVIDER_ID_ALIASES = {
-  opencode: "opencodego", "alibaba-token-plan": "alibabatokenplan", "alibaba-token": "alibabatokenplan", "bailian-token-plan": "alibabatokenplan",
-  "command-code": "commandcode", "kimi-ai": "kimi", "kiro-cli": "kiro", "mini-max": "minimax", "muse-code": "muse", "z.ai": "zai",
-  "synthetic.new": "synthetic", ven: "venice", nw: "neuralwatt", neural: "neuralwatt", "litellm-proxy": "litellm",
-};
-var CODEXBAR_CLI_NAMES = { alibabatokenplan: "alibaba-token-plan" };
+// Other names that CodexBar's CLI accepts, after the id in its output. The CLI
+// does not accept every output id, so the allowlist is written with its own names.
+var CODEXBAR_NAMES = `abacus: abacus-ai abacusai
+aiand: ai& ai-and
+alibaba: alibaba-coding-plan bailian
+alibabatokenplan: alibaba-token alibaba-token-plan bailian-token-plan
+azureopenai: aoai azure-openai
+bedrock: aws-bedrock
+chutes: chutes.ai
+claudeplatform: claude-platform
+clawrouter: claw-router
+codebuff: manicode
+commandcode: command-code
+deepgram: dg
+deepinfra: deep-infra di
+deepseek: deep-seek ds
+doubao: ark bytedance volcengine
+elevenlabs: 11labs eleven
+fireworks: fw
+gitkraken: gk
+groq: groq-api groqcloud
+helmcode: helm-code
+huggingface: hf
+ibmbob: bob bobshell ibm-bob
+kilo: kilo-ai
+kimi: kimi-ai
+kiro: kiro-cli
+litellm: litellm-proxy
+llmproxy: llm-api-key-proxy llm-proxy
+longcat: lc long-cat
+mimo: xiaomi-mimo
+minimax: mini-max
+mistral: mistral-ai
+muse: muse-code
+neuralwatt: neural nw
+notion: notion-ai notionai
+nous: hermes nous-portal
+openai: openai-api
+opendesign: open-design
+openrouter: or
+qwencloud: qwen qwen-cloud qwen-token-plan
+replicate: r8
+sakana: sakana-ai
+stepfun: sf step-fun
+sub2api: sub-2-api
+synthetic: synthetic.new
+t3chat: t3 t3-chat
+traecn: trae-cn
+venice: ven
+warp: warp-ai warp-terminal
+wayfinder: wayfinder-router
+zai: z.ai
+zenmux: zen-mux`;
+var PROVIDER_ID_ALIASES = { opencode: "opencodego" };
+CODEXBAR_NAMES.split("\n").forEach(function (line) {
+  var parts = line.split(": ");
+  parts[1].split(" ").forEach(function (name) { PROVIDER_ID_ALIASES[name] = parts[0]; });
+});
+var CODEXBAR_CLI_NAMES = { abacus: "abacusai", alibabatokenplan: "alibaba-token-plan" };
+// An omp extension can use any id, such as "constructor".
+[PROVIDER_LABELS, PROVIDER_ICON, PROVIDER_SVG, PROVIDER_SETTING_FIELDS, PROVIDER_ID_ALIASES, CODEXBAR_CLI_NAMES].forEach(function (map) { Object.setPrototypeOf(map, null); });
 
 function settingsList(value) {
   return String(value || "").toLowerCase().split(",").map(function (id) { return PROVIDER_ID_ALIASES[id.trim()] || id.trim(); }).filter(Boolean);
 }
 
+// "both" is CodexBar's selector for Codex and Claude.
+function settingsAllowed(config) {
+  return settingsList(String(config.codexbar_providers || "").replace(/(^|,)\s*both\s*(?=,|$)/i, "$1codex,claude"))
+    .filter(function (id, i, list) { return list.indexOf(id) === i; });
+}
+
 function settingsProviderEnabled(config, id) {
-  var allowed = settingsList(config.codexbar_providers);
+  var allowed = settingsAllowed(config);
   return settingsList(config.disabled_providers).indexOf(id) < 0 &&
     (id === "augment" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
 }
@@ -2075,7 +2134,7 @@ function applySettingsChanges(config, changed) {
       if (!value) disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
       else delete next.disabled_providers;
-      var allowed = settingsList(next.codexbar_providers);
+      var allowed = settingsAllowed(next);
       if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
         next.codexbar_providers = allowed.concat(id).map(function (other) { return CODEXBAR_CLI_NAMES[other] || other; }).join(",");
       }

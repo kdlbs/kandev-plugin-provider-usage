@@ -57,7 +57,7 @@ func ompProviderID(id string) string {
 	if alias := ompProviderAliases[id]; alias != "" {
 		return alias
 	}
-	if codexbarOutputID(id) != id || providerAliases[id] != "" || slices.Contains(codexbarOtherNames, id) || slices.Contains(reservedIDs, id) {
+	if codexbarOutputID(id) != id || providerAliases[id] != "" || slices.Contains(reservedIDs, id) {
 		return "omp-" + id // an extension's own id, which settings read as something else
 	}
 	return id
@@ -617,7 +617,7 @@ func ompAccountNames(accounts []ompAccount) []string {
 // card combines the accounts into one provider card. With several accounts each
 // window carries its account's 1-based position; the names stay private.
 func (p ompProvider) card() (card ProviderUsage) {
-	hidden := countAccounts(p.accounts, func(a ompAccount) bool { return ompNoReading(a) || a.mayHideOrg() })
+	hidden := countAccounts(p.accounts, func(a ompAccount) bool { return ompNoReading(a) || a.unclear || a.mayHideOrg() })
 	p.accounts = p.metered()
 	card = ProviderUsage{
 		Provider: p.id, Source: sourceOmp, accounts: p.accounts,
@@ -742,23 +742,13 @@ func (p *plugin) startOmp(ctx context.Context, cfg map[string]any) func() *ompRe
 	return func() *ompResult { return <-done }
 }
 
-// codexbarOtherNames are the names CodexBar's CLI accepts for providers that omp
-// cannot read, where they differ from the id in its output.
-var codexbarOtherNames = strings.Fields(`
-	11labs abacus-ai abacusai ai& ai-and alibaba-coding-plan aoai ark aws-bedrock azure-openai bailian
-	bob bobshell bytedance chutes.ai claude-platform claw-router deep-infra deep-seek dg di ds eleven fw
-	gk groq-api groqcloud helm-code hermes hf ibm-bob kilo-ai lc llm-api-key-proxy llm-proxy long-cat
-	manicode mistral-ai notion-ai notionai nous-portal open-design openai-api or qwen qwen-cloud
-	qwen-token-plan r8 sakana-ai sf step-fun sub-2-api t3 t3-chat trae-cn volcengine warp-ai
-	warp-terminal wayfinder-router xiaomi-mimo zen-mux`)
-
 // dropUnrequested removes CodexBar's answers about another provider than the one
 // asked for. The allowlist also selects providers that only omp has, and
 // CodexBar's CLI answers a name it does not know with its default provider.
 func dropUnrequested(cfg map[string]any, entries []cbEntry) []cbEntry {
 	return slices.DeleteFunc(entries, func(e cbEntry) bool {
 		id := codexbarOutputID(e.requested)
-		if id == "" || e.Provider == "" || e.Provider == id || id == providersBoth || slices.Contains(codexbarOtherNames, id) {
+		if id == "" || e.Provider == "" || e.Provider == id {
 			return false
 		}
 		// An omp extension can have any id, so with omp on no other name is trusted.
@@ -785,9 +775,9 @@ func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult 
 }
 
 func ompAllowed(cfg map[string]any, id string) bool {
-	allowed := parseProviderList(trimmedString(cfg[configKeyProviders]))
+	allowed := allowedProviders(cfg)
 	return !providerDisabled(cfg, id) && (len(allowed) == 0 || slices.ContainsFunc(allowed, func(name string) bool {
-		return name == providersAll || codexbarOutputID(name) == id || name == providersBoth && (id == "codex" || id == "claude")
+		return name == providersAll || codexbarOutputID(name) == id
 	}))
 }
 

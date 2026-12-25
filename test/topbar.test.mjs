@@ -402,6 +402,35 @@ test("Settings offers a usage refresh for omp logins that a local scan cannot fi
   }
 });
 
+test("Settings resolves CodexBar's selectors and names to the providers they show", async () => {
+  for (const [codexbar_providers, id, off, on] of [
+    ["both", "claude", "claude", undefined],
+    ["claude, Both", "codex", "codex", undefined],
+    ["groqcloud", "groq", "groq", undefined],
+    ["both", "groq", undefined, "codex,claude,groq"],
+  ]) {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, { ...snapshot, providers: [{ provider: id, windows: [] }] }, { codexbar_providers });
+    const box = () => nodes(settingsInput(app.render(), "shown_providers"), n => n.props.type === "checkbox" && n.props.value === id)[0];
+    assert.equal(box().props.checked, !on, codexbar_providers + " shows " + id);
+    box().props.onChange({ target: { checked: !!on } });
+    nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
+    app.requests.at(-1).resolve({ config: { codexbar_providers } }); await flush();
+    const saved = JSON.parse(app.requests.at(-1).init.body).config;
+    assert.deepEqual(saved, on ? { codexbar_providers: on } : { codexbar_providers, disabled_providers: off });
+    app.unmount();
+  }
+});
+
+test("Settings lists an omp extension whose id is a JavaScript object property", async () => {
+  for (const id of ["constructor", "__proto__", "toString"]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, { ...snapshot, providers: [{ provider: id, windows: [] }, { provider: "codex", windows: [] }] });
+    assert.equal(nodes(tree, n => n.props["data-provider-settings"] === id).length, 1);
+    app.unmount();
+  }
+});
+
 test("the omp section shows what omp supplied or why it failed", async () => {
   for (const [omp_usage, expected] of [
     [{ installed: true, version: "19.8.11", source: "path", command: "/usr/bin/omp" }, /Connected.*Supplies Codex.*v19\.8\.11/s],

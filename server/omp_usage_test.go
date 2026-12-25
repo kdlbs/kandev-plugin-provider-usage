@@ -1102,8 +1102,41 @@ func TestOmpExtensionNamedLikeAnAliasIsItsOwnProvider(t *testing.T) {
 	}
 }
 
+func TestCodexbarNamesAreTheSameInSettings(t *testing.T) {
+	bundle, err := os.ReadFile("../ui/bundle.js")
+	require.NoError(t, err)
+	require.Contains(t, string(bundle), "`"+codexbarNames+"`")
+	require.Equal(t, "groq", codexbarOutputID("groqcloud"))
+	require.Equal(t, "zai", codexbarOutputID("z.ai"))
+}
+
+func TestOmpBothSelectorKeepsCodexbarsCardThroughItsFailure(t *testing.T) {
+	doc := ompDoc(ompSimple("openai-codex", "a@example.com", "0.3"))
+	codexbar := map[string][]byte{"claude": ompCodexbar("claude", "a@example.com", 5), "codex": ompCodexbar("codex", "a@example.com", 61)}
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "both"}, codexbar, &doc)
+	p.pollOnce(context.Background(), 0)
+	codexbar["claude"], codexbar["codex"] = []byte("not json"), []byte("not json")
+	report := p.pollOnce(context.Background(), 0)
+	require.Equal(t, []float64{5}, ompShown(ompCard(t, report, "claude")))
+	require.Equal(t, []float64{30}, ompShown(ompCard(t, report, "codex")))
+	for _, failure := range report.Unavailable {
+		require.Contains(t, []string{"claude", "codex"}, failure.Provider)
+	}
+}
+
+func TestOmpReportNamingTwoAccountsWithholdsExhaustion(t *testing.T) {
+	limit := func(account, fraction string) string {
+		return `{"id":"` + account + `","label":"Quota","scope":{"provider":"extension","shared":true,"accountId":"` + account + `"},"window":{"id":"5h","label":"5 Hour"},"amount":{"usedFraction":` + fraction + `,"unit":"percent"}}`
+	}
+	for second, state := range map[string]string{"a": "quota_exhausted", "b": "available"} {
+		doc := ompDoc(`{"provider":"extension","fetchedAt":1798113600000,"metadata":{},"limits":[` + limit("a", "1") + `,` + limit(second, "0.2") + `]}`)
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), "extension")
+		require.Equal(t, state, record["availability_state"], second)
+	}
+}
+
 func TestOmpUnderstandsCodexbarsBothSelector(t *testing.T) {
-	both := []byte(`[` + strings.Trim(string(ompCodexbar("claude", "a@example.com", 5)), "[]\n") + `,` + strings.Trim(string(ompCodexbar("codex", "a@example.com", 6)), "[]\n") + `]`)
+	both := map[string][]byte{"claude": ompCodexbar("claude", "a@example.com", 5), "codex": ompCodexbar("codex", "a@example.com", 6)}
 	for name, tc := range map[string]struct {
 		doc  []byte
 		want []float64
@@ -1111,7 +1144,7 @@ func TestOmpUnderstandsCodexbarsBothSelector(t *testing.T) {
 		"omp has no accounts": {ompDoc(), []float64{5, 6}},
 		"omp reads one":       {ompDoc(ompSimple("openai-codex", "a@example.com", "0.3"), ompSimple("synthetic", "", "0.4")), []float64{5, 30}},
 	} {
-		report := ompPlugin(t, map[string]any{"codexbar_providers": "both"}, map[string][]byte{"both": both}, &tc.doc).pollOnce(context.Background(), 0)
+		report := ompPlugin(t, map[string]any{"codexbar_providers": "both"}, both, &tc.doc).pollOnce(context.Background(), 0)
 		require.Len(t, report.Providers, 2, name)
 		require.Equal(t, tc.want, append(ompShown(ompCard(t, report, "claude")), ompShown(ompCard(t, report, "codex"))...), name)
 	}

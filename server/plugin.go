@@ -677,24 +677,70 @@ var providerAliases = map[string]string{
 	"opencode": "opencodego",
 }
 
-// codexbarOutputIDs maps the other names that CodexBar's CLI accepts for
-// providers that omp can also read to the ids in its output.
-var codexbarOutputIDs = map[string]string{
-	"alibaba-token-plan": "alibabatokenplan",
-	"alibaba-token":      "alibabatokenplan",
-	"bailian-token-plan": "alibabatokenplan",
-	"command-code":       "commandcode",
-	"kimi-ai":            "kimi",
-	"kiro-cli":           "kiro",
-	"mini-max":           "minimax",
-	"muse-code":          "muse",
-	"z.ai":               "zai",
-	"synthetic.new":      "synthetic",
-	"ven":                "venice",
-	"nw":                 "neuralwatt",
-	"neural":             "neuralwatt",
-	"litellm-proxy":      "litellm",
-}
+// codexbarOutputIDs maps the other names that CodexBar's CLI accepts to the
+// provider ids in its output, as of CodexBar 0.83.0. Settings has the same table.
+var codexbarOutputIDs = func() map[string]string {
+	ids := map[string]string{}
+	for line := range strings.Lines(codexbarNames) {
+		id, names, _ := strings.Cut(line, ":")
+		for _, name := range strings.Fields(names) {
+			ids[name] = id
+		}
+	}
+	return ids
+}()
+
+const codexbarNames = `abacus: abacus-ai abacusai
+aiand: ai& ai-and
+alibaba: alibaba-coding-plan bailian
+alibabatokenplan: alibaba-token alibaba-token-plan bailian-token-plan
+azureopenai: aoai azure-openai
+bedrock: aws-bedrock
+chutes: chutes.ai
+claudeplatform: claude-platform
+clawrouter: claw-router
+codebuff: manicode
+commandcode: command-code
+deepgram: dg
+deepinfra: deep-infra di
+deepseek: deep-seek ds
+doubao: ark bytedance volcengine
+elevenlabs: 11labs eleven
+fireworks: fw
+gitkraken: gk
+groq: groq-api groqcloud
+helmcode: helm-code
+huggingface: hf
+ibmbob: bob bobshell ibm-bob
+kilo: kilo-ai
+kimi: kimi-ai
+kiro: kiro-cli
+litellm: litellm-proxy
+llmproxy: llm-api-key-proxy llm-proxy
+longcat: lc long-cat
+mimo: xiaomi-mimo
+minimax: mini-max
+mistral: mistral-ai
+muse: muse-code
+neuralwatt: neural nw
+notion: notion-ai notionai
+nous: hermes nous-portal
+openai: openai-api
+opendesign: open-design
+openrouter: or
+qwencloud: qwen qwen-cloud qwen-token-plan
+replicate: r8
+sakana: sakana-ai
+stepfun: sf step-fun
+sub2api: sub-2-api
+synthetic: synthetic.new
+t3chat: t3 t3-chat
+traecn: trae-cn
+venice: ven
+warp: warp-ai warp-terminal
+wayfinder: wayfinder-router
+zai: z.ai
+zenmux: zen-mux`
 
 func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
 
@@ -706,9 +752,12 @@ func outputIDs(names []string) []string {
 }
 
 // codexbarCLIName names a provider for CodexBar's CLI. The CLI does not accept
-// this output id, and answers an unknown name with another provider's usage.
+// these output ids, and answers an unknown name with another provider's usage.
 func codexbarCLIName(id string) string {
-	if id == "alibabatokenplan" {
+	switch id {
+	case "abacus":
+		return "abacusai"
+	case "alibabatokenplan":
 		return "alibaba-token-plan"
 	}
 	return id
@@ -1340,7 +1389,15 @@ func (p *plugin) configuredCommand(ctx context.Context) string {
 // configuredProviders parses the comma-separated provider allowlist. Empty means
 // "use the curated default set".
 func (p *plugin) configuredProviders(ctx context.Context) []string {
-	return p.configuredList(ctx, configKeyProviders)
+	return allowedProviders(p.config(ctx))
+}
+
+func allowedProviders(cfg map[string]any) []string {
+	names := parseProviderList(trimmedString(cfg[configKeyProviders]))
+	if i := slices.Index(names, providersBoth); i >= 0 { // CodexBar's selector for these two
+		names = slices.Replace(names, i, i+1, "codex", "claude")
+	}
+	return names
 }
 
 // pollInterval reads the background refresh interval from config (minutes),
