@@ -93,7 +93,7 @@ type ompLimit struct {
 		Tier        string `json:"tier"`
 		ModelID     string `json:"modelId"`
 		SharedGroup string `json:"sharedGroup"` // one part of the account's quota
-		Shared      bool   `json:"shared"` // covers the whole account
+		Shared      bool   `json:"shared"`      // covers the whole account
 	} `json:"scope"`
 	Window struct {
 		ID         string  `json:"id"`
