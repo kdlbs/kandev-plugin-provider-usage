@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +66,11 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 			record["warnings"] = append(warnings, "Latest provider refresh failed; cached telemetry is retained.")
 			result["partial"] = true
 		}
+		if slices.ContainsFunc(usage.omp, ompUnread) {
+			warnings, _ := record["warnings"].([]any)
+			record["warnings"] = append(warnings, "One or more accounts could not be read.")
+			result["partial"] = true
+		}
 		providers = append(providers, record)
 		emitted[usage.Provider] = true
 	}
@@ -94,22 +100,25 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
 	var earliest time.Time
-	accounts, exhausted := map[int]bool{}, map[int]bool{}
+	exhausted := map[int]bool{}
 	for i, w := range u.Windows {
+		stale := stale
+		if !w.FetchedAt.IsZero() {
+			stale = int64(now.Sub(w.FetchedAt).Seconds()) >= staleAfter
+		}
 		windowState := "available"
 		if stale {
 			windowState = "telemetry_stale"
-		} else if w.UtilizationPct >= 100 && u.Provider != "augment" {
+		} else if w.exhausted() && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
-		accounts[w.Account] = true
-		if !stale && w.UtilizationPct >= 100 && !w.Scoped && u.Provider != "augment" {
+		if !stale && w.exhausted() && !w.Scoped && u.Provider != "augment" {
 			exhausted[w.Account] = true
 			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
 				earliest = w.ResetAt
 			}
 		}
-		if !stale && w.UtilizationPct >= 100 && w.Scoped {
+		if !stale && w.exhausted() && w.Scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")
 		}
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
@@ -129,8 +138,9 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		}
 		windows = append(windows, window)
 	}
-	// One account at its limit leaves the provider usable through the others.
-	if len(exhausted) > 0 && len(exhausted) == len(accounts) {
+	// The provider stays usable through any account that is not known to be at
+	// its limit, including accounts without a reading.
+	if len(exhausted) > 0 && len(exhausted) >= len(u.omp) {
 		state = "quota_exhausted"
 	} else if len(exhausted) > 0 {
 		earliest = time.Time{}

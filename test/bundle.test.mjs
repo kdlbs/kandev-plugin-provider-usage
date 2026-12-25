@@ -800,6 +800,8 @@ test("omp status row appears only while the source is on and names what it suppl
   assert.match(working, /v19\.8\.11 · source: PATH/);
   assert.match(working, /providers: Claude/);
   assert.doesNotMatch(working, /Cursor/);
+  assert.match(renderedText(ompRow(element, { omp_usage: { installed: true }, providers: [{ provider: "cursor", source: "web" }] })),
+    /supplies none of the providers shown/);
   const failed = renderedText(ompRow(element, {
     omp_usage: { installed: false, stage: "fetch", source: "path", error: "exit status 1", hint: "Run `omp usage`" },
   }));
@@ -821,6 +823,11 @@ test("several accounts share a provider panel under their own names", () => {
   assert.deepEqual(headings({ provider: "claude", windows, accounts: ["a@example.com", ""] }), ["a@example.com", "Account 2"]);
   assert.deepEqual(headings({ provider: "cursor", windows }), ["Account 1", "Account 2"]);
   assert.deepEqual(headings({ provider: "claude", windows: [{ label: "5-hour", utilization_pct: 1 }] }), []);
+  const now = new Date().toISOString(), earlier = new Date(Date.now() - 2 * 3600e3).toISOString();
+  assert.deepEqual(headings({ provider: "claude", fetched_at: now, accounts: ["a", "b"], windows: [
+    { account: 1, fetched_at: now, label: "5-hour", utilization_pct: 1 },
+    { account: 2, fetched_at: earlier, label: "5-hour", utilization_pct: 1 },
+  ] }), ["a", "b · updated 2h ago"]);
   const text = renderedText(providerPanel({ jsx: element, ui: { Button: "button" } }, { provider: "claude", windows }, 75, 90));
   assert.match(text, /40% in deficit/, "a window's own pace is shown for every provider");
 });

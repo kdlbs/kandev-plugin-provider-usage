@@ -328,6 +328,19 @@ test("Providers shown filters providers together with each section's Show usage 
   app.unmount();
 });
 
+test("providers found only by usage stay in Settings when the scan finished first", async () => {
+  const app = mount("plugin-settings"); app.render();
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "codex", via: "cli" }] });
+  app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex" } }); await flush();
+  app.render();
+  app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [],
+    detected_providers: [{ provider: "zai", via: "usage" }, { provider: "grok", via: "cli" }] }); await flush();
+  const tree = app.render();
+  assert.deepEqual(nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox").map(n => n.props.value), ["codex", "zai"],
+    "a local provider the later scan no longer finds is dropped");
+  app.unmount();
+});
+
 test("omp usage is off by default and asks for a path only when on", async () => {
   const app = mount("plugin-settings");
   let tree = await loadSettings(app, snapshot);

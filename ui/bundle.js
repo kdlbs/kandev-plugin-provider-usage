@@ -454,8 +454,10 @@ function providerWindows(h, p, warn, high, translation) {
     return windows.map(function (w, i) {
       var pace = w.pace || (p.provider !== "codex" && i < 2 ? paceFor[i] : null);
       var startsAccount = w.account && (!i || windows[i - 1].account !== w.account);
+      var age = startsAccount && relTime(w.fetched_at);
       return h("div", { key: i },
-        startsAccount ? h("div", { "data-usage-account": w.account, style: { fontSize: "11px", color: "var(--muted-foreground)", marginBottom: "6px", overflowWrap: "anywhere" } }, accountName(p, w.account)) : null,
+        startsAccount ? h("div", { "data-usage-account": w.account, style: { fontSize: "11px", color: "var(--muted-foreground)", marginBottom: "6px", overflowWrap: "anywhere" } },
+          accountName(p, w.account) + (age && age !== relTime(p.fetched_at) ? " · updated " + age : "")) : null,
         cleanWindow(h, w, warn, high, paceText(pace)));
     });
   }
@@ -1763,7 +1765,7 @@ function ompRow(h, d) {
     ok: true,
     title: "omp usage",
     detail: [(st.version ? "v" + st.version + " · " : "") + sourceText(st), st.command,
-      supplied.length ? "providers: " + supplied.join(", ") : "no accounts with usage"],
+      supplied.length ? "providers: " + supplied.join(", ") : "supplies none of the providers shown"],
     badge: "working",
   });
 }
@@ -2566,7 +2568,12 @@ function makeSettingsStatus(host) {
     }, []);
 
     var config = configState.data || {};
-    var providerData = Object.assign({}, state.data || {}, discovery.data ? { detected_providers: discovery.data.detected_providers } : {});
+    var providerData = state.data || {};
+    if (discovery.data) {
+      // A scan can finish before usage does. Keep providers that only usage found.
+      var usageOnly = (providerData.detected_providers || []).filter(function (provider) { return provider.via === "usage"; });
+      providerData = Object.assign({}, providerData, { detected_providers: usageOnly.concat(discovery.data.detected_providers || []) });
+    }
     var providers = settingsProviders(providerData);
     var hasProviders = providers.length > 0;
     var ready = !!(configState.data && (discovery.data || state.data));

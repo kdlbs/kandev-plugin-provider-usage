@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -227,7 +228,8 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		// previous poll. Retain it alongside the failure so agent-tool consumers
 		// receive a partial snapshot without triggering new provider I/O.
 		if prior != nil {
-			report.expireOmp(cfg, prior)
+			// mergeOmp has already kept the omp readings that are still valid.
+			maps.DeleteFunc(prior, func(_ string, usage ProviderUsage) bool { return usage.Source == sourceOmp })
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.
@@ -546,8 +548,6 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Providers omp has usage for, including ones the allowlist leaves out.
 	ompDetected []string
-	// Providers omp is signed in to but could not read.
-	ompPending []string
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
 }
@@ -562,7 +562,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i := range snapshot.Providers {
 		usage := &snapshot.Providers[i]
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.ompAccounts}
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.ompAccountNames()}
 	}
 	report := struct {
 		*AllProvidersReport
@@ -673,6 +673,8 @@ func showTabPercentages(mode string, providerCount int) bool {
 // itself can't run, it still tries providers with an independent integration
 // before returning the degraded report and setup guidance.
 func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllProvidersReport {
+	// Started first: resolving codexbar can spend the whole deadline on a download.
+	waitForOmp := p.startOmp(ctx, cfg)
 	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
@@ -686,9 +688,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
 	}
-	waitForOmp := p.startOmp(ctx, cfg)
 	defer func() {
-		report.mergeOmp(cfg, waitForOmp())
+		earlier, _ := p.currentSnapshot()
+		report.mergeOmp(cfg, waitForOmp(), earlier)
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {

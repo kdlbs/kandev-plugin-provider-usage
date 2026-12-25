@@ -325,16 +325,17 @@ leaves the other's readings in place.
 
 - omp's quota windows and plan replace CodexBar's for the same provider. Details
   only CodexBar reports, such as Codex reset credits and credit balance, stay on
-  the card unless CodexBar reports a different account from omp.
+  the card unless CodexBar reports a different account from omp. If CodexBar then
+  fails, its last details stay and the provider is marked as partly refreshed.
 - When omp has several accounts for one provider, they share its card. Each
   account's windows appear under its name, and the top bar shows the highest
   usage among them. The MCP tool calls them "Account 1", "Account 2" and so on,
-  never by name, and reports exhausted quota only when every account is
-  exhausted.
-- A provider that omp reports without any usage reading leaves the existing card
-  unchanged.
-- When omp fails, or cannot read an account that is still signed in, its last
-  reading stays on the card. Signing out of omp removes that reading.
+  never by name, and reports exhausted quota only when every account is known to
+  be exhausted. It follows omp's verdict, so a fully used window that paid
+  overage keeps working is not exhausted.
+- When omp fails, or cannot read an account that is still signed in, that
+  account's last reading stays with its age. Signing out of omp removes it.
+- A provider that omp cannot read at all leaves CodexBar's card unchanged.
 - Cursor keeps its own integration and selected team. omp supplies Cursor usage
   only when that integration has none. A **Login source** other than Automatic
   keeps OpenCode on the selected login, and Augment always uses its Analytics API.

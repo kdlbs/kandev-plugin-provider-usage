@@ -33,12 +33,24 @@ type UtilizationWindow struct {
 	// Account is the 1-based account this window belongs to when a provider
 	// reports several accounts, else 0.
 	Account int `json:"account,omitempty"`
+	// FetchedAt is when this account's windows were read, which can be earlier
+	// than the card. Set only alongside Account.
+	FetchedAt time.Time `json:"fetched_at,omitzero"`
+	// limitReached is the source's own verdict. It wins over UtilizationPct.
+	limitReached *bool
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
 	// source windows have been removed from the display slice.
 	sourceSlot *int
 	// Extra windows keep their adapter ID even if their display title changes.
 	sourceExtraID string
 	sourceExtraAt *int
+}
+
+func (w UtilizationWindow) exhausted() bool {
+	if w.limitReached != nil {
+		return *w.limitReached
+	}
+	return w.UtilizationPct >= 100
 }
 
 // Pace carries codexbar's optional burn-rate summary for a window ("52% in
@@ -83,10 +95,9 @@ type ProviderUsage struct {
 	// Antigravity usage, and combining codexbar details with omp usage.
 	accountID    string
 	accountEmail string
-	ompEmails    []string
-	// Account names in Account order. Published only by the authenticated
-	// providers webhook.
-	ompAccounts []string
+	// Every omp account behind this card, in Account order. Their names are
+	// published only by the authenticated providers webhook.
+	omp []ompAccount
 }
 
 type UsageSpend struct {
