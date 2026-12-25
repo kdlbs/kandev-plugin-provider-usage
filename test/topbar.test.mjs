@@ -384,15 +384,31 @@ test("a provider that only usage found leaves Settings once usage no longer has 
 });
 
 test("Settings keeps a provider whose detection changes between usage and the scan", async () => {
-  for (const [scan, usage] of [
-    [[{ provider: "claude", via: "usage" }], { usage_providers: ["claude"], detected_providers: [{ provider: "claude", via: "cli" }] }], // its CLI was removed
-    [[{ provider: "claude", via: "usage" }], { usage_providers: [], detected_providers: [{ provider: "claude", via: "configuration" }] }], // paused and signed out
+  for (const [name, config, usage] of [
+    ["its CLI was removed", {}, { usage_providers: ["muse"], detected_providers: [{ provider: "muse", via: "cli" }] }],
+    ["paused and signed out", { disabled_providers: "muse-code" }, { usage_providers: [], detected_providers: [{ provider: "muse", via: "configuration" }] }],
   ]) {
     const app = mount("plugin-settings"); app.render();
-    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: scan });
-    app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex" } });
+    app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [{ provider: "muse", via: "usage" }], provider_names: { "muse-code": "muse" } });
+    app.requests.find(r => r.url === "config").resolve({ config: { codexbar_providers: "codex", ...config } });
     app.requests.find(r => r.url === "webhooks/providers").resolve({ ...snapshot, providers: [], ...usage }); await flush();
-    assert.equal(nodes(app.render(), n => n.props["data-provider-settings"] === "claude").length, 1);
+    assert.equal(nodes(app.render(), n => n.props["data-provider-settings"] === "muse").length, 1, name);
+    app.unmount();
+  }
+});
+
+test("rescanning drops a provider whose local configuration was removed, unless it is paused", async () => {
+  for (const [config, expected] of [[{}, []], [{ disabled_providers: "devin" }, ["devin"]]]) {
+    const app = mount("plugin-settings");
+    const detected_providers = [{ provider: "devin", via: "configuration" }];
+    const ids = tree => nodes(tree, n => n.props["data-provider-settings"]).map(n => n.props["data-provider-settings"]).filter(id => id !== "omp");
+    const tree = await loadSettings(app, { ...snapshot, detected_providers, providers: [] }, config);
+    assert.deepEqual(ids(tree), ["devin"]);
+    nodes(tree, n => n.type === "button" && text(n) === "Rescan providers")[0].props.onClick();
+    const request = app.requests.at(-1);
+    assert.equal(request.url, "webhooks/discovery");
+    request.resolve({ detected_providers: expected.map(provider => ({ provider, via: "configuration" })) }); await flush();
+    assert.deepEqual(ids(app.render()), expected);
     app.unmount();
   }
 });

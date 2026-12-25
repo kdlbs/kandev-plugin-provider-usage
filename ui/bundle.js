@@ -2665,10 +2665,10 @@ function makeSettingsStatus(host) {
     if (discovery.data) {
       var detected = discovery.data.detected_providers || [];
       if (state.data) {
-        // The latest usage decides which providers it found. The scan decides
-        // which are local, and either can know that a provider is paused.
+        // The latest usage decides which providers it found, the saved settings
+        // which are paused, and the scan which are local.
         detected = (state.data.usage_providers || []).map(function (id) { return { provider: id, via: "usage" }; })
-          .concat((state.data.detected_providers || []).filter(function (provider) { return provider.via === "configuration"; }))
+          .concat(settingsList(config.disabled_providers).map(function (id) { return { provider: id, via: "configuration" }; }))
           .concat(detected.filter(function (provider) { return provider.via !== "usage"; }));
       }
       providerData = Object.assign({}, providerData, { detected_providers: detected });
