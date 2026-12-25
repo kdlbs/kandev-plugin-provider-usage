@@ -2019,6 +2019,7 @@ var PROVIDER_SETTING_FIELDS = {
 var PROVIDER_ID_ALIASES = {
   opencode: "opencodego", "alibaba-token-plan": "alibabatokenplan", "alibaba-token": "alibabatokenplan", "bailian-token-plan": "alibabatokenplan",
   "command-code": "commandcode", "kimi-ai": "kimi", "kiro-cli": "kiro", "mini-max": "minimax", "muse-code": "muse", "z.ai": "zai",
+  "synthetic.new": "synthetic", ven: "venice", nw: "neuralwatt", neural: "neuralwatt", "litellm-proxy": "litellm",
 };
 var CODEXBAR_CLI_NAMES = { alibabatokenplan: "alibaba-token-plan" };
 

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,6 +49,7 @@ var ompProviderAliases = map[string]string{
 	"ollama-cloud":       "ollama",
 	"cline-pass":         "clinepass",
 	"muse-code":          "muse",
+	"charm-hyper":        "hyper",
 }
 
 func ompProviderID(id string) string {
@@ -184,6 +186,9 @@ type ompIdentity struct {
 	// reported marks an identity from a usage report. Reports name the credential
 	// they were read with, unless omp does not store it.
 	reported bool
+	// combined marks a report that omp built from several logins of one account.
+	// credentialID then names them all.
+	combined bool
 }
 
 func identityConflict(a, b string) bool { return a != "" && b != "" && !strings.EqualFold(a, b) }
@@ -207,6 +212,8 @@ func (a ompIdentity) same(b ompIdentity) bool {
 	switch {
 	case a.credentialID != "" && b.credentialID != "":
 		return true
+	case a.combined || b.combined:
+		return false // part of the usage can belong to a login that is gone
 	case a.reported && b.reported:
 		return false // one user can have several keys with their own limits
 	case a.email != "" || b.email != "":
@@ -232,6 +239,9 @@ func (r ompReport) identity() ompIdentity {
 	identity := ompIdentity{provider: r.Provider, reported: true, email: r.metadata("email"), orgName: r.metadata("orgName")}
 	if id, ok := r.Metadata["credentialId"].(float64); ok {
 		identity.credentialID = strconv.FormatFloat(id, 'f', -1, 64)
+	}
+	if ids, ok := r.Metadata["credentialIds"].([]any); ok && len(ids) > 1 {
+		identity.credentialID, identity.combined = fmt.Sprint(ids...), true // omp sorts them
 	}
 	resolve := func(key string, scope func(ompLimit) string) string {
 		id := r.metadata(key)
@@ -355,13 +365,16 @@ func (l ompLimit) scoped(r ompReport) bool {
 
 // partOnly reports whether a limit can be spent while requests still work,
 // although it belongs in the headline percentage.
-func (l ompLimit) partOnly(r ompReport) bool {
+func (l ompLimit) partOnly(r ompReport, fetchedAt time.Time) bool {
 	switch r.Provider {
 	case "opencode-go":
 		// Paid balance can take over, which omp cannot read.
 		return l.ID == "monthly"
 	}
-	return ompAlternatives(r) && slices.ContainsFunc(r.Limits, func(other ompLimit) bool { return other.Status != "exhausted" })
+	return ompAlternatives(r) && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+		spent := other.limitReached(r, fetchedAt)
+		return spent == nil || !*spent
+	})
 }
 
 // ompAlternatives reports whether the provider's limits stand in for each
@@ -369,7 +382,12 @@ func (l ompLimit) partOnly(r ompReport) bool {
 func ompAlternatives(r ompReport) bool { return r.Provider == "neuralwatt" || r.Provider == "venice" }
 
 // limitReached returns omp's verdict, or nil when it gave none.
-func (l ompLimit) limitReached(r ompReport) *bool {
+func (l ompLimit) limitReached(r ompReport, fetchedAt time.Time) *bool {
+	if reset := ompTime(l.Window.ResetsAt); !reset.IsZero() && !reset.After(fetchedAt) {
+		// omp can still return a period that has ended. It says nothing about
+		// the current one.
+		return new(bool)
+	}
 	if l.Status == "" {
 		if _, ok := l.Amount.usedPercent(); !ok && l.Amount.Remaining != nil {
 			spent := *l.Amount.Remaining <= 0
@@ -396,15 +414,10 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) (UtilizationWindow,
 		ResetAt:       ompTime(l.Window.ResetsAt),
 		ResetVerb:     ompResetVerbs[l.Window.ResetLabel],
 		Scoped:        l.scoped(r),
-		partOnly:      l.partOnly(r),
+		partOnly:      l.partOnly(r, fetchedAt),
 		alternative:   ompAlternatives(r),
 		sourceExtraID: l.ID,
-		limitReached:  l.limitReached(r),
-	}
-	if !window.ResetAt.IsZero() && !window.ResetAt.After(fetchedAt) {
-		// omp can still return a period that has ended. It says nothing about
-		// the current one.
-		window.limitReached = new(bool)
+		limitReached:  l.limitReached(r, fetchedAt),
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
@@ -695,7 +708,27 @@ func (p *plugin) startOmp(ctx context.Context, cfg map[string]any) func() *ompRe
 	}
 	done := make(chan *ompResult, 1)
 	go func() { done <- p.collectOmp(ctx, cfg) }()
-	return func() *ompResult { return <-done }
+	return sync.OnceValue(func() *ompResult { return <-done })
+}
+
+// dropUnrequested removes CodexBar's answers about another provider than the one
+// asked for. The allowlist also selects providers that only omp has, and
+// CodexBar's CLI answers a name it does not know with its default provider.
+func (p *plugin) dropUnrequested(entries []cbEntry, waitForOmp func() *ompResult) []cbEntry {
+	return slices.DeleteFunc(entries, func(e cbEntry) bool {
+		id := codexbarOutputID(e.requested)
+		if id == "" || e.Provider == "" || e.Provider == id {
+			return false
+		}
+		if slices.ContainsFunc(ompBuiltinProviders, func(builtin string) bool { return ompProviderID(builtin) == id }) {
+			return true
+		}
+		if result := waitForOmp(); result != nil && slices.ContainsFunc(result.providers, func(p ompProvider) bool { return p.id == id }) {
+			return true
+		}
+		earlier, _ := p.currentSnapshot()
+		return earlier != nil && slices.Contains(earlier.ompDetected, id)
+	})
 }
 
 func (p *plugin) collectOmp(ctx context.Context, cfg map[string]any) *ompResult {
@@ -812,12 +845,11 @@ func (r *AllProvidersReport) mergeOmp(cfg map[string]any, result *ompResult, ear
 			another := !codexbar.sharesAccount(provider.accounts)
 			codexbar.applyOmp(card)
 			if measured {
-				// Codexbar may have newer usage of an unread account, or know a
-				// login that omp does not.
+				// Codexbar may have newer usage of an unread account.
 				codexbar.accountsHidden = max(codexbar.accountsHidden, codexbar.accountsUnread)
-				if another {
-					codexbar.accountsHidden++
-				}
+			}
+			if another {
+				codexbar.accountsHidden++ // a login that omp does not know
 			}
 		}
 		if live >= 0 {

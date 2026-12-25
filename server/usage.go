@@ -156,6 +156,8 @@ type cbEntry struct {
 	Error    *cbError        `json:"error"`
 	Credits  json.RawMessage `json:"credits"`
 	Cost     json.RawMessage `json:"cost"`
+	// requested is the name CodexBar was asked for, unless it was "all".
+	requested string
 }
 
 type cbError struct {

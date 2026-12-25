@@ -686,6 +686,11 @@ var codexbarOutputIDs = map[string]string{
 	"mini-max":           "minimax",
 	"muse-code":          "muse",
 	"z.ai":               "zai",
+	"synthetic.new":      "synthetic",
+	"ven":                "venice",
+	"nw":                 "neuralwatt",
+	"neural":             "neuralwatt",
+	"litellm-proxy":      "litellm",
 }
 
 func codexbarOutputID(id string) string { return cmp.Or(codexbarOutputIDs[id], id) }
@@ -781,7 +786,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		return report
 	}
 
-	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
+	entries := p.dropUnrequested(p.queryProviders(ctx, cmd, p.providerList(ctx), report), waitForOmp)
 	for _, e := range entries {
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
@@ -1078,6 +1083,9 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 					Message:  providerErrMessage(err, cctx, ctx),
 				}}
 				return
+			}
+			for j := range es {
+				es[j].requested = prov
 			}
 			results[i] = result{entries: es}
 		}(i, prov)

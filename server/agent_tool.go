@@ -74,7 +74,8 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 		emitted[usage.Provider] = true
 	}
 	for _, unavailable := range snap.Unavailable {
-		if emitted[unavailable.Provider] {
+		// A failed CodexBar sweep is not a provider, and omp's readings stand without it.
+		if emitted[unavailable.Provider] || unavailable.Provider == providersAll && len(snap.ompAccounts) > 0 && len(snap.Providers) > 0 {
 			result["partial"] = true
 			continue
 		}

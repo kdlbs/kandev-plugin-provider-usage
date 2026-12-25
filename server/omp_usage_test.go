@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -882,6 +883,13 @@ func TestOmpAnotherCodexbarLoginWithholdsExhaustion(t *testing.T) {
 		record, _ := ompRecord(t, report, "claude")
 		require.Equal(t, state, record["availability_state"], email)
 	}
+	doc = ompDoc(ompSimple("github-copilot", "a@example.com", "1"))
+	for email, state := range map[string]string{"a@example.com": "quota_exhausted", "b@example.com": "available"} {
+		seat := []byte(`[{"provider":"copilot","usage":{"copilotMeteredZeroCredits":true,"accountEmail":"` + email + `","updatedAt":"2026-12-24T11:59:00Z"}}]`)
+		report := ompPlugin(t, map[string]any{"codexbar_providers": "copilot"}, map[string][]byte{"copilot": seat}, &doc).pollOnce(context.Background(), 0)
+		record, _ := ompRecord(t, report, "copilot")
+		require.Equal(t, state, record["availability_state"], "CodexBar's login has no quota windows: "+email)
+	}
 }
 
 func TestOmpRejectedDetailsStayRejected(t *testing.T) {
@@ -931,9 +939,10 @@ func TestOmpDoesNotReviveAugment(t *testing.T) {
 }
 
 func TestOmpFailedSweepIsNotAProvider(t *testing.T) {
-	for _, enabled := range []string{"off", "on"} {
+	for name, reports := range map[string][]string{"off": nil, "on": {}, "on, with its own reading": {ompSimple("anthropic", "a@example.com", "0.2")}} {
 		sweep := ompCodexbar("claude", "a@example.com", 10)
-		doc := ompDoc()
+		doc := ompDoc(reports...)
+		enabled, _, _ := strings.Cut(name, ",")
 		p := ompPlugin(t, map[string]any{"codexbar_providers": "all", "omp_usage_enabled": enabled}, map[string][]byte{}, &doc)
 		run := p.run
 		p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -949,9 +958,10 @@ func TestOmpFailedSweepIsNotAProvider(t *testing.T) {
 		for _, entry := range providerUsageProjection(report, ompNow, ompNow, "w")["providers"].([]any) {
 			ids = append(ids, entry.(map[string]any)["provider_id"].(string))
 		}
-		require.Equal(t, []string{"claude"}, ids)
-		require.Len(t, report.Unavailable, 1)
-		require.Equal(t, "claude", report.Unavailable[0].Provider)
+		require.Equal(t, []string{"claude"}, ids, name)
+		require.Len(t, report.Unavailable, 1, "the failure is still reported")
+		_, partial := ompRecord(t, report, "claude")
+		require.True(t, partial)
 	}
 }
 
@@ -970,12 +980,86 @@ func TestCodexbarIsPolledOnceUnderANameItsCLIAccepts(t *testing.T) {
 }
 
 func TestOmpSharesACardUnderEveryCLIName(t *testing.T) {
-	doc := ompDoc(ompSimple("muse-code", "a@example.com", "0.8"))
-	for _, setting := range []string{"muse", "muse-code", "muse-code,muse"} {
-		codexbar := map[string][]byte{"muse": ompCodexbar("muse", "a@example.com", 20), "muse-code": ompCodexbar("muse", "a@example.com", 20)}
-		report := ompPlugin(t, map[string]any{"codexbar_providers": setting}, codexbar, &doc).pollOnce(context.Background(), 0)
+	for setting, tc := range map[string]struct{ omp, id string }{
+		"muse": {"muse-code", "muse"}, "muse-code": {"muse-code", "muse"}, "muse-code,muse": {"muse-code", "muse"},
+		"synthetic.new": {"synthetic", "synthetic"}, "ven": {"venice", "venice"}, "nw": {"neuralwatt", "neuralwatt"},
+		"neural": {"neuralwatt", "neuralwatt"}, "litellm-proxy": {"litellm", "litellm"}, "z.ai": {"zai", "zai"},
+		"kimi-ai": {"kimi-code", "kimi"}, "kiro-cli": {"kiro", "kiro"}, "mini-max": {"minimax-code", "minimax"},
+		"command-code": {"commandcode", "commandcode"}, "hyper": {"charm-hyper", "hyper"},
+	} {
+		doc, codexbar := ompDoc(ompSimple(tc.omp, "a@example.com", "0.8")), map[string][]byte{}
+		for _, name := range strings.Split(setting, ",") {
+			codexbar[name] = ompCodexbar(tc.id, "a@example.com", 20)
+		}
+		cfg := map[string]any{"codexbar_providers": setting}
+		report := ompPlugin(t, cfg, codexbar, &doc).pollOnce(context.Background(), 0)
 		require.Len(t, report.Providers, 1, setting)
-		require.Equal(t, []float64{80}, ompShown(ompCard(t, report, "muse")), setting)
+		require.Equal(t, []float64{80}, ompShown(ompCard(t, report, tc.id)), setting)
+		cfg["disabled_providers"] = tc.id
+		require.Empty(t, ompPlugin(t, cfg, codexbar, &doc).pollOnce(context.Background(), 0).Providers, setting)
+	}
+}
+
+func TestOmpOnlyProviderDoesNotBringCodexbarsDefault(t *testing.T) {
+	fallback := ompCodexbar("codex", "a@example.com", 100)
+	for _, provider := range []string{"fireworks-nexus", "my-extension"} {
+		doc := ompDoc(ompSimple(provider, "a@example.com", "0.1"), ompSimple("openai-codex", "a@example.com", "0.2"))
+		codexbar := map[string][]byte{"claude": ompCodexbar("claude", "a@example.com", 5), "codex": fallback, provider: fallback}
+		for setting, want := range map[string][]string{"claude," + provider: {"claude", provider}, "codex," + provider: {"codex", provider}} {
+			p := ompPlugin(t, map[string]any{"codexbar_providers": setting}, codexbar, &doc)
+			polled := doc
+			for _, doc = range [][]byte{polled, nil} { // the second time, omp fails
+				var ids []string
+				report := p.pollOnce(context.Background(), 0)
+				for _, card := range report.Providers {
+					ids = append(ids, card.Provider)
+				}
+				require.ElementsMatch(t, want, ids, setting)
+				require.Equal(t, []float64{10}, ompShown(ompCard(t, report, provider)))
+			}
+			doc = polled
+		}
+	}
+	// CodexBar's other names for providers that omp does not read still work.
+	doc := ompDoc()
+	report := ompPlugin(t, map[string]any{"codexbar_providers": "groqcloud"}, map[string][]byte{"groqcloud": ompCodexbar("groq", "a@example.com", 7)}, &doc).pollOnce(context.Background(), 0)
+	require.Equal(t, []float64{7}, ompShown(ompCard(t, report, "groq")))
+}
+
+func TestOmpCombinedLoginsKeepNoReading(t *testing.T) {
+	report := func(credentials, fraction string, age time.Duration) string {
+		return ompAt(ompWithCredential(ompSimple("extension", "a@example.com", fraction), credentials), age)
+	}
+	const one, both, three = `"credentialId":1,`, `"credentialId":1,"credentialIds":[1,2],`, `"credentialId":1,"credentialIds":[1,2,3],`
+	for name, tc := range map[string]struct {
+		then string
+		want float64
+	}{
+		"a login was removed": {one, 15},
+		"a login was added":   {three, 15},
+		"the same logins":     {both, 100},
+	} {
+		doc := ompDoc(report(both, "1", 0))
+		p := ompPlugin(t, nil, nil, &doc)
+		p.pollOnce(context.Background(), 0)
+		doc = ompDoc(report(tc.then, "0.15", time.Hour))
+		require.Equal(t, []float64{tc.want}, ompShown(ompCard(t, p.pollOnce(context.Background(), 0), "extension")), name)
+	}
+	doc := ompDoc(report(both, "1", 0))
+	p := ompPlugin(t, nil, nil, &doc)
+	p.pollOnce(context.Background(), 0)
+	doc = ompUnreadDoc(`{"provider":"extension","type":"api_key","email":"a@example.com"}`)
+	require.Nil(t, ompCard(t, p.pollOnce(context.Background(), 0), "extension"), "the login left may not be the one at its limit")
+}
+
+func TestOmpEndedAlternativeHasSomethingLeft(t *testing.T) {
+	limit := func(id string, reset time.Duration) string {
+		return fmt.Sprintf(`{"id":"neuralwatt:%s","label":"%s","window":{"resetsAt":%d},"amount":{"remaining":0},"status":"exhausted"}`, id, id, ompNow.Add(reset).UnixMilli())
+	}
+	for reset, state := range map[time.Duration]string{-time.Second: "", time.Hour: "quota_exhausted"} {
+		doc := ompDoc(`{"provider":"neuralwatt","fetchedAt":1798113600000,"limits":[` + limit("daily-free", reset) + "," + limit("credits", 24*time.Hour) + `]}`)
+		record, _ := ompRecord(t, ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0), "neuralwatt")
+		require.Equal(t, cmp.Or(state, "available"), record["availability_state"])
 	}
 }
 
@@ -1221,10 +1305,10 @@ func TestOmpBalanceWithoutAStatus(t *testing.T) {
 		doc := ompDoc(`{"provider":"charm-hyper","fetchedAt":1798113600000,"limits":[{"id":"charm-hyper:credits","label":"Credit balance","scope":{"shared":true},"amount":{"remaining":` + remaining + `,"unit":"credits"}}]}`)
 		report := ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0)
 		if state == "" {
-			require.Nil(t, ompCard(t, report, "charm-hyper"), "a balance is not a percentage")
+			require.Nil(t, ompCard(t, report, "hyper"), "a balance is not a percentage")
 			continue
 		}
-		record, _ := ompRecord(t, report, "charm-hyper")
+		record, _ := ompRecord(t, report, "hyper")
 		require.Equal(t, state, record["availability_state"])
 	}
 }

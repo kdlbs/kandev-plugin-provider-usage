@@ -351,6 +351,8 @@ test("Providers shown understands CodexBar's CLI spelling of a provider", async 
   const muse = { codexbar_providers: "muse-code" };
   assert.deepEqual(await saveAfter(muse, "muse", false), { ...muse, disabled_providers: "muse" });
   assert.deepEqual(await saveAfter({ ...muse, disabled_providers: "muse-code" }, "muse", true), muse);
+  report.detected_providers.push({ provider: "synthetic", via: "usage" });
+  assert.deepEqual(await saveAfter({ codexbar_providers: "synthetic.new", disabled_providers: "synthetic" }, "synthetic", true), { codexbar_providers: "synthetic.new" });
 });
 
 test("providers found only by usage stay in Settings when the scan finished first", async () => {
