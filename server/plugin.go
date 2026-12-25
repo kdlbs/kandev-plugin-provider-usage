@@ -604,7 +604,8 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		*AllProvidersReport
 		Providers []providerWithBalance `json:"providers"`
 		OpenCode  *openCodeAccounts     `json:"opencode_accounts,omitempty"`
-	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode}
+		Names     map[string]string     `json:"provider_names"`
+	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode, Names: providerNames()}
 	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 
@@ -679,7 +680,7 @@ var providerAliases = map[string]string{
 }
 
 // codexbarOutputIDs maps the other names that CodexBar's CLI accepts to the
-// provider ids in its output, as of CodexBar 0.83.0. Settings has the same table.
+// provider ids in its output, as of CodexBar 0.83.0.
 var codexbarOutputIDs = func() map[string]string {
 	ids := map[string]string{}
 	for line := range strings.Lines(codexbarNames) {
@@ -757,6 +758,16 @@ func codexbarOutputID(id string) string {
 		}
 	}
 	return cmp.Or(codexbarOutputIDs[id], id)
+}
+
+// providerNames tells Settings what a saved name means on this machine.
+func providerNames() map[string]string {
+	names := maps.Clone(codexbarOutputIDs)
+	maps.Copy(names, providerAliases)
+	for _, name := range []string{"openai", "openai-api"} {
+		names[name] = codexbarOutputID(name)
+	}
+	return names
 }
 
 func outputIDs(names []string) []string {
@@ -1093,7 +1104,7 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	for _, id := range withoutAugment(configured) {
 		if output := codexbarOutputID(id); !providerDisabled(cfg, id) && !seen[output] {
 			seen[output] = true // two spellings are one provider
-			providers = append(providers, codexbarCLIName(id))
+			providers = append(providers, codexbarCLIName(output))
 		}
 	}
 	return providers

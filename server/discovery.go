@@ -34,7 +34,8 @@ func (p *plugin) discoveryWebhook(ctx context.Context, method string) *pluginsdk
 	report := struct {
 		DetectedProviders []detectedProvider `json:"detected_providers"`
 		ScannedAt         string             `json:"scanned_at"`
-	}{p.discoverProviders(p.config(ctx), snapshot), p.now().UTC().Format(time.RFC3339)}
+		Names             map[string]string  `json:"provider_names"`
+	}{p.discoverProviders(p.config(ctx), snapshot), p.now().UTC().Format(time.RFC3339), providerNames()}
 	return jsonResponse(http.StatusOK, marshalOr(report, `{"error":"Cannot scan providers."}`))
 }
 

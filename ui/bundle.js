@@ -2029,67 +2029,13 @@ var PROVIDER_SETTING_FIELDS = {
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
 };
 
-// Other names that CodexBar's CLI accepts, after the id in its output. The CLI
-// does not accept every output id, so the allowlist is written with its own names.
-var CODEXBAR_NAMES = `abacus: abacus-ai abacusai
-aiand: ai& ai-and
-alibaba: alibaba-coding-plan bailian
-alibabatokenplan: alibaba-token alibaba-token-plan bailian-token-plan
-azureopenai: aoai azure-openai
-bedrock: aws-bedrock
-chutes: chutes.ai
-claudeplatform: claude-platform
-clawrouter: claw-router
-codebuff: manicode
-commandcode: command-code
-deepgram: dg
-deepinfra: deep-infra di
-deepseek: deep-seek ds
-doubao: ark bytedance volcengine
-elevenlabs: 11labs eleven
-fireworks: fw
-gitkraken: gk
-groq: groq-api groqcloud
-helmcode: helm-code
-huggingface: hf
-ibmbob: bob bobshell ibm-bob
-kilo: kilo-ai
-kimi: kimi-ai
-kiro: kiro-cli
-litellm: litellm-proxy
-llmproxy: llm-api-key-proxy llm-proxy
-longcat: lc long-cat
-mimo: xiaomi-mimo
-minimax: mini-max
-mistral: mistral-ai
-muse: muse-code
-neuralwatt: neural nw
-notion: notion-ai notionai
-nous: hermes nous-portal
-openai: openai-api
-opendesign: open-design
-openrouter: or
-qwencloud: qwen qwen-cloud qwen-token-plan
-replicate: r8
-sakana: sakana-ai
-stepfun: sf step-fun
-sub2api: sub-2-api
-synthetic: synthetic.new
-t3chat: t3 t3-chat
-traecn: trae-cn
-venice: ven
-warp: warp-ai warp-terminal
-wayfinder: wayfinder-router
-zai: z.ai
-zenmux: zen-mux`;
-var PROVIDER_ID_ALIASES = { opencode: "opencodego" };
-CODEXBAR_NAMES.split("\n").forEach(function (line) {
-  var parts = line.split(": ");
-  parts[1].split(" ").forEach(function (name) { PROVIDER_ID_ALIASES[name] = parts[0]; });
-});
+// What saved provider names mean on the Kandev machine. The server sends this,
+// because CodexBar accepts several names, and others on Windows.
+var settingsNames = Object.create(null);
+// CodexBar's CLI does not accept these ids from its own output.
 var CODEXBAR_CLI_NAMES = { abacus: "abacus-ai", alibabatokenplan: "alibaba-token-plan" };
 // An omp extension can use any id, such as "constructor".
-[PROVIDER_LABELS, PROVIDER_ICON, PROVIDER_SVG, PROVIDER_SETTING_FIELDS, PROVIDER_ID_ALIASES, CODEXBAR_CLI_NAMES].forEach(function (map) { Object.setPrototypeOf(map, null); });
+[PROVIDER_LABELS, PROVIDER_ICON, PROVIDER_SVG, PROVIDER_SETTING_FIELDS, CODEXBAR_CLI_NAMES].forEach(function (map) { Object.setPrototypeOf(map, null); });
 
 function settingsTokens(value) {
   return String(value || "").split(",").map(function (name) { return name.trim(); }).filter(Boolean);
@@ -2097,7 +2043,7 @@ function settingsTokens(value) {
 
 function settingsID(name) {
   name = name.toLowerCase();
-  return PROVIDER_ID_ALIASES[name] || name;
+  return settingsNames[name] || name;
 }
 
 function settingsList(value) { return settingsTokens(value).map(settingsID); }
@@ -2137,7 +2083,6 @@ function applySettingsChanges(config, changed) {
   Object.keys(changed).forEach(function (key) {
     var value = changed[key];
     if (key.indexOf("enabled:") === 0) {
-      // Saved names stay as they are. CodexBar's Windows port reads some differently.
       var id = key.slice(8), disabled = settingsTokens(next.disabled_providers).filter(function (other) { return settingsID(other) !== id; });
       if (!value) disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
@@ -2221,8 +2166,9 @@ function shownProvidersField(host, value, change, disabled, providers) {
 }
 
 function statusProvidersField(host, key, value, change, disabled, providers) {
-  var selected = settingsList(value).filter(function (item, i, list) { return list.indexOf(item) === i; });
-  if (!selected.length) selected = ["current"];
+  var saved = settingsTokens(value);
+  if (!saved.length) saved = ["current"];
+  var selected = saved.map(settingsID).filter(function (item, i, list) { return list.indexOf(item) === i; });
   var options = [["current", "Selected provider"], ["all", "All providers"]];
   providers.map(function (provider) { return provider.provider; }).concat(selected).forEach(function (provider) {
     if (!options.some(function (option) { return option[0] === provider; })) options.push([provider, providerLabel(provider)]);
@@ -2234,7 +2180,7 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   return pickerField(host, key, "Status bar providers", summary, options.map(function (option) {
     return [option[0], option[1], all ? option[0] === "all" : selected.indexOf(option[0]) >= 0];
   }), function (id, checked) {
-    var next = all ? [] : selected.filter(function (provider) { return provider !== id; });
+    var next = all ? [] : saved.filter(function (name) { return settingsID(name) !== id; });
     if (checked) next = id === "all" ? ["all"] : next.concat(id);
     change(key, next.join(","));
   }, disabled, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.");
@@ -2715,6 +2661,8 @@ function makeSettingsStatus(host) {
 
     var config = configState.data || {};
     var providerData = state.data || {};
+    var names = (discovery.data || providerData).provider_names;
+    if (names) settingsNames = Object.assign(Object.create(null), names);
     if (discovery.data) {
       // A scan can finish before usage does. Keep providers that only usage found.
       var usageOnly = (providerData.detected_providers || []).filter(function (provider) { return provider.via === "usage"; });

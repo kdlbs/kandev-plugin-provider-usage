@@ -944,7 +944,7 @@ func (r *AllProvidersReport) addFailure(id, message string) bool {
 // account is still signed in there.
 func (r *AllProvidersReport) codexbarFailed(id string) bool {
 	return !r.Codexbar.Installed || slices.ContainsFunc(r.Unavailable, func(e ProviderError) bool {
-		return (e.Provider == id || e.Provider == providersAll) && e.Kind != "not_configured"
+		return (e.Provider == id || e.Provider == providersAll) && e.Kind != "not_configured" && e.Code != "copilot_authorization"
 	})
 }
 

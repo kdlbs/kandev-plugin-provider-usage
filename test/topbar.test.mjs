@@ -123,11 +123,13 @@ const snapshot = { providers: [
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const trigger = tree => nodes(tree, n => n.props.id === "provider-usage-topbar")[0];
 
+const PROVIDER_NAMES = { groqcloud: "groq", "muse-code": "muse", "alibaba-token-plan": "alibabatokenplan", "synthetic.new": "synthetic", "abacus-ai": "abacus", opencode: "opencodego" };
+
 async function loadSettings(app, data, config = {}) {
   app.render();
   app.requests.find(r => r.url === "webhooks/providers").resolve(data);
   app.requests.find(r => r.url === "config").resolve({ config });
-  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: data.detected_providers || [] });
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: data.detected_providers || [], provider_names: data.provider_names || PROVIDER_NAMES });
   await flush();
   return app.render();
 }
@@ -432,6 +434,31 @@ test("Settings keeps paused provider names as they were saved", async () => {
   app.requests.at(-1).resolve({ config }); await flush();
   assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { disabled_providers: "openai-api,Amp" });
   app.unmount();
+});
+
+test("Settings reads and keeps names as the Kandev machine means them", async () => {
+  const data = { ...snapshot, provider_names: { openai: "codex", "openai-api": "openaiapi" }, providers: ["claude", "codex", "openaiapi"].map(provider => ({ provider, windows: [] })) };
+  const saved = async (config, pick) => {
+    const app = mount("plugin-settings");
+    await loadSettings(app, data, config);
+    pick(app.render());
+    nodes(app.render(), n => n.type === "button" && text(n) === "Save settings")[0].props.onClick();
+    app.requests.at(-1).resolve({ config }); await flush();
+    const result = JSON.parse(app.requests.at(-1).init.body).config;
+    app.unmount();
+    return result;
+  };
+  const shown = (tree, id) => nodes(settingsInput(tree, "shown_providers"), n => n.props.type === "checkbox" && n.props.value === id)[0].props;
+  assert.deepEqual(await saved({ disabled_providers: "openai-api,openai" }, tree => {
+    assert.deepEqual([shown(tree, "openaiapi").checked, shown(tree, "codex").checked], [false, false]);
+    shown(tree, "openaiapi").onChange({ target: { checked: true } });
+  }), { disabled_providers: "openai" });
+  const bar = { display_status_bar_mode: "both", display_pill_providers: "openai-api,openai" };
+  assert.deepEqual(await saved(bar, tree => {
+    assert.equal(statusProvider(tree, "openaiapi").props.checked, true);
+    statusProvider(tree, "claude").props.onChange({ target: { checked: true } });
+  }), { ...bar, display_pill_providers: "openai-api,openai,claude" });
+  assert.deepEqual(await saved(bar, tree => statusProvider(tree, "codex").props.onChange({ target: { checked: false } })), { ...bar, display_pill_providers: "openai-api" });
 });
 
 test("Settings tells current limits with earlier details from earlier usage", async () => {
