@@ -361,6 +361,9 @@ function usageDisplayWindows(usage) {
 
 // The percentage, remaining capacity, and reset describe the same quota window.
 function statusMeterDetail(usage, skipExpired, translation) {
+  // omp can list an old reading beside fresh ones. A window that has ended must
+  // not lead over another account's current one.
+  if (usage && usage.provider === "omp") skipExpired = true;
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
@@ -1046,7 +1049,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       if (showPercentage) {
         var detail = statusMeterDetail(p, true, translation);
         text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
-        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : p.provider === "omp" ? "No current percentage" : "Usage unavailable"));
       }
       return h(
         "button",
@@ -1484,7 +1487,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
   var usageText = detail.window ? detail.used + " · " + detail.remaining
-    : hasCreditUsage ? "AI credit usage" : usage.detail || "Usage unavailable";
+    : hasCreditUsage ? "AI credit usage" : usage.detail || (usage.provider === "omp" ? "" : "Usage unavailable"); // omp's accounts follow below
   return h(
     "div",
     {
@@ -1507,7 +1510,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
           : null,
       ),
       cursorTeamLabel(h, usage),
-      quotaGroups ? null : h(
+      quotaGroups || !usageText ? null : h(
         "div",
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
         usageText + (detail.reset ? " · " + detail.reset : ""),

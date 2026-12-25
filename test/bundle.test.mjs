@@ -857,6 +857,35 @@ test("omp's own verdict decides when a limit is reached", () => {
   }
 });
 
+test("omp usage without a percentage is not called unavailable", () => {
+  const { statusMeterDrawerRow, tabStrip } = statusMeterHelpers();
+  const host = { jsx: element };
+  const usage = { provider: "omp", accounts: ["Claude"], windows: [{ account: 1, label: "Claude Extra Usage", utilization_pct: 0, usage_unknown: true, detail: "$83.46 used" }] };
+  const drawer = renderedText(statusMeterDrawerRow(host, usage, 75, 90));
+  assert.match(drawer, /\$83\.46 used/);
+  assert.doesNotMatch(drawer, /unavailable|0%/i);
+  const labels = everyElement(tabStrip(host, [usage, { provider: "claude", windows: [] }], "omp", () => {}, true), node => node.type === "button").map(node => node.props["aria-label"]);
+  assert.match(labels[0], /No current percentage$/);
+  assert.match(labels[1], /Usage unavailable$/);
+});
+
+test("an ended omp window never leads over a current one", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const { statusMeterDetail, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers(now);
+  const host = { jsx: element };
+  const windows = [
+    { account: 1, label: "Claude 5-hour", utilization_pct: 100, reset_at: "2026-12-24T11:50:00Z", limit_reached: false },
+    { account: 2, label: "Codex weekly", utilization_pct: 20, reset_at: "2026-12-25T12:00:00Z", limit_reached: false },
+  ];
+  const omp = { provider: "omp", accounts: ["Claude", "Codex"], windows };
+  assert.equal(statusMeterDetail(omp).pct, 20, "Settings summary");
+  assert.match(statusMeterBarItem(host, omp, 75, 90, "full", "both").props["aria-label"], /Codex weekly · 20% used/);
+  const drawer = statusMeterDrawerRow(host, omp, 75, 90);
+  assert.match(drawer.props["aria-label"], /Codex weekly · 20% used/);
+  assert.match(renderedText(drawer), /100% used/, "the old reading stays in its account");
+  assert.equal(statusMeterDetail({ provider: "claude", windows }).pct, 100, "other providers keep their rule");
+});
+
 test("omp accounts show saved resets exactly as the Codex card does", () => {
   const { providerPanel, statusMeterDrawerRow } = statusMeterHelpers(resetCreditNow);
   const host = { jsx: element, ui: { Button: "button" } };
