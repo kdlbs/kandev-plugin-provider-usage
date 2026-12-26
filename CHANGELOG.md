@@ -12,6 +12,11 @@
 ### Added
 
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
+- Show account balances, such as DeepSeek's, as an amount instead of a usage bar. Set **Account balances** to **Usage bar** to keep the bar.
+
+### Changed
+
+- The agent tool reports a provider with an account balance as available or exhausted, without a usage percentage.
 
 ## [0.22.0] - 2026-12-17
 

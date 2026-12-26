@@ -24,7 +24,7 @@ function statusMeterHelpers(now) {
       " statusRefreshDelay: typeof statusRefreshDelay === 'function' ? statusRefreshDelay : null," +
       " statusMeterProviders: typeof statusMeterProviders === 'function' ? statusMeterProviders : null," +
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
-      " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
+      " statusMeterBar, statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
@@ -433,6 +433,65 @@ test("Codex panel shows the reported credit balance above manual resets", () => 
   assert.match(render({ ...usage, codex_credits_remaining: 0 }), /Credits remaining0Manual resets/);
   assert.doesNotMatch(render(usage), /Credits remaining/);
   assert.doesNotMatch(render({ ...usage, provider: "claude", codex_credits_remaining: amount }), /Credits remaining/);
+});
+
+const balances = {
+  positive: { amount: "$6.14", status: "available", rows: [{ label: "Paid", value: "$5.00" }, { label: "Granted", value: "$1.14" }] },
+  cny: { amount: "¥42.25", status: "available" },
+  empty: { amount: "$0.00", status: "empty", note: "Add credits at platform.deepseek.com" },
+  unusable: { status: "unusable", note: "Balance unavailable for API calls" },
+};
+const balanceUsage = name => ({ provider: "deepseek", windows: [], balance: balances[name] });
+
+test("a balance shows its amount and breakdown in every panel without a meter or percentage", () => {
+  const { providerPanel, statusMeterBar, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
+  const host = { jsx: element };
+  const views = name => {
+    const usage = balanceUsage(name);
+    return {
+      panel: providerPanel(host, usage, 75, 90, "", () => {}, null),
+      drawer: statusMeterDrawerRow(host, usage, 75, 90),
+      ...Object.fromEntries(["percentage", "meter", "both"].map(mode => [mode, statusMeterBarItem(host, usage, 75, 90, "full", mode)])),
+    };
+  };
+  const expected = { positive: /\$6\.14/, cny: /¥42\.25/, empty: /\$0\.00/, unusable: /Unusable/ };
+  for (const [name, amount] of Object.entries(expected)) {
+    for (const [view, tree] of Object.entries(views(name))) {
+      assert.match(renderedText(tree), amount, `${name} ${view}`);
+      assert.doesNotMatch(renderedText(tree), /%|No rate-limit/, `${name} ${view}`);
+      assert.doesNotMatch(JSON.stringify(tree), /"role":"meter"|"height":"3px"|"width":"0%"/, `${name} ${view}`);
+    }
+  }
+  for (const mode of ["percentage", "meter", "both"]) {
+    const quota = { provider: "codex", windows: [{ label: "weekly", utilization_pct: 100 }] };
+    const bar = (...providers) => statusMeterBar(host, { providers, status_bar_providers: ["all"] }, { density: "compact" }, mode, "");
+    const layout = node => ["flexWrap", "rowGap", "flex", "minWidth", "gridTemplateColumns"].map(key => node.props.style[key]);
+    const items = tree => everyElement(tree, node => node.props.role === "group").map(layout);
+    const mixed = bar(quota, balanceUsage("positive"));
+    assert.match(mixed.props.className, /overflow-hidden/);
+    assert.deepEqual(layout(mixed).slice(0, 2), ["wrap", "24px"]);
+    // The host's item does not shrink by itself, so wrapping depends on this rule.
+    assert.equal(mixed.props["data-provider-usage-balances"], true);
+    assert.match(renderedText(mixed), /^\[data-status-item-id\]:has\(\[data-provider-usage-balances\]\)\{flex-shrink:1\}/);
+    // Only the icon and the reading count towards the quota's minimum width.
+    const columns = { percentage: "max-content max-content", meter: "max-content minmax(40px,1fr)", both: "max-content minmax(0,1fr) max-content" }[mode];
+    assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "min-content", columns], [undefined, undefined, "0 0 auto", 0, undefined]]);
+    // Letter icons may grow beside a balance, but not in a capped quota-only item.
+    const letters = { ...quota, provider: "devin" };
+    const iconWidth = tree => everyElement(tree, node => node.props["aria-label"] === "Devin" && node.props.role === "img")[0].props.style.width;
+    assert.equal(iconWidth(bar(letters)), "13px");
+    assert.equal(iconWidth(bar(letters, balanceUsage("positive"))), undefined);
+    const quotaOnly = bar(quota);
+    assert.deepEqual(layout(quotaOnly).slice(0, 2), [undefined, undefined]);
+    assert.equal(everyElement(quotaOnly, node => node.type === "style").length, 0);
+    assert.deepEqual(items(quotaOnly), [[undefined, undefined, undefined, 0, undefined]]);
+  }
+  assert.equal(everyElement(views("positive").drawer, node => /truncate/.test(node.props.className || "") && /Paid/.test(renderedText(node))).length, 0);
+  for (const view of ["panel", "drawer"]) {
+    assert.match(renderedText(views("positive")[view]), /Paid ?\$5\.00.*Granted ?\$1\.14/);
+    assert.match(renderedText(views("empty")[view]), /No balance left.*Add credits at platform\.deepseek\.com/);
+    assert.match(renderedText(views("unusable")[view]), /Balance unavailable for API calls/);
+  }
 });
 
 test("Codex panel shows available manual resets and sorted expirations", () => {

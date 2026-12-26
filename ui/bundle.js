@@ -25,6 +25,7 @@ var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
     codexCreditsRemaining: "Credits remaining",
+    accountBalance: "Balance", balanceEmpty: "No balance left", balanceUnusable: "Unusable",
     geminiQuotaUnavailable: "Gemini quota unavailable",
     lastReportedUsage: "Last reported usage {percentage}",
     cursorDailyUsage: "Daily Usage",
@@ -37,6 +38,7 @@ var TRANSLATIONS = {
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
     codexCreditsRemaining: "Créditos restantes",
+    accountBalance: "Saldo", balanceEmpty: "Sem saldo", balanceUnusable: "Inutilizável",
     geminiQuotaUnavailable: "Quota do Gemini indisponível",
     lastReportedUsage: "Última utilização reportada {percentage}",
     cursorDailyUsage: "Utilização diária",
@@ -48,36 +50,42 @@ var TRANSLATIONS = {
   },
   "zh-cn": {
     codexCreditsRemaining: "剩余点数",
+    accountBalance: "余额", balanceEmpty: "余额已用完", balanceUnusable: "不可用",
     geminiQuotaUnavailable: "Gemini 配额不可用",
     lastReportedUsage: "上次报告的用量为 {percentage}",
     rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
   },
   "zh-tw": {
     codexCreditsRemaining: "剩餘點數",
+    accountBalance: "餘額", balanceEmpty: "餘額已用完", balanceUnusable: "無法使用",
     geminiQuotaUnavailable: "無法取得 Gemini 配額",
     lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   "zh-hk": {
     codexCreditsRemaining: "剩餘點數",
+    accountBalance: "餘額", balanceEmpty: "餘額已用完", balanceUnusable: "無法使用",
     geminiQuotaUnavailable: "未能取得 Gemini 配額",
     lastReportedUsage: "上次回報的用量為 {percentage}",
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   ja: {
     codexCreditsRemaining: "残りクレジット",
+    accountBalance: "残高", balanceEmpty: "残高なし", balanceUnusable: "利用不可",
     geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
     lastReportedUsage: "前回報告された使用率は {percentage}",
     rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
   },
   ko: {
     codexCreditsRemaining: "남은 크레딧",
+    accountBalance: "잔액", balanceEmpty: "잔액 없음", balanceUnusable: "사용 불가",
     geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
     lastReportedUsage: "마지막으로 보고된 사용량 {percentage}",
     rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
   },
   pseudo: {
     codexCreditsRemaining: "［Çŕéđíţš ŕéḿáíńíńğ］",
+    accountBalance: "［Ɓåļåñçé］", balanceEmpty: "［Ñö ɓåļåñçé ļéƒţ］", balanceUnusable: "［Ûñûšåɓļé］",
     geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
     lastReportedUsage: "［Ļåšţ řéþöřţéð ûšåĝé {percentage}］",
     rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］",
@@ -155,6 +163,7 @@ var COLOR = {
   base: "#8085e6", // normal — soft indigo
   warn: "#e0a95e", // >= warn — soft amber
   high: "#d97b6c", // >= high — muted coral (not red)
+  problem: "color-mix(in srgb,#d97b6c 60%,var(--foreground))", // coral as small text, readable in both themes
   accent: "#7c82e8", // UI accents (active tab)
   accentBg: "rgba(124,130,232,0.13)",
   track: "rgba(130,140,160,0.16)",
@@ -208,6 +217,8 @@ var PROVIDER_ICON = {
   devin: { mono: "Dv", bg: "#3765e6" },
   augment: { mono: "Au", bg: "#6152d9" },
   amp: { mono: "Am", bg: "#8b5cf6" },
+  deepseek: { mono: "Ds", bg: "#64748b" },
+  deepinfra: { mono: "Di", bg: "#64748b" },
 };
 
 function providerIconSpec(id) {
@@ -216,7 +227,9 @@ function providerIconSpec(id) {
   return { mono: (s.slice(0, 2) || "?").replace(/^./, function (c) { return c.toUpperCase(); }), bg: "#64748b" };
 }
 
-function providerMonoIcon(h, id, size, accessibleLabel) {
+// besideBalance lets the letters widen the icon when a browser enforces a larger
+// minimum font size, so they do not cover the amount.
+function providerMonoIcon(h, id, size, accessibleLabel, besideBalance) {
   var spec = providerIconSpec(id);
   var s = size || 15;
   return h(
@@ -229,7 +242,7 @@ function providerMonoIcon(h, id, size, accessibleLabel) {
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        width: s + "px",
+        [besideBalance ? "minWidth" : "width"]: s + "px",
         height: s + "px",
         borderRadius: "4px",
         background: spec.bg,
@@ -251,9 +264,9 @@ function providerMonoIcon(h, id, size, accessibleLabel) {
 var PROVIDER_SVG = {"claude":{"vb":"0 0 24 24","inner":"<path d=\"M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z\"></path>"},"codex":{"vb":"0 0 24 24","inner":"<path d=\"M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z\"></path>"},"gemini":{"vb":"0 0 24 24","inner":"<path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\"></path>"},"copilot":{"vb":"0 0 24 24","inner":"<path fill-rule=\"evenodd\" d=\"M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z\"></path>"},"amp":{"vb":"0 0 24 24","inner":"<path d=\"M15.087 23.18L12.03 24l-2.097-7.823-5.738 5.738-2.251-2.251 5.718-5.719-7.769-2.082.82-3.057 11.294 3.08 3.08 11.295z\"></path><path d=\"M19.505 18.762l-3.057.82-2.564-9.573-9.572-2.564.819-3.057 11.295 3.079 3.08 11.295z\"></path><path d=\"M23.893 14.374l-3.057.82-2.565-9.572L8.7 3.057 9.52 0l11.295 3.08 3.079 11.294z\"></path>"},"cursor":{"vb":"0 0 24 24","inner":"<path d=\"M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z\"></path>"},"grok":{"vb":"0 0 24 24","inner":"<path d=\"M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815\"></path>"},"opencode":{"vb":"0 0 24 24","inner":"<path d=\"M16 6H8v12h8V6zm4 16H4V2h16v20z\"></path>"},"opencodego":{"vb":"0 0 24 30","inner":"<path fill-rule=\"evenodd\" d=\"M0 0h24v30H0V0zm6 12h12v12H6V12z\"></path>"},"augment":{"vb":"0 0 512 512","inner":"<path d=\"M78.844 464.762c-8.453 0-15.573-1.451-21.359-4.339-5.77-2.888-10.144-7.289-13.076-13.095-2.932-5.807-4.436-12.912-4.436-21.255v-86.028c0-10.605-2.125-18.321-6.329-23.135-4.234-4.798-11.742-7.334-22.507-7.579-3.35 0-6.034-1.253-8.066-3.804C1.008 303.005 0 300.087 0 296.832c0-3.53 1.008-6.448 3.071-8.725 2.048-2.277 4.762-3.53 8.066-3.774 10.765-.26 18.273-2.781 22.507-7.579 4.235-4.798 6.329-12.392 6.329-22.752v-86.028c0-12.637 3.35-22.249 10.005-28.804 6.654-6.555 16.287-9.856 28.866-9.856H181.5c3.862 0 7.042 1.146 9.617 3.408 2.559 2.277 3.862 5.195 3.862 8.694 0 3.301-1.086 6.128-3.257 8.542-2.172 2.414-5.057 3.622-8.671 3.622H87.732c-5.413 0-9.508 1.39-12.316 4.171-2.823 2.781-4.234 7.075-4.234 12.912v86.425c0 7.579-1.551 14.455-4.623 20.644-3.07 6.204-7.181 11.063-12.316 14.623-5.134 3.53-11.137 5.302-18.07 5.302v-1.528c6.933 0 12.936 1.773 18.07 5.303 5.135 3.529 9.245 8.404 12.316 14.623 3.072 6.188 4.623 13.064 4.623 20.643v86.808c0 5.837 1.411 10.115 4.234 12.911 2.823 2.812 6.934 4.172 12.316 4.172h95.318c3.583 0 6.468 1.207 8.671 3.606 2.202 2.414 3.257 5.257 3.257 8.542s-1.272 6.097-3.862 8.511c-2.575 2.414-5.771 3.606-9.617 3.606H78.844v-.092ZM330.501 464.768c-3.862 0-7.042-1.207-9.617-3.606-2.575-2.414-3.863-5.256-3.863-8.511 0-3.255 1.086-6.128 3.258-8.542 2.171-2.414 5.057-3.606 8.671-3.606h95.317c5.414 0 9.509-1.36 12.316-4.171 2.823-2.781 4.235-7.075 4.235-12.912v-86.808c0-7.579 1.551-14.455 4.622-20.643 3.071-6.204 7.182-11.063 12.316-14.623 5.134-3.53 11.137-5.303 18.071-5.303v1.528c-6.934 0-12.937-1.772-18.071-5.302-5.134-3.53-9.245-8.404-12.316-14.623-3.071-6.189-4.622-13.065-4.622-20.644v-86.425c0-5.807-1.412-10.1-4.235-12.912-2.823-2.781-6.933-4.171-12.316-4.171H328.95c-3.583 0-6.469-1.208-8.671-3.622-2.172-2.384-3.258-5.241-3.258-8.542 0-3.529 1.272-6.417 3.863-8.694 2.559-2.277 5.755-3.407 9.617-3.407h102.654c12.58 0 22.181 3.3 28.867 9.855 6.685 6.556 10.005 16.167 10.005 28.804v86.028c0 10.36 2.125 17.969 6.328 22.752 4.235 4.798 11.742 7.334 22.507 7.579 3.351.244 6.034 1.497 8.066 3.774 2.063 2.277 3.071 5.195 3.071 8.725 0 3.301-1.008 6.189-3.071 8.695-2.032 2.521-4.762 3.804-8.066 3.804-10.765.245-18.257 2.781-22.507 7.579-4.234 4.798-6.328 12.5-6.328 23.135v86.028c0 8.358-1.474 15.418-4.437 21.255-2.962 5.837-7.305 10.176-13.076 13.095-5.785 2.888-12.905 4.339-21.359 4.339H330.501v.092Z\"></path><path d=\"M356.885 329.738c18.691 0 33.846-14.929 33.846-33.342 0-18.412-15.155-33.341-33.846-33.341-18.691 0-33.846 14.929-33.846 33.341 0 18.413 15.155 33.342 33.846 33.342ZM167.305 329.738c18.691 0 33.846-14.929 33.846-33.342 0-18.412-15.155-33.341-33.846-33.341-18.691 0-33.846 14.929-33.846 33.341 0 18.413 15.155 33.342 33.846 33.342ZM244.477 32.846l-2.59 68.135c0 3.82-3.661 5.73-10.983 5.73-7.321 0-10.982-1.91-10.982-5.73-.651-16.976-1.178-30.148-1.613-39.484-.217-9.55-.434-16.35-.651-20.384-.217-4.034-.326-6.479-.326-7.32v-1.268c0-4.874 4.529-7.319 13.572-7.319 9.044 0 13.573 2.552 13.573 7.64Zm54.941 0-2.59 68.135c0 3.82-3.661 5.73-10.982 5.73-7.322 0-10.982-1.91-10.982-5.73-.652-16.976-1.179-30.148-1.613-39.484-.218-9.55-.435-16.35-.652-20.384-.217-4.034-.326-6.479-.326-7.32v-1.268c0-4.874 4.53-7.319 13.573-7.319s13.572 2.552 13.572 7.64Z\"></path>"},"antigravity":{"vb":"0 0 100 100","inner":"<path d=\"M85.2843 88.0301C90.1329 91.6664 97.4057 89.2422 90.7389 82.5755C70.7389 63.1816 74.9813 9.84827 50.1329 9.84827C25.2843 9.84827 29.5267 63.1816 9.52673 82.5755C2.25402 89.8483 10.1328 91.6664 14.9813 88.0301C33.7692 75.3028 32.5571 52.8786 50.1329 52.8786C67.7086 52.8786 66.4965 75.3028 85.2843 88.0301Z\"></path>"}}; /* __BRAND_ICONS__ */
 
 // providerIcon renders the real brand mark when known, else the monogram chip.
-function providerIcon(h, id, size, accessibleLabel) {
+function providerIcon(h, id, size, accessibleLabel, besideBalance) {
   var brand = PROVIDER_SVG[id];
-  if (!brand) return providerMonoIcon(h, id, size, accessibleLabel);
+  if (!brand) return providerMonoIcon(h, id, size, accessibleLabel, besideBalance);
   var s = size || 15;
   return h("svg", {
     xmlns: "http://www.w3.org/2000/svg",
@@ -345,8 +358,26 @@ function usageDisplayWindows(usage) {
     reset_at: credits.reset_at, reset_description: credits.reset_description, display_allowance: true }];
 }
 
+// The server sends a balance only when balances are displayed as amounts, and
+// omits the windows it replaces.
+function balanceDetail(balance, translation) {
+  var problem = balance.status === "available" ? "" :
+    translatedText(translation, balance.status === "empty" ? "balanceEmpty" : "balanceUnusable");
+  var label = translatedText(translation, "accountBalance");
+  return {
+    window: null, balance: balance, label: label, pct: 0, reset: "", partialDescription: "",
+    problem: problem,
+    compactText: balance.amount || problem,
+    used: [balance.amount, problem].filter(Boolean).join(" · "),
+    remaining: [balance.amount && problem, balance.note].concat((balance.rows || []).map(function (row) {
+      return row.label + " " + row.value;
+    })).filter(Boolean).join(" · ") || label,
+  };
+}
+
 // The percentage, remaining capacity, and reset describe the same quota window.
 function statusMeterDetail(usage, skipExpired, translation) {
+  if (usage && usage.balance) return balanceDetail(usage.balance, translation);
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
@@ -382,6 +413,7 @@ function statusMeterDetail(usage, skipExpired, translation) {
 }
 
 function toolbarQuotaWarning(usage, detail, warn) {
+  if (detail.problem) return { text: providerShort(usage.provider) + ": " + detail.problem, tone: "danger" };
   if (!detail.window || detail.pct < (typeof warn === "number" ? warn : 75)) return null;
   var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
   if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
@@ -792,6 +824,22 @@ function codexCreditBalanceRow(h, usage, translation) {
   );
 }
 
+function balancePanel(h, usage, translation) {
+  if (!usage.balance) return null;
+  var detail = balanceDetail(usage.balance, translation);
+  function row(label, value, style) {
+    return h("div", { key: label, style: Object.assign({ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px" }, style) },
+      h("dt", null, label),
+      h("dd", { style: { margin: 0, textAlign: "right", overflowWrap: "anywhere", fontVariantNumeric: "tabular-nums" } }, value));
+  }
+  return h("div", { style: { display: "flex", flexDirection: "column", gap: "6px", fontSize: "11px", lineHeight: 1.5 } },
+    h("dl", { style: { display: "flex", flexDirection: "column", gap: "4px", margin: 0 } },
+      row(detail.label, detail.used, { fontSize: "13px", fontWeight: 650, color: detail.problem ? COLOR.problem : undefined }),
+      (usage.balance.rows || []).map(function (item) { return row(item.label, item.value, { color: "var(--muted-foreground)" }); })),
+    usage.balance.note ? h("p", { style: { margin: 0, color: "var(--muted-foreground)", overflowWrap: "anywhere" } }, usage.balance.note) : null,
+  );
+}
+
 // The top bar, status bar and settings each own their own snapshot. Discard
 // pending responses in all three when the shared host login changes.
 var openCodeViews = new Set();
@@ -903,9 +951,10 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
           { style: { display: "flex", flexDirection: "column", gap: "13px" } },
           providerWindows(h, p, warn, high, translation),
         )
-      : p.detail || p.copilot_credits || creditBalance
+      : p.detail || p.copilot_credits || creditBalance || p.balance
         ? null
         : h("div", { style: { fontSize: "12px", opacity: 0.55 } }, "No rate-limit windows reported."),
+    balancePanel(h, p, translation),
     creditBalance,
     resetCreditsPanel(h, p),
     copilotCreditsPanel(h, p, warn, high),
@@ -972,10 +1021,12 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       var isActive = i === active;
       var label = providerLabel(p.provider);
       var text = providerShort(p.provider);
-      if (showPercentage) {
-        var detail = statusMeterDetail(p, true, translation);
-        text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
-        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
+      var detail = null;
+      // A balance that cannot be spent is flagged even when tabs show names.
+      if (showPercentage || p.balance) {
+        detail = statusMeterDetail(p, true, translation);
+        if (showPercentage) text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
+        label += " · " + (detail.partialDescription || (detail.window || detail.balance ? detail.used : "Usage unavailable"));
       }
       return h(
         "button",
@@ -1002,8 +1053,8 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
             opacity: 1,
           },
         },
-        providerIcon(h, p.provider, 13),
-        text ? h("span", { style: { opacity: isActive ? 1 : 0.62 } }, text) : null,
+        providerIcon(h, p.provider, 13, undefined, p.balance),
+        text ? h("span", { style: detail && detail.problem ? { color: COLOR.problem } : { opacity: isActive ? 1 : 0.62 } }, text) : null,
       );
     }),
   );
@@ -1180,10 +1231,12 @@ function makeTopBarStatus(host) {
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
     var actionText = detail.compactText;
     var actionIcon = selected
-      ? providerIcon(h, selected.provider, 14)
+      ? providerIcon(h, selected.provider, 14, undefined, selected.balance)
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
-    var actionDescription = detail.partialDescription || actionText;
+    var actionDescription = detail.partialDescription || (actionText === detail.problem ? "" : actionText);
+    // A warning already names the provider.
+    if (detail.balance && !warning) actionLabel += " · " + providerLabel(selected.provider);
     if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
@@ -1201,7 +1254,7 @@ function makeTopBarStatus(host) {
         onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
       });
     } else {
-      var textStyle = warning && { color: warning.tone === "danger" ? COLOR.high : COLOR.warn };
+      var textStyle = warning && { color: detail.problem ? COLOR.problem : warning.tone === "danger" ? COLOR.high : COLOR.warn };
       trigger = h(
         ui.Button,
         {
@@ -1283,6 +1336,7 @@ function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
   if (detail.partialDescription) bits.push(detail.partialDescription);
+  if (detail.balance) bits.push(detail.compactText, detail.remaining);
   if (detail.window) {
     bits.push(detail.label + " · " + detail.used);
     bits.push(detail.remaining);
@@ -1312,7 +1366,7 @@ function statusMeterTrack(h, detail, warn, high) {
   );
 }
 
-function statusMeterBarItem(host, usage, warn, high, density, mode, translation) {
+function statusMeterBarItem(host, usage, warn, high, density, mode, translation, besideBalance) {
   var h = host.jsx;
   var isAntigravity = usage.provider === "antigravity";
   var detail = statusMeterDetail(usage, isAntigravity, translation);
@@ -1321,7 +1375,18 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
   var partial = Boolean(detail.partialDescription);
   var iconOnly = isAntigravity && !detail.compactText;
   var meterWidth = full ? "170px" : "96px";
-  var percentageMaxWidth = full ? "126px" : "54px";
+  var percentageMaxWidth = detail.balance ? "none" : full ? "126px" : "54px";
+  var fixedWidth = parts.meter && !detail.balance;
+  var showName = full && !iconOnly;
+  var showTrack = parts.meter && detail.window && !partial;
+  var showText = !iconOnly && (parts.percentage || detail.balance || (parts.meter && partial));
+  var showReset = full && detail.reset && !partial;
+  // An amount cannot shrink, so an equal share would let it cover the next item.
+  // A quota beside it is a grid whose minimum is its icon and percentage as
+  // rendered; the name, meter and reset collapse first. Alone, a meter keeps 40px.
+  var columns = besideBalance && !detail.balance ? ["max-content", showName && "minmax(0,max-content)",
+    showTrack && (showText ? "minmax(0,1fr)" : "minmax(40px,1fr)"), showText && "max-content",
+    showReset && "minmax(0,max-content)"].filter(Boolean).join(" ") : undefined;
   var title = statusMeterTitle(usage, detail);
   return h(
     "div",
@@ -1332,24 +1397,27 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
       draggable: false,
       className: "flex h-full min-w-0 flex-1 items-center gap-1 text-muted-foreground",
       style: {
-        width: parts.meter ? meterWidth : "auto",
-        maxWidth: parts.meter ? meterWidth : percentageMaxWidth,
-        minWidth: 0,
+        width: fixedWidth ? meterWidth : "auto",
+        maxWidth: fixedWidth ? meterWidth : percentageMaxWidth,
+        display: columns && "grid",
+        gridTemplateColumns: columns,
+        minWidth: columns ? "min-content" : 0,
+        flex: detail.balance ? "0 0 auto" : undefined,
         userSelect: "none",
         WebkitUserSelect: "none",
         cursor: "default",
       },
     },
-    providerIcon(h, usage.provider, 13, providerLabel(usage.provider)),
-    full && !iconOnly
+    providerIcon(h, usage.provider, 13, providerLabel(usage.provider), besideBalance),
+    showName
       ? h(
           "span",
           { className: "min-w-0 truncate text-[11px] font-medium text-foreground/90" },
           providerShort(usage.provider),
         )
       : null,
-    parts.meter && detail.window && !partial ? statusMeterTrack(h, detail, warn, high) : null,
-    !iconOnly && (parts.percentage || (parts.meter && partial))
+    showTrack ? statusMeterTrack(h, detail, warn, high) : null,
+    showText
       ? h(
           "span",
           {
@@ -1361,12 +1429,13 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation)
               alignSelf: "stretch",
               lineHeight: 1,
               whiteSpace: "nowrap",
+              color: detail.problem ? COLOR.problem : undefined,
             },
           },
           detail.compactText || "—",
         )
       : null,
-    full && detail.reset && !partial
+    showReset
       ? h(
           "span",
           {
@@ -1393,14 +1462,22 @@ function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   var h = host.jsx;
   var providers = statusMeterProviders(data, savedProvider);
   if (!providers.length) return null;
+  var hasBalance = providers.some(function (usage) { return usage.balance; });
+  var style = { userSelect: "none", WebkitUserSelect: "none" };
+  // Providers that do not fit wrap out of sight, so no amount is cut short.
+  if (hasBalance) Object.assign(style, { flexWrap: "wrap", alignContent: "flex-start", rowGap: "24px" });
   return h(
     "div",
     {
       className: "flex h-full min-w-0 max-w-full items-center gap-1 overflow-hidden text-muted-foreground",
-      style: { userSelect: "none", WebkitUserSelect: "none" },
+      "data-provider-usage-balances": hasBalance || undefined,
+      style: style,
     },
+    // The host keeps status items at full width and clips the group, so the bar
+    // would never learn that it does not fit.
+    hasBalance ? h("style", null, "[data-status-item-id]:has([data-provider-usage-balances]){flex-shrink:1}") : null,
     providers.map(function (usage) {
-      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation);
+      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation, hasBalance);
     }),
   );
 }
@@ -1412,7 +1489,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var quotaGroups = usage.antigravity_quota_groups;
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
-  var usageText = detail.window ? detail.used + " · " + detail.remaining
+  var usageText = detail.balance ? detail.remaining : detail.window ? detail.used + " · " + detail.remaining
     : hasCreditUsage ? "AI credit usage" : usage.detail || "Usage unavailable";
   return h(
     "div",
@@ -1423,7 +1500,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
       className: "flex w-full min-w-0 items-start gap-3",
       style: { minHeight: "44px", userSelect: "none", WebkitUserSelect: "none" },
     },
-    providerIcon(h, usage.provider, 18, providerLabel(usage.provider)),
+    providerIcon(h, usage.provider, 18, providerLabel(usage.provider), usage.balance),
     h(
       "div",
       { className: "flex min-w-0 flex-1 flex-col gap-1" },
@@ -1431,14 +1508,15 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         "div",
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
-        detail.window && !quotaGroups
-          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.compactText)
+        (detail.window || detail.balance) && !quotaGroups
+          ? h("span", { className: "shrink-0 text-right text-xs font-medium tabular-nums text-foreground", style: { color: detail.problem ? COLOR.problem : undefined, maxWidth: "70%", overflowWrap: "anywhere" } }, detail.compactText)
           : null,
       ),
       cursorTeamLabel(h, usage),
       quotaGroups ? null : h(
         "div",
-        { className: "min-w-0 truncate text-xs text-muted-foreground" },
+        // A balance has no other place in the drawer for its breakdown.
+        { className: "min-w-0 text-xs text-muted-foreground" + (detail.balance ? "" : " truncate"), style: detail.balance ? { overflowWrap: "anywhere" } : undefined },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
       quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
@@ -1935,6 +2013,7 @@ var SETTINGS_FIELDS = {
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
+  display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -2137,8 +2216,8 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
   return { label: "Detected", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "No usage has been reported yet. Check your " + name + " connection on this machine, then refresh usage." };
 }
 
-function settingsProviderSummary(host, provider, usage, connection, enabled, warn, high) {
-  var h = host.jsx, detail = enabled && usage ? statusMeterDetail(usage) : null;
+function settingsProviderSummary(host, provider, usage, connection, enabled, warn, high, translation) {
+  var h = host.jsx, detail = enabled && usage ? statusMeterDetail(usage, false, translation) : null;
   return h("summary", { className: "provider-settings-summary" },
     h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"),
     h("span", { className: "provider-settings-icon" }, providerIcon(h, provider.provider, 23)),
@@ -2147,6 +2226,8 @@ function settingsProviderSummary(host, provider, usage, connection, enabled, war
         h("span", { className: "provider-settings-badge", "data-tone": connection.tone }, connection.label)),
       h("span", { className: "provider-settings-subtitle" }, connection.summary,
         usage && enabled && usage.team_name ? " · " + usage.team_name : null)),
+    detail && detail.balance ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
+      h("span", null, h("strong", { style: { color: detail.problem ? COLOR.problem : undefined } }, detail.used), detail.problem ? null : " · " + detail.label)) :
     detail && detail.window ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
       h("span", null, h("strong", null, detail.used), " · " + detail.label),
       h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.pct, warn, high) } }))) :
@@ -2161,6 +2242,7 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
       usage.detail ? h("p", { className: "provider-settings-consumption" }, usage.detail) : null,
       (usage.windows || []).length || usage.antigravity_quota_groups ? h("div", { className: "provider-settings-quotas", "aria-label": providerLabel(provider.provider) + " usage" },
         providerWindows(h, usage, report && report.warn_threshold, report && report.high_threshold, translation)) : null,
+      usage.balance ? h("div", { className: "provider-settings-quotas" }, h("div", null, balancePanel(h, usage, translation))) : null,
       cursorExtrasPanel(h, usage, translation),
       copilotCreditsPanel(h, usage, report && report.warn_threshold, report && report.high_threshold),
       resetCreditsPanel(h, usage),
@@ -2265,7 +2347,7 @@ var PROVIDER_SETTINGS_CSS = `
   '#provider-usage-settings .provider-settings-badge{border-radius:20px;padding:2px 7px;font-size:10px;font-weight:550;background:var(--muted);color:var(--muted-foreground)}' +
   '#provider-usage-settings .provider-settings-badge[data-tone="good"]{color:#279b71;background:color-mix(in srgb,#279b71 12%,transparent)}' +
   '#provider-usage-settings .provider-settings-badge[data-tone="warning"]{color:#b98236;background:color-mix(in srgb,#b98236 12%,transparent)}' +
-  '#provider-usage-settings .provider-settings-preview{display:flex;flex-direction:column;gap:8px;width:170px;max-width:100%;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground)}' +
+  '#provider-usage-settings .provider-settings-preview{display:flex;flex-direction:column;gap:8px;width:170px;max-width:100%;overflow-wrap:anywhere;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground)}' +
   '#provider-usage-settings .provider-settings-preview strong{color:var(--foreground);font-weight:600}' +
   '#provider-usage-settings .provider-settings-preview-track{display:block;height:4px;overflow:hidden;border-radius:4px;background:var(--muted)}' +
   '#provider-usage-settings .provider-settings-preview-track>span{display:block;height:100%;border-radius:4px}' +
@@ -2283,6 +2365,9 @@ var PROVIDER_SETTINGS_CSS = `
   '#provider-usage-settings .provider-settings-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}' +
   '#provider-usage-settings .provider-settings-toolbar[data-empty=true]{flex-direction:column;align-items:flex-start}' +
   '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}' +
+  // A wide sidebar can narrow the card on a desktop viewport.
+  '#provider-usage-settings [data-provider-settings]{container-type:inline-size}' +
+  '@container(max-width:420px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}}' +
   '@media(max-width:767px){#provider-usage-settings .provider-settings-toolbar{flex-direction:column;align-items:flex-start}}' +
   '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}}';
 
@@ -2549,7 +2634,7 @@ function makeSettingsStatus(host) {
           var failure = ((state.data && state.data.unavailable) || []).find(function (p) { return p.provider === id; });
           var connection = settingsConnection(provider, usage, failure, enabled, state.loading, config);
           return h(ui.Card, { key: id, style: { padding: 0, minWidth: 0, gap: 0 } }, h("details", { "data-provider-settings": id },
-            settingsProviderSummary(host, provider, usage, connection, enabled, providerData.warn_threshold, providerData.high_threshold),
+            settingsProviderSummary(host, provider, usage, connection, enabled, providerData.warn_threshold, providerData.high_threshold, translation),
             h("div", { className: "provider-settings-body" },
               h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" } },
                 h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("enabled:" + id, event.target.checked); } }), "Show usage"),
@@ -2563,7 +2648,7 @@ function makeSettingsStatus(host) {
         }),
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_balance"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),
