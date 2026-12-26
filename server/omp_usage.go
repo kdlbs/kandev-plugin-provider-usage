@@ -101,12 +101,13 @@ type ompLimit struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Scope struct {
-		Tier        string `json:"tier"`
-		ModelID     string `json:"modelId"`
-		SharedGroup string `json:"sharedGroup"` // one part of the account's quota
-		Shared      bool   `json:"shared"`      // covers the whole account
-		AccountID   string `json:"accountId"`
-		ProjectID   string `json:"projectId"`
+		Tier string `json:"tier"`
+		// Either of these, even empty, limits one part of the account's quota.
+		ModelID     *string `json:"modelId"`
+		SharedGroup *string `json:"sharedGroup"`
+		Shared      bool    `json:"shared"` // covers the whole account
+		AccountID   string  `json:"accountId"`
+		ProjectID   string  `json:"projectId"`
 	} `json:"scope"`
 	Window struct {
 		ID         string  `json:"id"`
@@ -380,8 +381,8 @@ func (r ompReport) limit(id string) *ompLimit {
 // does not stop the account.
 func (l ompLimit) scoped(r ompReport) bool {
 	// Like omp, let only account-wide limits count when the report has any.
-	if l.Scope.ModelID != "" || l.Scope.SharedGroup != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
-		return other.Scope.Shared && other.Scope.SharedGroup == "" && other.Scope.ModelID == ""
+	if l.Scope.ModelID != nil || l.Scope.SharedGroup != nil || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+		return other.Scope.Shared && other.Scope.SharedGroup == nil && other.Scope.ModelID == nil
 	}) {
 		return true
 	}

@@ -657,6 +657,8 @@ func TestOmpVerdictDecidesExhaustion(t *testing.T) {
 		"copilot subpool":                       {"github-copilot", limit("copilot:premium", `"shared":true`, "0.2", "ok") + "," + limit("copilot:third-party", `"shared":true,"sharedGroup":"third-party"`, "1", "exhausted"), "available"},
 		"muse subpool":                          {"muse-code", limit("a", `"shared":true`, "0.2", "ok") + "," + limit("b", `"shared":true,"sharedGroup":"g"`, "1", "exhausted"), "available"},
 		"umans subpool":                         {"umans", limit("a", `"shared":true`, "0.2", "ok") + "," + limit("b", `"shared":true,"sharedGroup":"g"`, "1", "exhausted"), "available"},
+		"unnamed model":                         {"github-copilot", limit("copilot:premium", `"shared":true`, "0.2", "ok") + "," + limit("custom", `"shared":true,"modelId":""`, "1", "exhausted"), "available"},
+		"unnamed subpool":                       {"github-copilot", limit("copilot:premium", `"shared":true`, "0.2", "ok") + "," + limit("custom", `"shared":true,"sharedGroup":""`, "1", "exhausted"), "available"},
 		"copilot feature":                       {"github-copilot", limit("weekly", `"shared":true`, "0.2", "ok") + "," + limit("code-review", `"tier":"code-review"`, "1", "exhausted"), "available"},
 		"muse feature":                          {"muse-code", limit("weekly", `"shared":true`, "0.2", "ok") + "," + limit("code-review", `"tier":"code-review"`, "1", "exhausted"), "available"},
 		"umans feature":                         {"umans", limit("weekly", `"shared":true`, "0.2", "ok") + "," + limit("code-review", ``, "1", "exhausted"), "available"},
