@@ -1234,6 +1234,26 @@ test("OpenCode switching clears old quota, ignores late reads and rechecks the s
   app.unmount();
 });
 
+test("OpenCode shows a retry after the new account quota fails to load", async () => {
+  const app = mount("main-top-bar");
+  app.render();
+  app.requests[0].resolve(openCodeReport); await flush();
+  trigger(app.render()).props.onClick();
+  picker(app.render()).props.onChange({ target: { value: "b" } });
+  app.requests.at(-1).resolve({}); await flush();
+  assert.match(text(app.render()), /Checking quota/);
+
+  app.requests.at(-1).reject(new Error("offline")); await flush();
+  const tree = app.render();
+  assert.doesNotMatch(text(tree), /Checking quota|100%/);
+  assert.match(text(tree), /Quota unavailable/);
+  const retry = nodes(tree, n => n.type === "button" && text(n) === "Refresh")[0];
+  assert.equal(retry.props.disabled, false);
+  retry.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  app.unmount();
+});
+
 test("OpenCode settings reconcile rejected switches without optimistic activation", async () => {
   const app = mount("plugin-settings");
   const tree = await loadSettings(app, openCodeReport, { opencodego_login: "v2_oauth" });

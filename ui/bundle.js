@@ -89,7 +89,8 @@ var TOPBAR_CSS =
   "@media (max-width:639px){#provider-usage-topbar[data-provider-usage-legacy=true]{height:44px;min-height:44px}" +
   "#provider-usage-topbar[data-provider-usage-legacy=true][data-provider-usage-mode=icon]{width:44px}}" +
   ".provider-usage-menu [data-provider-usage-panel] button{min-height:44px!important;min-width:44px!important}" +
-  "@media (min-width:640px) and (pointer:fine){.provider-usage-menu [data-provider-usage-panel] button.provider-usage-refresh{min-height:26px!important;min-width:0!important;padding:2px 6px}}" +
+  "button.provider-usage-refresh{min-height:24px;padding:2px 6px}" +
+  "@media (max-width:639px),(pointer:coarse){button.provider-usage-refresh{min-height:44px;min-width:44px}}" +
   ".provider-quota-summary{cursor:pointer;border-radius:4px}" +
   ".provider-quota-summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px}" +
   "@media (max-width:639px),(pointer:coarse){.provider-quota-summary{min-height:44px;align-content:center}}" +
@@ -927,7 +928,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
       h("span", { role: "status", "aria-live": "polite", style: { color: "var(--muted-foreground)" } }, loading ? "Refreshing usage…" : feedback || "Updated " + relTime(p.fetched_at || generatedAt)),
       h("button", {
         type: "button", onClick: reload, disabled: loading, "aria-busy": !!loading, className: "provider-usage-refresh",
-        style: { display: "inline-flex", alignItems: "center", gap: "5px", padding: "4px 8px", borderRadius: "6px",
+        style: { display: "inline-flex", alignItems: "center", gap: "5px", borderRadius: "6px",
           background: "var(--muted)", border: "none", cursor: "pointer", color: "inherit", fontSize: "11px", fontWeight: 500 },
       }, loading && host.ui.Spinner ? h(host.ui.Spinner, { style: { width: "12px", height: "12px" } }) : refreshGlyph(h), loading ? "Refreshing…" : "Refresh"),
     ),
@@ -1118,7 +1119,15 @@ function useUsageSnapshot(host, retryOnStartup) {
       .catch(function (error) {
         if (generation.current !== request) return;
         fetching.current = false;
-        if (!options.silent) setState(function (current) { return { loading: false, data: current.data, error: String(error && error.message || error) }; });
+        if (!options.silent) setState(function (current) {
+          var data = current.data;
+          if (data && data.opencode_accounts && data.opencode_accounts.pending) {
+            data = Object.assign({}, data, {
+              opencode_accounts: Object.assign({}, data.opencode_accounts, { pending: false }),
+            });
+          }
+          return { loading: false, data: data, error: String(error && error.message || error) };
+        });
       });
   }
 
