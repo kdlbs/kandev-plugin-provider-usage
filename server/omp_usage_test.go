@@ -185,6 +185,9 @@ func TestOmpFailureKeepsItsLastReading(t *testing.T) {
 	}{
 		"command failed":              {kept: true, error: "omp could not be run"},
 		"output is not JSON":          {next: []byte("Update available"), kept: true, error: "parsing omp usage output"},
+		"output is null":              {next: []byte("null"), kept: true, error: "no list of accounts"},
+		"output has no lists":         {next: []byte(`{"error":"dev@example.com is unavailable"}`), kept: true, error: "no list of accounts"},
+		"output has one list":         {next: []byte(`{"reports":[]}`), kept: true, error: "no list of accounts"},
 		"no key was accepted":         {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"opencode-go","type":"api_key","usageAuthRejected":401}]}`), kept: true, error: "could not read any"},
 		"no account could be read":    {next: []byte(`{"reports":[],"accountsWithoutUsage":[{"provider":"anthropic","type":"oauth","email":"dev@example.com"}]}`), kept: true, error: "could not read any"},
 		"signed out of every account": {next: ompDoc()},
@@ -875,6 +878,43 @@ func TestCodexbarPartialWindowsDoNotExhaustTheProvider(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An extension can use values that JSON or a time cannot hold.
+func TestOmpExtremeValuesDoNotBreakTheResponse(t *testing.T) {
+	limit := func(window, amount string) string {
+		return `{"id":"l","label":"Lifetime","window":{` + window + `},"amount":{` + amount + `}}`
+	}
+	doc := ompDoc(ompSimple("anthropic", "a@example.com", "0.2"), `{"provider":"ext","fetchedAt":8640000000000000,"limits":[`+strings.Join([]string{
+		limit(`"resetsAt":8640000000000000,"durationMs":8640000000000000`, `"usedFraction":0.1`),
+		limit(`"resetsAt":1e300,"durationMs":1e300`, `"used":1,"limit":1e-310`),
+		limit(`"resetsAt":253402300799999`, `"usedFraction":1e308`),
+	}, ",")+`],"resetCredits":{"availableCount":100000,"credits":[{"status":"available","remainingCount":100000}]}}`)
+	p := ompPlugin(t, map[string]any{"codexbar_providers": "claude"}, map[string][]byte{"claude": []byte(ompCodexbarClaude)}, &doc)
+	cards := ompSignedIn(t, p)
+	require.Len(t, cards, 2)
+	var windows []UtilizationWindow
+	for _, card := range cards {
+		if card.Provider == providerOmp {
+			windows = card.Windows[1:]
+		}
+	}
+	require.Len(t, windows, 3)
+	for _, w := range windows[:2] {
+		require.True(t, w.ResetAt.IsZero())
+		require.Nil(t, w.WindowSeconds)
+	}
+	require.InDelta(t, 10, windows[0].UtilizationPct, 0.001)
+	require.True(t, windows[1].UsageUnknown)
+	require.Equal(t, 9999, windows[2].ResetAt.Year())
+	require.True(t, windows[2].UsageUnknown)
+
+	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyOverview, ""))
+	require.NoError(t, err)
+	require.Contains(t, string(resp.Body), `"claude"`)
+	resp, err = p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+	require.NoError(t, err)
+	require.Contains(t, string(resp.Body), `{"available_count":100000}`)
 }
 
 func TestOmpWindowNamesAndResets(t *testing.T) {

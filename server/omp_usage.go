@@ -135,6 +135,11 @@ type ompAmount struct {
 // usedPercent follows omp's own order of preference. ok is false when the
 // amount says nothing about utilization, such as an unlimited quota.
 func (a ompAmount) usedPercent() (pct float64, ok bool) {
+	defer func() {
+		if math.IsInf(pct, 0) || math.IsNaN(pct) { // JSON cannot encode them
+			pct, ok = 0, false
+		}
+	}()
 	switch {
 	case a.UsedFraction != nil:
 		return *a.UsedFraction * 100, true
@@ -190,8 +195,12 @@ func (r ompReport) plan() string {
 	return ""
 }
 
+// ompMaxTime is the end of the year 9999. JSON cannot encode later times, which
+// extensions can use to say "never".
+const ompMaxTime = 253402300799999
+
 func ompTime(ms float64) time.Time {
-	if ms <= 0 {
+	if ms <= 0 || ms > ompMaxTime {
 		return time.Time{}
 	}
 	return time.UnixMilli(int64(ms)).UTC()
@@ -520,7 +529,10 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) UtilizationWindow {
 		}
 	}
 	window.UtilizationPct = pct
-	duration := time.Duration(l.Window.DurationMs) * time.Millisecond
+	var duration time.Duration
+	if ms := l.Window.DurationMs; ms < math.MaxInt64/float64(time.Millisecond) { // else it stands for "forever"
+		duration = time.Duration(ms) * time.Millisecond
+	}
 	if duration > 0 {
 		seconds := int64(duration / time.Second)
 		window.WindowSeconds = &seconds
@@ -573,13 +585,17 @@ func runOmpUsage(ctx context.Context, cmd resolvedCommand, run runner) (doc ompO
 	defer cancel()
 	out, runErr := run(ctx, cmd.Argv[0], append(argvTail(cmd), "usage", "--json")...)
 	parseErr := json.Unmarshal(out, &doc)
+	// omp always lists both, also when nobody is signed in.
+	complete := len(doc.Reports) > 0 || doc.Reports != nil && doc.AccountsWithoutUsage != nil
 	switch {
-	case parseErr == nil && (runErr == nil || len(doc.Reports) > 0):
+	case parseErr == nil && complete && (runErr == nil || len(doc.Reports) > 0):
 		return doc, nil
 	case ctx.Err() != nil:
 		return doc, fmt.Errorf("omp usage timed out: %w", ctx.Err())
 	case runErr != nil:
 		return doc, ompError(runErr)
+	case parseErr == nil:
+		return doc, errors.New("omp usage output has no list of accounts")
 	default:
 		return doc, fmt.Errorf("parsing omp usage output: %w", parseErr)
 	}

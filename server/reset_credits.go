@@ -22,6 +22,10 @@ type ResetCredit struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 }
 
+// ompMaxListedResets bounds the list. A larger count, such as an extension's
+// stand-in for "unlimited", is shown without details.
+const ompMaxListedResets = 100
+
 // ompResetCredits reads the saved resets of one omp account. Like omp, it counts
 // every reset that is not used up or expired, also one that cannot be used yet.
 // Details are optional: resets that are counted but not listed have no known
@@ -39,6 +43,9 @@ func ompResetCredits(raw json.RawMessage) *ResetCredits {
 		return nil
 	}
 	out := &ResetCredits{AvailableCount: snapshot.AvailableCount}
+	if *snapshot.AvailableCount > ompMaxListedResets {
+		return out
+	}
 	for _, credit := range snapshot.Credits {
 		if credit.Status == "redeemed" || credit.Status == "expired" {
 			continue
