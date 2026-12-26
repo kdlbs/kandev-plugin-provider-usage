@@ -22,6 +22,21 @@ type ResetCredit struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 }
 
+// ompExpiry parses the ISO 8601 forms that omp accepts, or returns zero. Like
+// omp, it reads a time without a zone as local time, but a date alone as UTC.
+func ompExpiry(s string) time.Time {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateOnly} {
+		zone := time.Local
+		if layout == time.DateOnly {
+			zone = time.UTC
+		}
+		if t, err := time.ParseInLocation(layout, s, zone); err == nil && t.UTC().Year() <= 9999 { // JSON's limit
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
 // ompMaxListedResets bounds the list. A larger count, such as an extension's
 // stand-in for "unlimited", is shown without details.
 const ompMaxListedResets = 100
@@ -50,7 +65,7 @@ func ompResetCredits(raw json.RawMessage) *ResetCredits {
 		if credit.Status == "redeemed" || credit.Status == "expired" {
 			continue
 		}
-		expires := parseTimeOr(credit.ExpiresAt, time.Time{})
+		expires := ompExpiry(credit.ExpiresAt)
 		count := 1
 		if credit.RemainingCount != nil {
 			count = min(*credit.RemainingCount, *snapshot.AvailableCount)

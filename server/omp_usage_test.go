@@ -880,6 +880,33 @@ func TestCodexbarPartialWindowsDoNotExhaustTheProvider(t *testing.T) {
 	}
 }
 
+func TestOmpResetExpiryFormats(t *testing.T) {
+	local := time.Date(2026, 12, 24, 13, 0, 0, 0, time.Local)
+	for expiry, want := range map[string]time.Time{
+		"2026-12-24T13:00:00Z":      ompNow.Add(time.Hour),
+		"2026-12-24T13:00:00.000Z":  ompNow.Add(time.Hour),
+		"2026-12-24T13:00Z":         ompNow.Add(time.Hour),
+		"2026-12-24T13:00:00+0000":  ompNow.Add(time.Hour),
+		"2026-12-24T15:00+02:00":    ompNow.Add(time.Hour),
+		"2026-12-24T15:00+0200":     ompNow.Add(time.Hour),
+		"2026-12-24T13:00:00":       local,
+		"2026-12-24T13:00":          local,
+		"2026-12-25":                ompNow.Add(12 * time.Hour),
+		"9999-12-31T23:59:59-10:00": {}, // the year 10000 in UTC
+		"soon":                      {},
+		"":                          {},
+	} {
+		resets := ompResetCredits([]byte(`{"availableCount":1,"credits":[{"status":"available","expiresAt":"` + expiry + `"}]}`))
+		require.True(t, want.Equal(resets.Credits[0].ExpiresAt), "%s: %s", expiry, resets.Credits[0].ExpiresAt)
+		if want.IsZero() {
+			require.Equal(t, 1, *resets.remaining(ompNow.AddDate(1, 0, 0)).AvailableCount, expiry)
+		} else {
+			require.Equal(t, 1, *resets.remaining(want.Add(-time.Second)).AvailableCount, expiry)
+			require.Equal(t, 0, *resets.remaining(want).AvailableCount, expiry)
+		}
+	}
+}
+
 // An extension can use values that JSON or a time cannot hold.
 func TestOmpExtremeValuesDoNotBreakTheResponse(t *testing.T) {
 	limit := func(window, amount string) string {
