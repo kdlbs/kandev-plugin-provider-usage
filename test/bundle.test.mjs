@@ -476,6 +476,11 @@ test("a balance shows its amount and breakdown in every panel without a meter or
     // Only the icon and the reading count towards the quota's minimum width.
     const columns = { percentage: "max-content max-content", meter: "max-content minmax(40px,1fr)", both: "max-content minmax(0,1fr) max-content" }[mode];
     assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "min-content", columns], [undefined, undefined, "0 0 auto", 0, undefined]]);
+    // Letter icons may grow beside a balance, but not in a capped quota-only item.
+    const letters = { ...quota, provider: "devin" };
+    const iconWidth = tree => everyElement(tree, node => node.props["aria-label"] === "Devin" && node.props.role === "img")[0].props.style.width;
+    assert.equal(iconWidth(bar(letters)), "13px");
+    assert.equal(iconWidth(bar(letters, balanceUsage("positive"))), undefined);
     const quotaOnly = bar(quota);
     assert.deepEqual(layout(quotaOnly).slice(0, 2), [undefined, undefined]);
     assert.equal(everyElement(quotaOnly, node => node.type === "style").length, 0);
