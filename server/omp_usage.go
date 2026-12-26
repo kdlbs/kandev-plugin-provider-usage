@@ -379,7 +379,7 @@ func (r ompReport) limit(id string) *ompLimit {
 // as one model, or an extra allowance beside the plan. Reaching a scoped limit
 // does not stop the account.
 func (l ompLimit) scoped(r ompReport) bool {
-	if l.Scope.ModelID != "" {
+	if l.Scope.ModelID != "" || l.Scope.SharedGroup != "" {
 		return true
 	}
 	switch r.Provider {
@@ -421,7 +421,7 @@ func (l ompLimit) scoped(r ompReport) bool {
 		return l.ID == "umans:concurrency"
 	}
 	// Like omp, let only account-wide limits count when the report has any.
-	return l.Scope.Tier != "" || l.Scope.SharedGroup != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+	return l.Scope.Tier != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
 		return other.Scope.Shared && other.Scope.SharedGroup == "" && other.Scope.ModelID == ""
 	})
 }
