@@ -445,6 +445,18 @@ func TestOmpAccountNames(t *testing.T) {
 	require.Equal(t, []string{"Claude · a@x · One", "Claude · A@x · org-2", "Codex · a@x", "Copilot · octocat · pro", "Z.ai"}, ompAccountNames(parsed.Reports))
 }
 
+func TestOmpAccountNamesTellSameLoginsApart(t *testing.T) {
+	codex := func(ids string) string {
+		return `{"provider":"openai-codex","metadata":{"email":"a@x","orgName":"free","planType":"team"` + ids + `},"limits":[]}`
+	}
+	doc := ompDoc(codex(`,"orgId":"ws-1","accountId":"acc-1"`), codex(`,"accountId":"acc-2"`), codex(""), codex(""),
+		`{"provider":"zai","limits":[]}`, `{"provider":"zai","limits":[]}`)
+	var parsed ompOutput
+	require.NoError(t, json.Unmarshal(doc, &parsed))
+	require.Equal(t, []string{"Codex · a@x · ws-1 · team", "Codex · a@x · acc-2 · team", "Codex · a@x · team · #1", "Codex · a@x · team · #2",
+		"Z.ai · #1", "Z.ai · #2"}, ompAccountNames(parsed.Reports))
+}
+
 // The provider is out of quota only when nothing it has can still work.
 func TestOmpExhaustionNeedsEveryAccount(t *testing.T) {
 	spent, left := ompSimple("anthropic", "a@example.com", "1"), ompSimple("openai-codex", "a@example.com", "0.2")
@@ -791,7 +803,7 @@ func TestOmpShowsAccountsWithoutAPercentage(t *testing.T) {
 	p := ompPlugin(t, nil, nil, &doc)
 	report1 := p.pollOnce(context.Background(), 0)
 	card := ompSignedIn(t, p)[0]
-	require.Equal(t, []string{"Venice", "Charm Hyper", "Neuralwatt", "Claude", "Claude", "Ollama"}, card.Accounts)
+	require.Equal(t, []string{"Venice", "Charm Hyper", "Neuralwatt", "Claude · #1", "Claude · #2", "Ollama"}, card.Accounts)
 	var details []string
 	for _, w := range card.Windows {
 		require.True(t, w.UsageUnknown)

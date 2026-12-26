@@ -262,7 +262,7 @@ func (r ompReport) windows(fetchedAt time.Time) []UtilizationWindow {
 }
 
 // ompAccountNames labels the reports as "Claude · login · plan", with the
-// organization when a login repeats.
+// organization when a login repeats, and a number when that is not enough.
 func ompAccountNames(reports []ompReport) []string {
 	key := func(r ompReport) string { return r.Provider + "/" + strings.ToLower(r.login()) }
 	seen := map[string]int{}
@@ -274,8 +274,22 @@ func ompAccountNames(reports []ompReport) []string {
 		parts := []string{cmp.Or(ompProviderNames[r.Provider], r.Provider), r.login(), "", r.plan()}
 		if seen[key(r)] > 1 {
 			parts[2] = cmp.Or(r.metadata("orgName"), r.metadata("orgId"))
+			if r.Provider == "openai-codex" { // its orgName is the plan at sign-in
+				parts[2] = cmp.Or(r.metadata("orgId"), r.metadata("accountId"))
+			}
 		}
 		names[i] = strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+	}
+	same := map[string]int{}
+	for _, name := range names {
+		same[name]++
+	}
+	number := map[string]int{}
+	for i, name := range names {
+		if same[name] > 1 {
+			number[name]++
+			names[i] = fmt.Sprintf("%s · #%d", name, number[name])
+		}
 	}
 	return names
 }
