@@ -654,6 +654,10 @@ func TestOmpVerdictDecidesExhaustion(t *testing.T) {
 		"grok credits spent":                    {"xai-oauth", limit("xai-oauth:credits:1w", ``, "1", "exhausted"), "quota_exhausted"},
 		"grok on-demand headroom":               {"xai-oauth", limit("xai-oauth:credits:1w", ``, "1", "exhausted") + "," + limit("xai-oauth:on-demand", ``, "0.5", "ok"), "available"},
 		"claude extra usage":                    {"anthropic", limit("anthropic:5h", ``, "0.2", "ok") + "," + limit("anthropic:extra", ``, "1", "exhausted"), "available"},
+		"no verdict, all used":                  {"anthropic", `{"id":"a","label":"a","amount":{"used":3000000000000,"limit":3000000000000}}`, "quota_exhausted"},
+		"no verdict, one token left":            {"anthropic", `{"id":"a","label":"a","amount":{"used":2999999999999,"limit":3000000000000}}`, "available"},
+		"no verdict, fraction left":             {"anthropic", limit("a", ``, "0.9999999999999", ""), "available"},
+		"no verdict, tiny remaining fraction":   {"anthropic", `{"id":"a","label":"a","amount":{"remainingFraction":1e-13}}`, "available"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := ompDoc(`{"provider":"` + tc.provider + `","fetchedAt":1798113600000,"limits":[` + tc.limits + `]}`)

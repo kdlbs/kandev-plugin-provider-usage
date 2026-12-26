@@ -140,7 +140,10 @@ func (a ompAmount) usedPercent() (pct float64, ok bool) {
 			pct, ok = 0, false
 		}
 		// 0.57 * 100 is just below 57, which would miss a warning threshold of 57.
-		pct, _ = strconv.ParseFloat(strconv.FormatFloat(pct, 'g', 12, 64), 64)
+		// Rounding must not use up a limit that has something left.
+		if exact, _ := strconv.ParseFloat(strconv.FormatFloat(pct, 'g', 12, 64), 64); pct >= 100 || exact < 100 {
+			pct = exact
+		}
 	}()
 	switch {
 	case a.UsedFraction != nil:
