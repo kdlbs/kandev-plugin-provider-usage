@@ -121,6 +121,14 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		}
 		accounts[w.Account] = true
 		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly
+		until := w.ResetAt
+		if overage := w.overageResetAt; !overage.IsZero() {
+			if !overage.After(now) {
+				scoped = true // paid usage may cover requests again
+			} else if until.IsZero() || overage.Before(until) {
+				until = overage
+			}
+		}
 		windowState := "available"
 		if stale {
 			windowState = "telemetry_stale"
@@ -139,7 +147,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 				pool.reset = w.ResetAt
 			}
 		} else if !stale && full && !scoped && u.Provider != "augment" {
-			block(w.Account, w.ResetAt)
+			block(w.Account, until)
 		}
 		if !stale && full && scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")

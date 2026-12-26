@@ -50,6 +50,9 @@ type UtilizationWindow struct {
 	// partOnly marks a window that does not stop the whole account, such as one
 	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool
+	// overageResetAt is when spent paid usage renews, which can unblock the
+	// account before the window itself resets.
+	overageResetAt time.Time
 	// alternative marks windows that stand in for each other: the account stops
 	// only when all of them are spent.
 	alternative bool

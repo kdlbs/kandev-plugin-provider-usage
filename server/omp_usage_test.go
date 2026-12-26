@@ -675,6 +675,44 @@ func TestOmpAlternativesRecoverTogether(t *testing.T) {
 	}
 }
 
+func TestOmpExhaustionEndsWhenPaidUsageRenews(t *testing.T) {
+	limit := func(id string, reset time.Duration) string {
+		return fmt.Sprintf(`{"id":"%s","label":"%s","window":{"resetsAt":%d},"amount":{"usedFraction":1},"status":"exhausted"}`, id, id, ompNow.Add(reset).UnixMilli())
+	}
+	for provider, ids := range map[string][2]string{
+		"openai-codex": {"openai-codex:secondary", "openai-codex:spend-cap"},
+		"anthropic":    {"anthropic:7d", "anthropic:extra"},
+		"cursor":       {"cursor:usd:individual-overall", "cursor:usd:individual-ondemand"},
+		"xai-oauth":    {"xai-oauth:credits:1w", "xai-oauth:on-demand"},
+	} {
+		t.Run(provider, func(t *testing.T) {
+			// at projects one reading, taken at ompNow, a while later.
+			at := func(plan, paid, after time.Duration) (state string, reset any) {
+				doc := ompDoc(`{"provider":"` + provider + `","fetchedAt":1798113600000,"limits":[` + limit(ids[0], plan) + "," + limit(ids[1], paid) + `]}`)
+				report := ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0)
+				for _, entry := range providerUsageProjection(report, ompNow, ompNow.Add(after), "w")["providers"].([]any) {
+					if entry := entry.(map[string]any); entry["provider_id"] == providerOmp {
+						require.Equal(t, false, entry["stale"])
+						reason, _ := entry["reason"].(map[string]any)
+						return entry["availability_state"].(string), reason["reset_at"]
+					}
+				}
+				t.Fatal("no omp record")
+				return "", nil
+			}
+			state, reset := at(72*time.Hour, time.Minute, 59*time.Second)
+			require.Equal(t, "quota_exhausted", state)
+			require.Equal(t, "2026-12-24T12:01:00Z", reset)
+			state, reset = at(72*time.Hour, time.Minute, time.Minute)
+			require.Equal(t, "available", state)
+			require.Nil(t, reset)
+			state, reset = at(time.Hour, 72*time.Hour, time.Minute)
+			require.Equal(t, "quota_exhausted", state)
+			require.Equal(t, "2026-12-24T13:00:00Z", reset, "the plan resets first")
+		})
+	}
+}
+
 func TestOmpEndedPeriodDoesNotExhaust(t *testing.T) {
 	for reset, state := range map[time.Duration]string{-time.Minute: "available", time.Minute: "quota_exhausted"} {
 		doc := ompDoc(fmt.Sprintf(`{"provider":"xai-oauth","fetchedAt":1798113600000,"limits":[{"id":"xai-oauth:credits:1w","label":"Weekly","window":{"resetsAt":%d},"amount":{"usedFraction":1},"status":"exhausted"}]}`, ompNow.Add(reset).UnixMilli()))
