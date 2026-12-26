@@ -853,8 +853,13 @@ test("unscoped fallback, empty, error and silent poll recovery", async () => {
   [...app.intervals.values()][0](); app.requests.at(-1).reject(new Error("offline")); await flush();
   assert.match(text(app.render()), /17%/);
   nodes(app.render(), n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
+  const busy = nodes(app.render(), n => n.type === "button" && text(n) === "Refreshing…")[0];
+  assert.equal(busy.props.disabled, true);
+  assert.equal(busy.props["aria-busy"], true);
+  assert.match(text(app.render()), /Refreshing usage/);
   app.requests.at(-1).reject(new Error("offline")); await flush();
-  assert.match(text(app.render()), /Couldn't load usage: offline/);
+  assert.match(text(app.render()), /Showing earlier usage: offline/);
+  assert.match(text(app.render()), /17% used/);
   [...app.intervals.values()][0](); app.requests.at(-1).resolve({ providers: [] }); await flush();
   assert.match(text(app.render()), /No provider usage yet/);
   app.unmount();

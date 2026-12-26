@@ -89,6 +89,7 @@ var TOPBAR_CSS =
   "@media (max-width:639px){#provider-usage-topbar[data-provider-usage-legacy=true]{height:44px;min-height:44px}" +
   "#provider-usage-topbar[data-provider-usage-legacy=true][data-provider-usage-mode=icon]{width:44px}}" +
   ".provider-usage-menu [data-provider-usage-panel] button{min-height:44px!important;min-width:44px!important}" +
+  "@media (min-width:640px) and (pointer:fine){.provider-usage-menu [data-provider-usage-panel] button.provider-usage-refresh{min-height:26px!important;min-width:0!important;padding:2px 6px}}" +
   ".provider-quota-summary{cursor:pointer;border-radius:4px}" +
   ".provider-quota-summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px}" +
   "@media (max-width:639px),(pointer:coarse){.provider-quota-summary{min-height:44px;align-content:center}}" +
@@ -877,7 +878,7 @@ function openCodePicker(host, data, disabled, inPanel) {
     h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
 }
 
-function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading) {
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading, feedback) {
   var h = host.jsx;
   var windows = p.windows || [];
   var creditBalance = codexCreditBalanceRow(h, p, translation);
@@ -923,12 +924,12 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
-      h("span", { style: { color: "var(--muted-foreground)" } }, "Updated " + relTime(p.fetched_at || generatedAt)),
+      h("span", { role: "status", "aria-live": "polite", style: { color: "var(--muted-foreground)" } }, loading ? "Refreshing usage…" : feedback || "Updated " + relTime(p.fetched_at || generatedAt)),
       h("button", {
-        type: "button", onClick: reload,
+        type: "button", onClick: reload, disabled: loading, "aria-busy": !!loading, className: "provider-usage-refresh",
         style: { display: "inline-flex", alignItems: "center", gap: "5px", padding: "4px 8px", borderRadius: "6px",
           background: "var(--muted)", border: "none", cursor: "pointer", color: "inherit", fontSize: "11px", fontWeight: 500 },
-      }, refreshGlyph(h), "Refresh"),
+      }, loading && host.ui.Spinner ? h(host.ui.Spinner, { style: { width: "12px", height: "12px" } }) : refreshGlyph(h), loading ? "Refreshing…" : "Refresh"),
     ),
   );
 }
@@ -1028,7 +1029,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
   if (state.loading && !state.data) {
     return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7, display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 0" } }, ui.Spinner ? h(ui.Spinner, { style: { width: "13px", height: "13px" } }) : null, "Loading usage…"));
   }
-  if (state.error) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.8 } }, "Couldn't load usage: " + state.error));
+  if (state.error && !state.data) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.8 } }, "Couldn't load usage: " + state.error));
   var d = state.data;
   if (!d) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7 } }, "Hover to load provider usage"));
 
@@ -1064,8 +1065,9 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      state.error ? h("div", { role: "alert", style: { fontSize: "11px", color: COLOR.high } }, "Showing earlier usage: " + state.error) : null,
       providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading),
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
     ),
   );
 }
@@ -1111,12 +1113,12 @@ function useUsageSnapshot(host, retryOnStartup) {
         if (generation.current !== request) return;
         fetching.current = false;
         if (options.switchError && data.opencode_accounts) data.opencode_accounts.switchError = options.switchError;
-        setState({ loading: false, data: data, error: null });
+        setState({ loading: false, data: data, error: null, refreshed: !!options.refresh });
       })
       .catch(function (error) {
         if (generation.current !== request) return;
         fetching.current = false;
-        if (!options.silent) setState({ loading: false, data: null, error: String(error && error.message || error) });
+        if (!options.silent) setState(function (current) { return { loading: false, data: current.data, error: String(error && error.message || error) }; });
       });
   }
 
