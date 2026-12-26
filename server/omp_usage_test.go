@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -599,13 +600,30 @@ func TestOmpUsedPercentAcceptsEveryAmountShape(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(raw), &amount))
 		got, ok := amount.usedPercent()
 		require.True(t, ok, raw)
-		require.InDelta(t, want, got, 0.001, raw)
+		require.Equal(t, want, got, raw)
 	}
 	for _, raw := range []string{`{"unit":"requests"}`, `{"used":5,"unit":"requests"}`, `{"used":5,"limit":0,"unit":"usd"}`} {
 		var amount ompAmount
 		require.NoError(t, json.Unmarshal([]byte(raw), &amount))
 		_, ok := amount.usedPercent()
 		require.False(t, ok, raw)
+	}
+}
+
+// Warning thresholds are whole percentages, compared with >=.
+func TestOmpUsedPercentIsExactAtThresholds(t *testing.T) {
+	limit := 100.0
+	for want := 0.0; want <= 200; want++ {
+		used, fraction := want, want/100
+		for _, amount := range []ompAmount{{UsedFraction: &fraction}, {Used: &used, Limit: &limit}} {
+			got, ok := amount.usedPercent()
+			require.True(t, ok)
+			require.Equal(t, want, got)
+		}
+	}
+	for _, below := range []float64{0.5699, 0.569999, 0.9999999} {
+		got, _ := ompAmount{UsedFraction: &below}.usedPercent()
+		require.Less(t, got, math.Ceil(below*100), "a real fraction must stay below the threshold")
 	}
 }
 

@@ -139,6 +139,8 @@ func (a ompAmount) usedPercent() (pct float64, ok bool) {
 		if math.IsInf(pct, 0) || math.IsNaN(pct) { // JSON cannot encode them
 			pct, ok = 0, false
 		}
+		// 0.57 * 100 is just below 57, which would miss a warning threshold of 57.
+		pct, _ = strconv.ParseFloat(strconv.FormatFloat(pct, 'g', 12, 64), 64)
 	}()
 	switch {
 	case a.UsedFraction != nil:
