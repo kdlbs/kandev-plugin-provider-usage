@@ -687,26 +687,31 @@ func TestOmpExhaustionEndsWhenPaidUsageRenews(t *testing.T) {
 	} {
 		t.Run(provider, func(t *testing.T) {
 			// at projects one reading, taken at ompNow, a while later.
-			at := func(plan, paid, after time.Duration) (state string, reset any) {
+			at := func(plan, paid, after time.Duration) (state string, reset, scoped any) {
 				doc := ompDoc(`{"provider":"` + provider + `","fetchedAt":1798113600000,"limits":[` + limit(ids[0], plan) + "," + limit(ids[1], paid) + `]}`)
 				report := ompPlugin(t, nil, nil, &doc).pollOnce(context.Background(), 0)
 				for _, entry := range providerUsageProjection(report, ompNow, ompNow.Add(after), "w")["providers"].([]any) {
 					if entry := entry.(map[string]any); entry["provider_id"] == providerOmp {
 						require.Equal(t, false, entry["stale"])
 						reason, _ := entry["reason"].(map[string]any)
-						return entry["availability_state"].(string), reason["reset_at"]
+						return entry["availability_state"].(string), reason["reset_at"], entry["windows"].([]any)[0].(map[string]any)["scoped"]
 					}
 				}
 				t.Fatal("no omp record")
-				return "", nil
+				return "", nil, nil
 			}
-			state, reset := at(72*time.Hour, time.Minute, 59*time.Second)
+			state, reset, scoped := at(72*time.Hour, time.Minute, 59*time.Second)
 			require.Equal(t, "quota_exhausted", state)
 			require.Equal(t, "2026-12-24T12:01:00Z", reset)
-			state, reset = at(72*time.Hour, time.Minute, time.Minute)
-			require.Equal(t, "available", state)
-			require.Nil(t, reset)
-			state, reset = at(time.Hour, 72*time.Hour, time.Minute)
+			require.Equal(t, false, scoped)
+			// A negative or zero renewal had already passed when omp dated the reading.
+			for _, renewal := range []time.Duration{time.Minute, 0, -time.Second} {
+				state, reset, scoped = at(72*time.Hour, renewal, max(renewal, 0))
+				require.Equal(t, "available", state, renewal)
+				require.Nil(t, reset, renewal)
+				require.Equal(t, true, scoped, renewal)
+			}
+			state, reset, _ = at(time.Hour, 72*time.Hour, time.Minute)
 			require.Equal(t, "quota_exhausted", state)
 			require.Equal(t, "2026-12-24T13:00:00Z", reset, "the plan resets first")
 		})

@@ -437,8 +437,9 @@ func (l ompLimit) partOnly(r ompReport, fetchedAt time.Time) bool {
 }
 
 // overageResetAt returns when the spent limit on paid usage renews, or zero. omp
-// can then allow requests again although l is still spent.
-func (l ompLimit) overageResetAt(r ompReport, fetchedAt time.Time) time.Time {
+// can then allow requests again although l is still spent. The time can precede
+// the reading: omp keeps old limits when it refreshes only part of a report.
+func (l ompLimit) overageResetAt(r ompReport) time.Time {
 	id := ompOverage[r.Provider]
 	if r.Provider == "openai-codex" {
 		// Not in ompOverage: omp counts headroom under the cap in the plan's status.
@@ -448,7 +449,8 @@ func (l ompLimit) overageResetAt(r ompReport, fetchedAt time.Time) time.Time {
 	if overage == nil || overage.ID == l.ID {
 		return time.Time{}
 	}
-	if spent := overage.limitReached(fetchedAt); spent == nil || !*spent {
+	// The zero time asks for the verdict even if its period has ended since.
+	if spent := overage.limitReached(time.Time{}); spent == nil || !*spent {
 		return time.Time{}
 	}
 	return ompTime(overage.Window.ResetsAt)
@@ -492,7 +494,7 @@ func (l ompLimit) toWindow(r ompReport, fetchedAt time.Time) UtilizationWindow {
 		alternative:  ompAlternatives(r),
 		limitReached: l.limitReached(fetchedAt),
 
-		overageResetAt: l.overageResetAt(r, fetchedAt),
+		overageResetAt: l.overageResetAt(r),
 	}
 	pct, ok := l.Amount.usedPercent()
 	if !ok {
