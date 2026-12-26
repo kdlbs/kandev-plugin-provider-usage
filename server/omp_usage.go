@@ -379,7 +379,10 @@ func (r ompReport) limit(id string) *ompLimit {
 // as one model, or an extra allowance beside the plan. Reaching a scoped limit
 // does not stop the account.
 func (l ompLimit) scoped(r ompReport) bool {
-	if l.Scope.ModelID != "" || l.Scope.SharedGroup != "" {
+	// Like omp, let only account-wide limits count when the report has any.
+	if l.Scope.ModelID != "" || l.Scope.SharedGroup != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
+		return other.Scope.Shared && other.Scope.SharedGroup == "" && other.Scope.ModelID == ""
+	}) {
 		return true
 	}
 	switch r.Provider {
@@ -393,7 +396,7 @@ func (l ompLimit) scoped(r ompReport) bool {
 	case "anthropic":
 		if l.ID == "anthropic:extra" {
 			// Usage-billed seats have no other quota.
-			return r.Metadata["spendOnly"] != true || slices.ContainsFunc(r.Limits, func(l ompLimit) bool { return l.Scope.Shared })
+			return r.Metadata["spendOnly"] != true
 		}
 	case "openai-codex":
 		if l.ID == "openai-codex:spend-cap" {
@@ -420,10 +423,7 @@ func (l ompLimit) scoped(r ompReport) bool {
 	case "umans":
 		return l.ID == "umans:concurrency"
 	}
-	// Like omp, let only account-wide limits count when the report has any.
-	return l.Scope.Tier != "" || !l.Scope.Shared && slices.ContainsFunc(r.Limits, func(other ompLimit) bool {
-		return other.Scope.Shared && other.Scope.SharedGroup == "" && other.Scope.ModelID == ""
-	})
+	return l.Scope.Tier != ""
 }
 
 // ompOverage names the limit that pays for requests once the plan is spent. The
