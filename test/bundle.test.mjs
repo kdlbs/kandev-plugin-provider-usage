@@ -26,6 +26,7 @@ function statusMeterHelpers(now) {
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
       " statusMeterBarItem: typeof statusMeterBarItem === 'function' ? statusMeterBarItem : null," +
       " statusMeterDrawerRow: statusMeterDrawerRow," +
+      " toolbarQuotaWarning: toolbarQuotaWarning," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
       " tabStrip: typeof tabStrip === 'function' ? tabStrip : null," +
@@ -786,6 +787,130 @@ test("hover panel repeats the codexbar failure reason", () => {
   assert.equal(codexbarProblem(null), "");
   assert.equal(codexbarProblem({ installed: false, error: "raw", hint: "do this" }), "do this");
   assert.equal(codexbarProblem({ installed: false, error: "raw" }), "raw", "falls back to the raw error");
+});
+
+test("the omp card groups each account's limits under its name", () => {
+  const { providerPanel, statusMeterDetail, statusMeterDrawerRow } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+  const now = new Date().toISOString(), earlier = new Date(Date.now() - 2 * 3600e3).toISOString();
+  const soon = new Date(Date.now() + 90 * 60e3).toISOString();
+  const usage = { provider: "omp", source: "omp", fetched_at: now, accounts: ["Claude · a@example.com", "Kiro"], detail_warning: "omp could not read 1 of 3 accounts.", windows: [
+    { account: 1, fetched_at: now, label: "Claude 5-hour", account_label: "5-hour", utilization_pct: 90, pace: { summary: "40% in deficit" } },
+    { account: 1, fetched_at: now, label: "Claude Opus", account_label: "Opus", utilization_pct: 99, scoped: true },
+    { account: 2, fetched_at: earlier, label: "Kiro Bonus", account_label: "Bonus", utilization_pct: 20, reset_at: soon, reset_verb: "expires" },
+    { account: 3, fetched_at: now, label: "Account limit", utilization_pct: 0, usage_unknown: true, limit_reached: true },
+  ] };
+  const accounts = tree => everyElement(tree, node => node.props && node.props["data-usage-account"]).map(renderedText);
+  for (const tree of [providerPanel(host, usage, 75, 90), statusMeterDrawerRow(host, usage, 75, 90)]) {
+    assert.equal(accounts(tree).length, 3);
+    assert.match(accounts(tree)[0], /^\s*Claude · a@example\.com\s*5-hour.*Opus/s, "all of an account's limits are below its name");
+    assert.match(accounts(tree)[1], /^\s*Kiro · updated 2h ago\s*Bonus/);
+    assert.match(accounts(tree)[2], /^\s*Account 3\s*Account limit/);
+    const text = renderedText(tree);
+    assert.match(text, /40% in deficit/);
+    assert.match(text, /expires in 1h/);
+    assert.match(text, /could not read 1 of 3 accounts/);
+    assert.match(text, /Account limitLimit reached/);
+    assert.equal(everyElement(tree, node => node.props && node.props.role === "meter").length >= 3, true);
+  }
+  assert.equal(everyElement(providerPanel(host, usage, 75, 90), node => node.props && node.props.role === "meter").length, 3, "an unknown percentage has no meter");
+  const detail = statusMeterDetail(usage, true);
+  assert.equal(detail.pct, 90, "an extra limit does not set the headline of an account that has others");
+  assert.equal(detail.label, "Claude 5-hour", "the headline names the provider");
+});
+
+test("each omp account has its provider's icon", () => {
+  const { providerIcon, providerPanel, statusMeterDrawerRow } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+  const icons = tree => everyElement(tree, node => node.props && node.props.dangerouslySetInnerHTML).map(node => node.props.dangerouslySetInnerHTML.__html);
+  const windows = [1, 2, 3, 4].map(account => ({ account, label: "weekly", utilization_pct: 1 }));
+  const usage = { provider: "omp", accounts: ["Claude · a@example.com", "Codex", "my-ext"], account_providers: ["anthropic", "openai-codex", "my-ext"], windows };
+  for (const tree of [providerPanel(host, usage, 75, 90), statusMeterDrawerRow(host, usage, 75, 90)]) {
+    const boxes = everyElement(tree, node => node.props && node.props["data-usage-account"]);
+    assert.deepEqual(boxes.slice(0, 2).map(icons), [icons(providerIcon(element, "claude", 14)), icons(providerIcon(element, "codex", 14))]);
+    assert.match(renderedText(boxes[2]), /^\s*My\s*my-ext/, "an extension has its initials");
+    assert.match(renderedText(boxes[3]), /^\s*Account 4/);
+  }
+});
+
+test("omp's own verdict decides when a limit is reached", () => {
+  const { providerPanel, statusMeterDetail, toolbarQuotaWarning } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+  for (const [pct, limit_reached, tone, warning, tag] of [
+    [90, true, "danger", /Spend cap limit reached$/, true],
+    [50, true, "danger", /Spend cap limit reached$/, true],
+    [100, false, "warning", /Spend cap at 100%$/, false],
+    [90, false, "warning", /limit nearly reached$/, false],
+    [50, false, null, null, false],
+    [100, undefined, "danger", /limit reached$/, true],
+  ]) {
+    const usage = { provider: "omp", accounts: ["Codex"], windows: [{ account: 1, label: "Spend cap", utilization_pct: pct, limit_reached }] };
+    const detail = statusMeterDetail(usage, true), shown = toolbarQuotaWarning(usage, detail, 75);
+    assert.equal(detail.pct, pct, "the headline stays the percentage");
+    assert.equal(shown && shown.tone, tone);
+    if (warning) assert.match(shown.text, warning);
+    assert.equal(/Limit reached/.test(renderedText(providerPanel(host, usage, 75, 90))), tag, pct + " " + limit_reached);
+  }
+  for (const [limit_reached, detail, expected] of [[true, "$10.00 left", /USDLimit reached\s*\$10\.00 left/], [false, "$10.00 left", /USD\s*\$10\.00 left/], [true, undefined, /USDLimit reached\s*$/], [false, undefined, /USD\s*Usage unknown/]]) {
+    const balance = { provider: "omp", accounts: ["Venice"], windows: [{ account: 1, label: "USD", utilization_pct: 0, usage_unknown: true, limit_reached, detail }] };
+    assert.match(renderedText(everyElement(providerPanel(host, balance, 75, 90), node => node.props && node.props["data-usage-account"])[0]), expected);
+  }
+});
+
+test("an exceeded omp limit shows its real percentage", () => {
+  const { statusMeterDetail, toolbarQuotaWarning } = statusMeterHelpers();
+  const shown = provider => {
+    const usage = { provider, windows: [{ label: "Credits", utilization_pct: 125, limit_reached: provider === "omp" ? false : undefined }] };
+    const detail = statusMeterDetail(usage, true);
+    return [detail.pct, detail.compactText, detail.used, detail.remaining, toolbarQuotaWarning(usage, detail, 75).text];
+  };
+  assert.deepEqual(shown("omp"), [100, "125%", "125% used", "0% remaining", "omp Credits at 125%"]);
+  assert.deepEqual(shown("claude"), [100, "100%", "100% used", "0% remaining", "Claude Credits limit reached"]);
+});
+
+test("omp usage without a percentage is not called unavailable", () => {
+  const { statusMeterDrawerRow, tabStrip } = statusMeterHelpers();
+  const host = { jsx: element };
+  const usage = { provider: "omp", accounts: ["Claude"], windows: [{ account: 1, label: "Claude Extra Usage", utilization_pct: 0, usage_unknown: true, detail: "$83.46 used" }] };
+  const drawer = renderedText(statusMeterDrawerRow(host, usage, 75, 90));
+  assert.match(drawer, /\$83\.46 used/);
+  assert.doesNotMatch(drawer, /unavailable|0%/i);
+  const labels = everyElement(tabStrip(host, [usage, { provider: "claude", windows: [] }], "omp", () => {}, true), node => node.type === "button").map(node => node.props["aria-label"]);
+  assert.match(labels[0], /No current percentage$/);
+  assert.match(labels[1], /Usage unavailable$/);
+});
+
+test("an ended omp window never leads over a current one", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const { statusMeterDetail, statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers(now);
+  const host = { jsx: element };
+  const windows = [
+    { account: 1, label: "Claude 5-hour", utilization_pct: 100, reset_at: "2026-12-24T11:50:00Z", limit_reached: false },
+    { account: 2, label: "Codex weekly", utilization_pct: 20, reset_at: "2026-12-25T12:00:00Z", limit_reached: false },
+  ];
+  const omp = { provider: "omp", accounts: ["Claude", "Codex"], windows };
+  assert.equal(statusMeterDetail(omp).pct, 20, "Settings summary");
+  assert.match(statusMeterBarItem(host, omp, 75, 90, "full", "both").props["aria-label"], /Codex weekly · 20% used/);
+  const drawer = statusMeterDrawerRow(host, omp, 75, 90);
+  assert.match(drawer.props["aria-label"], /Codex weekly · 20% used/);
+  assert.match(renderedText(drawer), /100% used/, "the old reading stays in its account");
+  assert.equal(statusMeterDetail({ provider: "claude", windows }).pct, 100, "other providers keep their rule");
+});
+
+test("omp accounts show saved resets exactly as the Codex card does", () => {
+  const { providerPanel, statusMeterDrawerRow } = statusMeterHelpers(resetCreditNow);
+  const host = { jsx: element, ui: { Button: "button" } };
+  const reset_credits = { available_count: 1, credits: [{ status: "available", expires_at: new Date(resetCreditNow + 36e5).toISOString() }] };
+  const panels = tree => everyElement(tree, node => node.props && node.props["aria-label"] === "Manual resets");
+  const codex = panels(providerPanel(host, { provider: "codex", windows: [], reset_credits }, 75, 90));
+  const omp = { provider: "omp", accounts: ["Claude", "Codex"], account_reset_credits: [null, reset_credits],
+    windows: [{ account: 1, label: "weekly", utilization_pct: 1 }, { account: 2, label: "weekly", utilization_pct: 1 }] };
+  assert.equal(codex.length, 1);
+  for (const tree of [providerPanel(host, omp, 75, 90), statusMeterDrawerRow(host, omp, 75, 90)]) {
+    assert.deepEqual(JSON.stringify(panels(tree)), JSON.stringify(codex));
+    const accounts = everyElement(tree, node => node.props && node.props["data-usage-account"]);
+    assert.deepEqual(accounts.map(account => panels(account).length), [0, 1], "below the account that has them");
+  }
 });
 
 test("repeated initialize/destroy removes shared styles without duplicating them", () => {

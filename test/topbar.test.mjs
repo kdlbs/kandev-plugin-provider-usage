@@ -86,6 +86,7 @@ function mount(slot = "main-top-bar", slotProps, saved = "", options = {}) {
     cursor = 0;
     const tree = registrations.get(slot)({ slotProps, onSaved: slotProps?.onSaved });
     if (tree?.props.ref) tree.props.ref.current = { getBoundingClientRect: () => ({ top: 20, bottom: 48, right: 380 }) };
+    if (options.effectsAt) { now = options.effectsAt; options.effectsAt = 0; }
     pending.splice(0).forEach(fn => fn());
     return tree;
   }
@@ -491,6 +492,88 @@ test("saved secrets can be replaced or cleared explicitly and are masked after s
   assert.equal(config.cursor_cookie_header, undefined);
   assert.equal(config.augment_api_token, "********");
   app.unmount();
+});
+
+test("Providers shown filters providers together with each section's Show usage switch", async () => {
+  const app = mount("plugin-settings");
+  const config = { disabled_providers: "cursor", codexbar_providers: "claude,cursor", unrelated: "keep" };
+  const report = { ...snapshot, detected_providers: ["claude", "codex", "cursor"].map(provider => ({ provider, via: "cli" })) };
+  let tree = await loadSettings(app, report, config);
+  const picker = () => settingsInput(tree, "shown_providers");
+  const summary = () => text(nodes(picker(), n => n.type === "summary"));
+  const box = id => nodes(picker(), n => n.props.value === id)[0];
+  const toggle = (id, checked) => { box(id).props.onChange({ target: { checked } }); tree = app.render(); };
+  assert.equal(summary(), "Claude");
+  assert.deepEqual(["claude", "codex", "cursor"].map(id => box(id).props.checked), [true, false, false]);
+
+  toggle("claude", false);
+  assert.equal(summary(), "None", "clearing every provider is a valid choice");
+  const section = nodes(tree, n => n.props["data-provider-settings"] === "claude")[0];
+  assert.equal(nodes(section, n => n.props.type === "checkbox")[0].props.checked, false, "the section switch follows");
+  toggle("codex", true);
+  toggle("cursor", true);
+  assert.equal(summary(), "Codex / OpenAI, Cursor");
+
+  saveSettings(tree).props.onClick();
+  app.requests.at(-1).resolve({ config }); await flush();
+  assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config,
+    { disabled_providers: "claude", codexbar_providers: "claude,cursor,codex", unrelated: "keep" });
+  app.unmount();
+});
+
+test("omp is switched on and off like any provider, by its own setting", async () => {
+  const report = { ...snapshot, detected_providers: ["claude", "omp"].map(provider => ({ provider, via: "cli" })) };
+  const section = tree => nodes(tree, n => n.props["data-provider-settings"] === "omp")[0];
+  const box = tree => nodes(section(tree), n => n.props.type === "checkbox")[0];
+  const pick = (tree, id) => nodes(settingsInput(tree, "shown_providers"), n => n.props.value === id)[0];
+  for (const [config, from, saved] of [
+    [{ codexbar_providers: "claude" }, false, { codexbar_providers: "claude", omp_usage_enabled: "on" }],
+    [{ disabled_providers: "omp", omp_usage_enabled: "on" }, false, { omp_usage_enabled: "on" }],
+    [{ codexbar_providers: "claude", omp_usage_enabled: "on" }, true, { codexbar_providers: "claude", omp_usage_enabled: "off" }],
+  ]) for (const control of [box, tree => pick(tree, "omp")]) {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, report, config);
+    assert.equal(box(tree).props.checked, from);
+    assert.equal(pick(tree, "omp").props.checked, from);
+    assert.equal(nodes(section(tree), n => n.props.id === "provider-setting-omp_usage_command").length, 1);
+    control(tree).props.onChange({ target: { checked: !from } });
+    tree = app.render();
+    assert.equal(box(tree).props.checked, !from);
+    saveSettings(tree).props.onClick();
+    app.requests.at(-1).resolve({ config }); await flush();
+    assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, saved);
+    app.unmount();
+  }
+});
+
+test("the omp path can be entered before omp is detected", async () => {
+  const path = tree => nodes(tree, n => n.props.id === "provider-setting-omp_usage_command");
+  for (const detected of [[], ["claude"], ["claude", "omp"]]) {
+    const app = mount("plugin-settings");
+    let tree = await loadSettings(app, { ...snapshot, providers: [], detected_providers: detected.map(provider => ({ provider, via: "cli" })) }, {});
+    assert.equal(path(tree).length, 1, detected.join());
+    path(tree)[0].props.onChange({ target: { value: "/opt/omp" } });
+    tree = app.render();
+    saveSettings(tree).props.onClick();
+    app.requests.at(-1).resolve({ config: {} }); await flush();
+    assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, { omp_usage_command: "/opt/omp" });
+    app.unmount();
+  }
+});
+
+test("the omp section shows its usage or why there is none", async () => {
+  const omp = { provider: "omp", source: "omp", accounts: ["Claude · a@example.com"], windows: [{ account: 1, label: "Claude weekly", account_label: "weekly", utilization_pct: 41 }] };
+  const failure = { provider: "omp", message: "exit status 1" };
+  for (const [data, expected] of [
+    [{ providers: [omp] }, /Connected.*41% used.*Claude · a@example\.com.*omp CLI/s],
+    [{ providers: [], unavailable: [failure] }, /Unavailable.*Run omp usage.*exit status 1/s],
+    [{ providers: [omp], unavailable: [failure] }, /Refresh failed.*41% used/s],
+  ]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, { ...snapshot, detected_providers: [{ provider: "omp", via: "cli" }], ...data }, { omp_usage_enabled: "on" });
+    assert.match(text(nodes(tree, n => n.props["data-provider-settings"] === "omp")[0]), expected);
+    app.unmount();
+  }
 });
 
 test("settings edits survive rescanning and do not accept invalid numeric values", async () => {
@@ -1183,6 +1266,78 @@ for (const [slot, props] of [
     app.unmount();
   });
 }
+
+for (const [slot, props] of [["main-top-bar", {}], ["app-status-bar-right", { presentation: "mobile-drawer" }], ["plugin-settings", {}]]) {
+  test(`${slot} drops a reached omp limit at each reset without a network update`, async () => {
+    const noon = Date.parse("2026-12-24T12:00:00Z");
+    const app = mount(slot, props, "omp", { now: noon - 5000 });
+    const reached = (account, label, reset) => ({ account, label, account_label: label, utilization_pct: 100, limit_reached: true, reset_at: new Date(reset).toISOString() });
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["omp"], detected_providers: [{ provider: "omp", via: "cli" }], providers: [{
+      provider: "omp", source: "omp", accounts: ["Claude", "Codex"], windows: [reached(1, "5-hour", noon), reached(2, "weekly", noon + 5000),
+        { account: 2, label: "monthly", utilization_pct: 20, reset_at: new Date(noon + 30 * 864e5).toISOString() }],
+    }] };
+    let tree;
+    if (slot === "plugin-settings") tree = await loadSettings(app, data, { omp_usage_enabled: "on" });
+    else {
+      app.render(); app.requests[0].resolve(data); await flush(); tree = app.render();
+      if (slot === "main-top-bar") { trigger(tree).props.onFocus(); tree = app.render(); }
+    }
+    const tags = tree => nodes(tree, n => n.props["data-usage-account"]).map(box => (text(box).match(/Limit reached/g) || []).length);
+    const requests = app.requests.length;
+    assert.deepEqual(tags(tree), [1, 1]);
+    for (const [at, expected] of [[noon, [0, 1]], [noon + 5000, [0, 0]]]) {
+      const writes = app.writes;
+      app.advanceTo(at);
+      assert.ok(app.writes > writes, "the reset triggers a render");
+      tree = app.render();
+      assert.deepEqual(tags(tree), expected);
+    }
+    assert.match(text(tree), /100% used/, "the last reading stays");
+    assert.equal(app.requests.length, requests);
+    app.unmount();
+    assert.equal(app.timeouts.size, 0);
+  });
+}
+
+for (const [slot, props] of [["main-top-bar", {}], ["app-status-bar-right", { presentation: "mobile-drawer" }], ["plugin-settings", {}]]) {
+  test(`${slot} drops a saved omp reset when it expires`, async () => {
+    const noon = Date.parse("2026-12-24T12:00:00Z");
+    const app = mount(slot, props, "omp", { now: noon - 5000 });
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["omp"], detected_providers: [{ provider: "omp", via: "cli" }], providers: [{
+      provider: "omp", source: "omp", accounts: ["Zai", "Codex"], windows: [1, 2].map(account => ({ account, label: "weekly", utilization_pct: 20, reset_at: new Date(noon + 36e5).toISOString() })),
+      account_reset_credits: [null, { available_count: 1, credits: [{ status: "available", expires_at: new Date(noon).toISOString() }] }],
+    }] };
+    let tree;
+    if (slot === "plugin-settings") tree = await loadSettings(app, data, { omp_usage_enabled: "on" });
+    else {
+      app.render(); app.requests[0].resolve(data); await flush(); tree = app.render();
+      if (slot === "main-top-bar") { trigger(tree).props.onFocus(); tree = app.render(); }
+    }
+    assert.match(text(tree), /1 available/);
+    const writes = app.writes;
+    app.advanceTo(noon);
+    assert.ok(app.writes > writes, "the expiry triggers a render");
+    assert.match(text(app.render()), /0 available/);
+    app.unmount();
+  });
+}
+
+test("an omp reset between a render and its effects still updates the view", async () => {
+  const noon = Date.parse("2026-12-24T12:00:00Z");
+  const options = { now: noon - 5 };
+  const app = mount("main-top-bar", {}, "omp", options);
+  app.render();
+  app.requests[0].resolve({ providers: [{ provider: "omp", accounts: ["Codex"], windows: [{ account: 1, label: "weekly", utilization_pct: 100, limit_reached: true, reset_at: new Date(noon).toISOString() }] }] });
+  await flush();
+  options.effectsAt = noon + 11;
+  assert.match(trigger(app.render()).props.label || JSON.stringify(trigger(app.render()).props), /limit reached/);
+  const writes = app.writes;
+  app.advanceTo(noon + 11);
+  assert.ok(app.writes > writes, "the missed reset is caught up at once");
+  assert.doesNotMatch(JSON.stringify(trigger(app.render()).props), /limit reached/);
+  assert.equal([...app.timeouts].length, 0, "and only once");
+  app.unmount();
+});
 
 test("daily spend expiry timer is cancelled on unmount", async () => {
   const app = mount("plugin-settings", {}, "", { now: Date.parse("2026-09-29T23:59:59Z") });

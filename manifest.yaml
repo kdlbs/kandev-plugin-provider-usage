@@ -214,6 +214,16 @@ config_schema:
       description: >-
         Leave empty for automatic detection, or enter names separated by commas
         (for example, claude,codex,cursor). "all" checks every provider.
+    omp_usage_enabled:
+      type: string
+      enum: ["off", "on"]
+      default: "off"
+      title: "omp · Show usage"
+      description: "Show the limits of every account signed in to the omp CLI, as their own provider."
+    omp_usage_command:
+      type: string
+      title: "omp · CLI path"
+      description: "Leave empty to use the omp command on PATH."
     opencodego_login:
       type: string
       enum: ["auto", "v2_oauth", "auth_json"]
@@ -223,7 +233,7 @@ config_schema:
     disabled_providers:
       type: string
       title: "Usage · Disabled providers"
-      description: "Managed by the Show usage switch in each provider's section."
+      description: "Managed by Providers shown and the Show usage switch in each provider's section."
 
     # ── Display ───────────────────────────────────────────────────────────
     copilot_monthly_credits:

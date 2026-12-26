@@ -112,6 +112,7 @@ func (s providerScanner) scan(cfg map[string]any) []detectedProvider {
 		{"opencodego", []string{"opencode"}, []string{filepath.Join(configHome, "opencode", "opencode.json"), filepath.Join(s.home, ".local", "share", "opencode", "auth.json")}},
 		{"amp", []string{"amp", "amp-acp"}, []string{filepath.Join(configHome, "amp", "settings.json")}},
 		{"augment", []string{"auggie"}, nil},
+		{providerOmp, []string{"omp"}, []string{filepath.Join(s.home, ".omp", "agent")}},
 	}
 	found := map[string]string{}
 	for _, rule := range rules {
@@ -139,6 +140,9 @@ func (s providerScanner) scan(cfg map[string]any) []detectedProvider {
 	}
 	if trimmedString(cfg[configKeyAugmentToken]) != "" || trimmedString(cfg[configKeyAugmentEmail]) != "" {
 		found["augment"] = "configuration"
+	}
+	if found[providerOmp] == "" && (cfg[configKeyOmpEnabled] == "on" || trimmedString(cfg[configKeyOmpCommand]) != "") {
+		found[providerOmp] = "configuration"
 	}
 	return sortedDetectedProviders(found)
 }

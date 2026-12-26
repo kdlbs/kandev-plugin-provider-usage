@@ -176,6 +176,7 @@ function statusBarParts(value) {
 }
 
 var PROVIDER_LABELS = {
+  omp: "omp",
   claude: "Claude",
   codex: "Codex / OpenAI",
   gemini: "Gemini",
@@ -250,6 +251,18 @@ function providerMonoIcon(h, id, size, accessibleLabel) {
 // emphasis. Each entry is { vb, inner } (source viewBox + inner SVG).
 var PROVIDER_SVG = {"claude":{"vb":"0 0 24 24","inner":"<path d=\"M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z\"></path>"},"codex":{"vb":"0 0 24 24","inner":"<path d=\"M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z\"></path>"},"gemini":{"vb":"0 0 24 24","inner":"<path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\"></path>"},"copilot":{"vb":"0 0 24 24","inner":"<path fill-rule=\"evenodd\" d=\"M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z\"></path>"},"amp":{"vb":"0 0 24 24","inner":"<path d=\"M15.087 23.18L12.03 24l-2.097-7.823-5.738 5.738-2.251-2.251 5.718-5.719-7.769-2.082.82-3.057 11.294 3.08 3.08 11.295z\"></path><path d=\"M19.505 18.762l-3.057.82-2.564-9.573-9.572-2.564.819-3.057 11.295 3.079 3.08 11.295z\"></path><path d=\"M23.893 14.374l-3.057.82-2.565-9.572L8.7 3.057 9.52 0l11.295 3.08 3.079 11.294z\"></path>"},"cursor":{"vb":"0 0 24 24","inner":"<path d=\"M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z\"></path>"},"grok":{"vb":"0 0 24 24","inner":"<path d=\"M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815\"></path>"},"opencode":{"vb":"0 0 24 24","inner":"<path d=\"M16 6H8v12h8V6zm4 16H4V2h16v20z\"></path>"},"opencodego":{"vb":"0 0 24 30","inner":"<path fill-rule=\"evenodd\" d=\"M0 0h24v30H0V0zm6 12h12v12H6V12z\"></path>"},"augment":{"vb":"0 0 512 512","inner":"<path d=\"M78.844 464.762c-8.453 0-15.573-1.451-21.359-4.339-5.77-2.888-10.144-7.289-13.076-13.095-2.932-5.807-4.436-12.912-4.436-21.255v-86.028c0-10.605-2.125-18.321-6.329-23.135-4.234-4.798-11.742-7.334-22.507-7.579-3.35 0-6.034-1.253-8.066-3.804C1.008 303.005 0 300.087 0 296.832c0-3.53 1.008-6.448 3.071-8.725 2.048-2.277 4.762-3.53 8.066-3.774 10.765-.26 18.273-2.781 22.507-7.579 4.235-4.798 6.329-12.392 6.329-22.752v-86.028c0-12.637 3.35-22.249 10.005-28.804 6.654-6.555 16.287-9.856 28.866-9.856H181.5c3.862 0 7.042 1.146 9.617 3.408 2.559 2.277 3.862 5.195 3.862 8.694 0 3.301-1.086 6.128-3.257 8.542-2.172 2.414-5.057 3.622-8.671 3.622H87.732c-5.413 0-9.508 1.39-12.316 4.171-2.823 2.781-4.234 7.075-4.234 12.912v86.425c0 7.579-1.551 14.455-4.623 20.644-3.07 6.204-7.181 11.063-12.316 14.623-5.134 3.53-11.137 5.302-18.07 5.302v-1.528c6.933 0 12.936 1.773 18.07 5.303 5.135 3.529 9.245 8.404 12.316 14.623 3.072 6.188 4.623 13.064 4.623 20.643v86.808c0 5.837 1.411 10.115 4.234 12.911 2.823 2.812 6.934 4.172 12.316 4.172h95.318c3.583 0 6.468 1.207 8.671 3.606 2.202 2.414 3.257 5.257 3.257 8.542s-1.272 6.097-3.862 8.511c-2.575 2.414-5.771 3.606-9.617 3.606H78.844v-.092ZM330.501 464.768c-3.862 0-7.042-1.207-9.617-3.606-2.575-2.414-3.863-5.256-3.863-8.511 0-3.255 1.086-6.128 3.258-8.542 2.171-2.414 5.057-3.606 8.671-3.606h95.317c5.414 0 9.509-1.36 12.316-4.171 2.823-2.781 4.235-7.075 4.235-12.912v-86.808c0-7.579 1.551-14.455 4.622-20.643 3.071-6.204 7.182-11.063 12.316-14.623 5.134-3.53 11.137-5.303 18.071-5.303v1.528c-6.934 0-12.937-1.772-18.071-5.302-5.134-3.53-9.245-8.404-12.316-14.623-3.071-6.189-4.622-13.065-4.622-20.644v-86.425c0-5.807-1.412-10.1-4.235-12.912-2.823-2.781-6.933-4.171-12.316-4.171H328.95c-3.583 0-6.469-1.208-8.671-3.622-2.172-2.384-3.258-5.241-3.258-8.542 0-3.529 1.272-6.417 3.863-8.694 2.559-2.277 5.755-3.407 9.617-3.407h102.654c12.58 0 22.181 3.3 28.867 9.855 6.685 6.556 10.005 16.167 10.005 28.804v86.028c0 10.36 2.125 17.969 6.328 22.752 4.235 4.798 11.742 7.334 22.507 7.579 3.351.244 6.034 1.497 8.066 3.774 2.063 2.277 3.071 5.195 3.071 8.725 0 3.301-1.008 6.189-3.071 8.695-2.032 2.521-4.762 3.804-8.066 3.804-10.765.245-18.257 2.781-22.507 7.579-4.234 4.798-6.328 12.5-6.328 23.135v86.028c0 8.358-1.474 15.418-4.437 21.255-2.962 5.837-7.305 10.176-13.076 13.095-5.785 2.888-12.905 4.339-21.359 4.339H330.501v.092Z\"></path><path d=\"M356.885 329.738c18.691 0 33.846-14.929 33.846-33.342 0-18.412-15.155-33.341-33.846-33.341-18.691 0-33.846 14.929-33.846 33.341 0 18.413 15.155 33.342 33.846 33.342ZM167.305 329.738c18.691 0 33.846-14.929 33.846-33.342 0-18.412-15.155-33.341-33.846-33.341-18.691 0-33.846 14.929-33.846 33.341 0 18.413 15.155 33.342 33.846 33.342ZM244.477 32.846l-2.59 68.135c0 3.82-3.661 5.73-10.983 5.73-7.321 0-10.982-1.91-10.982-5.73-.651-16.976-1.178-30.148-1.613-39.484-.217-9.55-.434-16.35-.651-20.384-.217-4.034-.326-6.479-.326-7.32v-1.268c0-4.874 4.529-7.319 13.572-7.319 9.044 0 13.573 2.552 13.573 7.64Zm54.941 0-2.59 68.135c0 3.82-3.661 5.73-10.982 5.73-7.322 0-10.982-1.91-10.982-5.73-.652-16.976-1.179-30.148-1.613-39.484-.218-9.55-.435-16.35-.652-20.384-.217-4.034-.326-6.479-.326-7.32v-1.268c0-4.874 4.53-7.319 13.573-7.319s13.572 2.552 13.572 7.64Z\"></path>"},"antigravity":{"vb":"0 0 100 100","inner":"<path d=\"M85.2843 88.0301C90.1329 91.6664 97.4057 89.2422 90.7389 82.5755C70.7389 63.1816 74.9813 9.84827 50.1329 9.84827C25.2843 9.84827 29.5267 63.1816 9.52673 82.5755C2.25402 89.8483 10.1328 91.6664 14.9813 88.0301C33.7692 75.3028 32.5571 52.8786 50.1329 52.8786C67.7086 52.8786 66.4965 75.3028 85.2843 88.0301Z\"></path>"}}; /* __BRAND_ICONS__ */
 
+// Kandev's own omp agent logo, which keeps its orange accent in both themes.
+PROVIDER_SVG.omp = {
+  vb: "0 0 120 90",
+  inner:
+    '<rect x="10" y="8" width="100" height="12" rx="2"/>' +
+    '<rect x="25" y="20" width="12" height="62" rx="2"/>' +
+    '<rect x="75" y="20" width="12" height="45" rx="2"/>' +
+    '<rect x="71" y="55" width="20" height="16" rx="3" fill="#f97316"/>' +
+    '<g style="fill:var(--background)"><rect x="76" y="59" width="3" height="8" rx="1"/><rect x="82" y="59" width="3" height="8" rx="1"/></g>' +
+    '<g fill="#f97316" opacity="0.8"><circle cx="18" cy="14" r="2"/><circle cx="102" cy="14" r="2"/></g>',
+};
+
 // providerIcon renders the real brand mark when known, else the monogram chip.
 function providerIcon(h, id, size, accessibleLabel) {
   var brand = PROVIDER_SVG[id];
@@ -287,17 +300,18 @@ function fmtPct(n) {
 // fmtReset renders a compact relative countdown from reset_at (fallback: the
 // provider's own reset string, de-run-together).
 function fmtReset(w) {
+  var verb = w.reset_verb || "resets";
   if (w.reset_at) {
     var ms = new Date(w.reset_at).getTime() - Date.now();
     if (isFinite(ms)) {
-      if (ms <= 0) return "resets now";
+      if (ms <= 0) return verb + " now";
       var mins = Math.floor(ms / 60000);
       var days = Math.floor(mins / 1440);
       var hours = Math.floor((mins % 1440) / 60);
       var rem = mins % 60;
-      if (days > 0) return "resets in " + days + "d " + hours + "h";
-      if (hours > 0) return "resets in " + hours + "h " + rem + "m";
-      return "resets in " + rem + "m";
+      if (days > 0) return verb + " in " + days + "d " + hours + "h";
+      if (hours > 0) return verb + " in " + hours + "h " + rem + "m";
+      return verb + " in " + rem + "m";
     }
   }
   if (w.reset_description) return String(w.reset_description).replace(/([a-z])([A-Z0-9])/g, "$1 $2").trim();
@@ -347,34 +361,44 @@ function usageDisplayWindows(usage) {
 
 // The percentage, remaining capacity, and reset describe the same quota window.
 function statusMeterDetail(usage, skipExpired, translation) {
+  // omp can list an old reading beside fresh ones. A window that has ended must
+  // not lead over another account's current one.
+  if (usage && usage.provider === "omp") skipExpired = true;
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
   var now = skipExpired ? Date.now() : 0;
-  function consider(window, allowScoped) {
-    if (!window || window.usage_unknown || (!allowScoped && window.scoped)) return;
-    var pct = window.utilization_pct;
-    if (!Number.isFinite(pct)) return;
-    if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return;
-    if (pct > selectedPct) {
-      selected = window;
-      selectedPct = pct;
-    }
+  function peak(account, allowScoped) {
+    return windows.reduce(function (best, window) {
+      if (!window || (window.account || 0) !== account || window.usage_unknown || (!allowScoped && window.scoped)) return best;
+      if (!Number.isFinite(window.utilization_pct)) return best;
+      if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return best;
+      return !best || window.utilization_pct > best.utilization_pct ? window : best;
+    }, null);
   }
-  for (var i = 0; i < windows.length; i++) consider(windows[i], false);
-  if (!selected) {
-    for (var j = 0; j < windows.length; j++) consider(windows[j], true);
-  }
+  // Scoped windows count only for an account that has nothing else.
+  windows.map(function (window) { return (window && window.account) || 0; })
+    .filter(function (account, i, all) { return all.indexOf(account) === i; })
+    .forEach(function (account) {
+      var window = peak(account, false) || peak(account, true);
+      if (window && window.utilization_pct > selectedPct) {
+        selected = window;
+        selectedPct = window.utilization_pct;
+      }
+    });
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
-  var used = fmtPct(pct);
+  // An omp limit can be exceeded, which its bar cannot show.
+  var used = fmtPct(usage && usage.provider === "omp" ? Math.max(pct, selectedPct) : pct);
   var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
   var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
+    reached: limitReached(selected, pct),
     compactText: missingGemini ? lastReported : selected ? used : undefined,
     partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
+    usedPct: used,
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -382,12 +406,12 @@ function statusMeterDetail(usage, skipExpired, translation) {
 }
 
 function toolbarQuotaWarning(usage, detail, warn) {
-  if (!detail.window || detail.pct < (typeof warn === "number" ? warn : 75)) return null;
+  if (!detail.window || (!detail.reached && detail.pct < (typeof warn === "number" ? warn : 75))) return null;
   var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
   if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
   return {
-    text: name + (detail.pct >= 100 ? " limit reached" : " limit nearly reached"),
-    tone: detail.pct >= 100 ? "danger" : "warning",
+    text: name + (detail.reached ? " limit reached" : detail.pct >= 100 ? " at " + detail.usedPct : " limit nearly reached"),
+    tone: detail.reached ? "danger" : "warning",
   };
 }
 
@@ -413,19 +437,26 @@ function gaugeIcon(h, size, color) {
   );
 }
 
+// limitReached prefers the source's own verdict to the percentage: a limit can
+// refuse work below 100%, and a counter at 100% can be informative only.
+function limitReached(w, pct) {
+  return w && typeof w.limit_reached === "boolean" ? w.limit_reached : pct >= 100;
+}
+
 // ---- one utilization window: label, thin bar, "X% used · resets …" --------
 function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   var pct = typeof w.utilization_pct === "number" ? w.utilization_pct : 0;
-  var color = tierColor(pct, warn, high);
+  var reached = limitReached(w, pct);
+  var color = tierColor(reached ? 100 : pct, warn, high);
   var reset = fmtReset(w);
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "6px" } },
     h("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px", fontWeight: 700, fontSize: "13px" } },
       w.label || "window",
-      showLimitReached && pct >= 100 ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
+      showLimitReached && reached ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
     ),
-    h(
+    w.usage_unknown ? null : h(
       "div",
       { role: "meter", "aria-label": (w.label || "Usage") + " used", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.max(0, Math.min(100, pct)), style: { height: "4px", borderRadius: "9999px", background: COLOR.track, overflow: "hidden" } },
       h("div", { style: { height: "100%", width: Math.max(0, Math.min(100, pct)) + "%", background: color, borderRadius: "9999px", transition: "width 240ms ease" } }),
@@ -433,17 +464,60 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
     h(
       "div",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "12px", fontSize: "11px" } },
-      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, fmtPct(pct) + " used"),
+      h("span", { style: { fontWeight: 600, fontVariantNumeric: "tabular-nums", opacity: 0.9 } }, w.usage_unknown ? w.detail || (showLimitReached && reached ? null : "Usage unknown") : fmtPct(pct) + " used"),
       reset ? h("span", { style: { opacity: 0.5 } }, reset) : null,
     ),
-    w.detail ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
+    w.detail && !w.usage_unknown ? h("div", { style: { fontSize: "10.5px", color: "var(--muted-foreground)" } }, w.detail) : null,
     pace ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, pace) : null,
   );
+}
+
+// omp provider IDs that differ from the ID the same brand has here.
+var OMP_ICON_IDS = {
+  anthropic: "claude", "openai-codex": "codex", "github-copilot": "copilot", "xai-oauth": "grok",
+  "opencode-go": "opencodego", "google-ai-ultra": "gemini",
+};
+
+// ompWindows shows each omp account as a box: its provider's icon, its name and
+// its limits. The box matches the ones Settings draws around quotas.
+function ompWindows(h, p, warn, high) {
+  var accounts = [];
+  (p.windows || []).forEach(function (w) {
+    var last = accounts[accounts.length - 1];
+    if (last && last[0].account === w.account) last.push(w);
+    else accounts.push([w]);
+  });
+  return accounts.map(function (windows) {
+    var account = windows[0].account, read = windows[0].fetched_at;
+    // omp can return an older reading for one account.
+    var old = Date.parse(p.fetched_at) - Date.parse(read) >= 10 * 60e3;
+    var provider = (p.account_providers || [])[account - 1];
+    var name = ((p.accounts || [])[account - 1] || "Account " + account).split(" · ");
+    var rest = name.slice(1).concat(old ? "updated " + relTime(read) : []);
+    return h("div", { key: account, "data-usage-account": account, style: { display: "flex", flexDirection: "column", gap: "10px", minWidth: 0, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: "8px" } },
+      h("div", { style: { display: "flex", alignItems: "flex-start", gap: "7px", fontSize: "12px", lineHeight: "16px" } },
+        provider ? h("span", { style: { display: "inline-flex", flex: "0 0 auto", paddingTop: "1px" } }, providerIcon(h, OMP_ICON_IDS[provider] || provider, 14)) : null,
+        h("span", { style: { minWidth: 0, overflowWrap: "anywhere", color: "var(--muted-foreground)" } },
+          h("span", { style: { fontWeight: 600, color: "var(--foreground)" } }, name[0]),
+          rest.length ? " · " + rest.join(" · ") : null)),
+      windows.map(function (w, i) {
+        // The verdict is as old as the response, which can outlive the reset.
+        var ended = w.reset_at && Date.parse(w.reset_at) <= Date.now();
+        return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }, ended ? { limit_reached: false } : null), warn, high, paceText(w.pace), true));
+      }),
+      resetCreditsSection(h, (p.account_reset_credits || [])[account - 1]));
+  });
+}
+
+function ompWarning(h, p) {
+  return p.provider === "omp" && p.detail_warning
+    ? h("p", { role: "note", style: { margin: 0, fontSize: "11px", lineHeight: 1.4, color: "var(--muted-foreground)" } }, p.detail_warning) : null;
 }
 
 function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
   if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p, warn, high, translation);
+  if (p.provider === "omp") return ompWindows(h, p, warn, high);
   var paceFor = [p.pace_primary, p.pace_secondary];
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
@@ -522,23 +596,34 @@ function spendAmount(amount, currency) {
   catch (_err) { return amount.toFixed(2) + " " + currency; }
 }
 
-// Expire an open daily-spend view at its day boundary without waiting for a
-// network poll. All usage surfaces share this hook and clean up on unmount.
-function useDailyUsageExpiry(React, report) {
+// Update an open view at Cursor's day boundary, at omp's resets and when a saved
+// omp reset expires, without waiting for a network poll. All usage surfaces share this hook and clean up on
+// unmount.
+function useUsageExpiry(React, report) {
   var tick = React.useState(0);
+  // Effects can run later than the render whose content they keep current.
+  var now = Date.now();
   React.useEffect(function () {
-    var now = Date.now();
     var expiresAt = Infinity;
+    function until(time) {
+      var at = Date.parse(time);
+      if (at > now) expiresAt = Math.min(expiresAt, at);
+    }
     ((report && report.providers) || []).forEach(function (provider) {
+      if (provider.provider === "omp") {
+        (provider.windows || []).forEach(function (w) { until(w.reset_at); });
+        (provider.account_reset_credits || []).forEach(function (resets) {
+          ((resets && resets.credits) || []).forEach(function (credit) { until(credit.expires_at); });
+        });
+      }
       var daily = provider.daily_usage;
       if (provider.provider !== "cursor" || !daily) return;
-      var end = Date.parse(daily.end_at);
-      if (Date.parse(daily.start_at) <= now && end > now) expiresAt = Math.min(expiresAt, end);
+      if (Date.parse(daily.start_at) <= now) until(daily.end_at);
     });
     if (!isFinite(expiresAt)) return;
-    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, expiresAt - now);
+    var timer = setTimeout(function () { tick[1](function (value) { return value + 1; }); }, Math.max(0, Math.min(expiresAt - Date.now(), 2147483647))); // the longest delay browsers accept
     return function () { clearTimeout(timer); };
-  }, [report]);
+  }, [report, tick[0]]);
 }
 
 function cursorExtrasPanel(h, p, translation) {
@@ -680,7 +765,10 @@ function resetCreditExpiry(at, now) {
 // Manual resets are an inventory, separate from scheduled quota resets. Filter
 // at render time too: an available credit can expire between backend polls.
 function resetCreditsPanel(h, provider) {
-  var data = provider.provider === "codex" && provider.reset_credits;
+  return resetCreditsSection(h, provider.provider === "codex" && provider.reset_credits);
+}
+
+function resetCreditsSection(h, data) {
   if (!data) return null;
   var now = Date.now();
   var inventory = data.credits || [];
@@ -920,6 +1008,7 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
         )
       : null,
     p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
+    ompWarning(h, p),
     h(
       "footer",
       { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
@@ -975,7 +1064,7 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
       if (showPercentage) {
         var detail = statusMeterDetail(p, true, translation);
         text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
-        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : p.provider === "omp" ? "No current percentage" : "Usage unavailable"));
       }
       return h(
         "button",
@@ -1092,7 +1181,7 @@ function useUsageSnapshot(host, retryOnStartup) {
   var setState = result[1];
   var generation = React.useRef(0);
   var fetching = React.useRef(false);
-  useDailyUsageExpiry(React, state.data);
+  useUsageExpiry(React, state.data);
 
   function load(options) {
     options = options || {};
@@ -1305,7 +1394,7 @@ function statusMeterTrack(h, detail, warn, high) {
         width: detail.pct + "%",
         height: "100%",
         borderRadius: "9999px",
-        background: tierColor(detail.pct, warn, high),
+        background: tierColor(detail.reached ? 100 : detail.pct, warn, high),
         transition: "width 240ms ease",
       },
     }),
@@ -1413,7 +1502,7 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
   var usageText = detail.window ? detail.used + " · " + detail.remaining
-    : hasCreditUsage ? "AI credit usage" : usage.detail || "Usage unavailable";
+    : hasCreditUsage ? "AI credit usage" : usage.detail || (usage.provider === "omp" ? "" : "Usage unavailable"); // omp's accounts follow below
   return h(
     "div",
     {
@@ -1436,13 +1525,14 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
           : null,
       ),
       cursorTeamLabel(h, usage),
-      quotaGroups ? null : h(
+      quotaGroups || !usageText ? null : h(
         "div",
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
-      quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
+      quotaGroups || usage.provider === "cursor" || usage.provider === "omp" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
+      ompWarning(h, usage),
       usage.provider === "codex" && detail.window && paceText(detail.window.pace)
         ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, paceText(detail.window.pace)) : null,
       resetCreditsPanel(h, usage),
@@ -1940,8 +2030,11 @@ var SETTINGS_FIELDS = {
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
   display_threshold_high: { label: "High usage at (%)", type: "number", min: 0, max: 100, default: 90 },
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
+  omp_usage_enabled: { label: "Show usage", default: "off" },
+  omp_usage_command: { label: "omp CLI path", hint: "Leave empty to use the omp command on PATH." },
 };
 var PROVIDER_SETTING_FIELDS = {
+  omp: ["omp_usage_command"],
   opencodego: ["opencodego_login"],
   copilot: ["copilot_monthly_credits"],
   cursor: ["cursor_cookie_header", "cursor_desktop_keychain", "cursor_agent_keychain"],
@@ -1953,9 +2046,11 @@ function settingsList(value) {
 }
 
 function settingsProviderEnabled(config, id) {
+  // omp is off until someone turns it on, and CodexBar's list does not apply to it.
+  if (id === "omp" && config.omp_usage_enabled !== "on") return false;
   var allowed = settingsList(config.codexbar_providers);
   return settingsList(config.disabled_providers).indexOf(id) < 0 &&
-    (id === "augment" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
+    (id === "augment" || id === "omp" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
 }
 
 function settingsValue(config, key) {
@@ -1982,9 +2077,13 @@ function applySettingsChanges(config, changed) {
     var value = changed[key];
     if (key.indexOf("enabled:") === 0) {
       var id = key.slice(8), disabled = settingsList(next.disabled_providers).filter(function (other) { return other !== id; });
-      if (!value) disabled.push(id);
+      if (!value && id !== "omp") disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
       else delete next.disabled_providers;
+      if (id === "omp") {
+        next.omp_usage_enabled = value ? "on" : "off";
+        return;
+      }
       var allowed = settingsList(next.codexbar_providers);
       if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
         next.codexbar_providers = allowed.concat(id).join(",");
@@ -2028,8 +2127,42 @@ function settingsProviders(data) {
   return Object.keys(found).sort(function (a, b) { return providerLabel(a).localeCompare(providerLabel(b)); }).map(function (id) { return found[id]; });
 }
 
-function statusProvidersField(host, key, value, change, disabled, providers) {
+// pickerField is a dropdown of checkboxes. options are [value, label, checked].
+function pickerField(host, key, label, summary, options, toggle, disabled, hint) {
   var h = host.jsx, id = "provider-setting-" + key;
+  return h("div", { key: key, style: { minWidth: 0 } },
+    h("div", { id: id + "-label", style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, label),
+    h("details", { id: id },
+      h("summary", { className: "provider-settings-control provider-settings-picker-summary", "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
+        onClick: function (event) { if (disabled) event.preventDefault(); },
+      }, h("span", { id: id + "-summary", title: summary }, summary)),
+      h("fieldset", { className: "provider-settings-picker-options", disabled: disabled, "aria-labelledby": id + "-label" },
+        options.map(function (option) {
+          return h("label", { key: option[0], style: { display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", overflowWrap: "anywhere" } },
+            h("input", { type: "checkbox", value: option[0], checked: option[2],
+              onChange: function (event) { toggle(option[0], event.target.checked); },
+            }), option[1]);
+        }),
+        h("p", { style: { margin: "4px 0 0", fontSize: "12px", color: "var(--muted-foreground)" } }, hint)),
+    ),
+  );
+}
+
+// shownProvidersField filters every provider from one place. It edits the same
+// draft values as the Show usage switch in each provider's section.
+function shownProvidersField(host, value, change, disabled, providers) {
+  var options = providers.map(function (provider) {
+    return [provider.provider, providerLabel(provider.provider), value("enabled:" + provider.provider)];
+  });
+  var shown = options.filter(function (option) { return option[2]; });
+  var summary = shown.length === options.length ? "All providers"
+    : shown.map(function (option) { return option[1]; }).join(", ") || "None";
+  return pickerField(host, "shown_providers", "Providers shown", summary, options, function (id, checked) {
+    change("enabled:" + id, checked);
+  }, disabled, "Clear a provider to pause it and hide its usage everywhere.");
+}
+
+function statusProvidersField(host, key, value, change, disabled, providers) {
   var selected = settingsList(value).filter(function (item, i, list) { return list.indexOf(item) === i; });
   if (!selected.length) selected = ["current"];
   var options = [["current", "Selected provider"], ["all", "All providers"]];
@@ -2040,26 +2173,13 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   var summary = all ? "All providers" : selected.map(function (provider) {
     return provider === "current" ? "Selected provider" : providerLabel(provider);
   }).join(", ");
-  return h("div", { key: key, style: { minWidth: 0 } },
-    h("div", { id: id + "-label", style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, "Status bar providers"),
-    h("details", { id: id },
-      h("summary", { className: "provider-settings-control provider-settings-picker-summary", "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
-        onClick: function (event) { if (disabled) event.preventDefault(); },
-      }, h("span", { id: id + "-summary", title: summary }, summary)),
-      h("fieldset", { className: "provider-settings-picker-options", disabled: disabled, "aria-labelledby": id + "-label" },
-        options.map(function (option) {
-          return h("label", { key: option[0], style: { display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", overflowWrap: "anywhere" } },
-            h("input", { type: "checkbox", value: option[0], checked: all ? option[0] === "all" : selected.indexOf(option[0]) >= 0,
-              onChange: function (event) {
-                var next = all ? [] : selected.filter(function (provider) { return provider !== option[0]; });
-                if (event.target.checked) next = option[0] === "all" ? ["all"] : next.concat(option[0]);
-                change(key, next.join(","));
-              },
-            }), option[1]);
-        }),
-        h("p", { style: { margin: "4px 0 0", fontSize: "12px", color: "var(--muted-foreground)" } }, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.")),
-    ),
-  );
+  return pickerField(host, key, "Status bar providers", summary, options.map(function (option) {
+    return [option[0], option[1], all ? option[0] === "all" : selected.indexOf(option[0]) >= 0];
+  }), function (id, checked) {
+    var next = all ? [] : selected.filter(function (provider) { return provider !== id; });
+    if (checked) next = id === "all" ? ["all"] : next.concat(id);
+    change(key, next.join(","));
+  }, disabled, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.");
 }
 
 function configurationField(host, key, value, change, disabled, providers) {
@@ -2093,7 +2213,7 @@ function settingsFoundVia(via) {
 }
 
 function settingsSource(source) {
-  return { oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
+  return { omp: "omp CLI", oauth: "OAuth", web: "Provider dashboard", cli: "Local CLI", analytics: "Augment Analytics", "cursor-team": "Cursor team dashboard" }[source] || source || "Provider connection";
 }
 
 function settingsUpdated(at) {
@@ -2115,6 +2235,9 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
   }
   if (pending) return { label: "Checking usage", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "Reading usage in the background. You can configure this provider while it loads." };
   if (failure) {
+    if (id === "omp") {
+      return { label: "Unavailable", tone: "warning", summary: "omp usage could not be read", hint: "Run omp usage on the machine running Kandev to see why, then refresh usage. The error is in Connection details below." };
+    }
     if (id === "devin" && failure.code === "devin_authorization") {
       return { label: "Needs setup", tone: "warning", summary: "Configure Devin authentication in CodexBar", hint: failure.setup && failure.setup.hint || "Set up Devin authentication in the CodexBar installation used by Kandev, then refresh usage." };
     }
@@ -2149,7 +2272,7 @@ function settingsProviderSummary(host, provider, usage, connection, enabled, war
         usage && enabled && usage.team_name ? " · " + usage.team_name : null)),
     detail && detail.window ? h("span", { className: "provider-settings-preview", "data-settings-summary-preview": true },
       h("span", null, h("strong", null, detail.used), " · " + detail.label),
-      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.pct, warn, high) } }))) :
+      h("span", { className: "provider-settings-preview-track", "aria-hidden": true }, h("span", { style: { width: detail.pct + "%", background: tierColor(detail.reached ? 100 : detail.pct, warn, high) } }))) :
       usage && enabled && usage.detail ? h("span", { className: "provider-settings-preview" }, usage.detail) : null,
   );
 }
@@ -2302,7 +2425,7 @@ function makeSettingsStatus(host) {
     var stateHook = React.useState({ loading: true, data: null, error: null });
     var state = stateHook[0];
     var setState = stateHook[1];
-    useDailyUsageExpiry(React, state.data);
+    useUsageExpiry(React, state.data);
     var updateHook = React.useState({ loading: false, error: null, message: null });
     var updateState = updateHook[0], setUpdateState = updateHook[1];
     var updating = React.useRef(false);
@@ -2563,10 +2686,13 @@ function makeSettingsStatus(host) {
         }),
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+          h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
+            field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
-            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),
+            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command"),
+              // Its own section needs omp to be detected, which can take this path.
+              providers.some(function (provider) { return provider.provider === "omp"; }) ? null : field("omp_usage_command")),
             h("div", { style: { marginTop: "20px" } }, settingsStatusBody(host, Object.assign({}, state, { loading: saveState.loading || updateState.loading }), function () { load(true); }, updateCodexbar, updateState))),
         ),
         h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" } },

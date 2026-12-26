@@ -65,6 +65,11 @@ func providerUsageProjection(snap *AllProvidersReport, snapshotAt, now time.Time
 			record["warnings"] = append(warnings, "Latest provider refresh failed; cached telemetry is retained.")
 			result["partial"] = true
 		}
+		if usage.accountsUnread > 0 {
+			warnings, _ := record["warnings"].([]any)
+			record["warnings"] = append(warnings, "One or more accounts could not be read.")
+			result["partial"] = true
+		}
 		providers = append(providers, record)
 		emitted[usage.Provider] = true
 	}
@@ -89,32 +94,76 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	if !fetched.IsZero() && now.After(fetched) {
 		age = int64(now.Sub(fetched).Seconds())
 	}
-	stale := age >= staleAfter
+	stale := age >= staleAfter || u.outdated
 	state := "available"
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
-	var earliest time.Time
+	accounts := map[int]bool{}
+	// recovery is when each exhausted account's last blocking window resets,
+	// or zero when one of them does not say.
+	recovery := map[int]time.Time{}
+	block := func(account int, until time.Time) {
+		if at, blocked := recovery[account]; !blocked || until.IsZero() || !at.IsZero() && until.After(at) {
+			recovery[account] = until
+		}
+	}
+	// Alternatives block an account together, until the first of them resets.
+	type alternatives struct {
+		left  bool
+		reset time.Time
+	}
+	pools := map[int]*alternatives{}
 	for i, w := range u.Windows {
+		stale, fetched := stale, fetched
+		if !w.FetchedAt.IsZero() {
+			fetched = w.FetchedAt
+			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter || u.outdated
+		}
+		accounts[w.Account] = true
+		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly
+		until := w.ResetAt
+		if overage := w.overageResetAt; !overage.IsZero() {
+			if !overage.After(now) {
+				scoped = true // paid usage may cover requests again
+			} else if until.IsZero() || overage.Before(until) {
+				until = overage
+			}
+		}
 		windowState := "available"
 		if stale {
 			windowState = "telemetry_stale"
-		} else if w.UtilizationPct >= 100 && u.Provider != "augment" {
+		} else if full && u.Provider != "augment" {
 			windowState = "quota_exhausted"
 		}
-		if !stale && w.UtilizationPct >= 100 && !w.Scoped && u.Provider != "augment" {
-			state = "quota_exhausted"
-			if w.ResetAt.After(now) && (earliest.IsZero() || w.ResetAt.Before(earliest)) {
-				earliest = w.ResetAt
+		if w.alternative {
+			pool := pools[w.Account]
+			if pool == nil {
+				pool = &alternatives{}
+				pools[w.Account] = pool
 			}
+			if stale || !full || scoped {
+				pool.left = true
+			} else if !w.ResetAt.IsZero() && (pool.reset.IsZero() || w.ResetAt.Before(pool.reset)) {
+				pool.reset = w.ResetAt
+			}
+		} else if !stale && full && !scoped && u.Provider != "augment" {
+			block(w.Account, until)
 		}
-		if !stale && w.UtilizationPct >= 100 && w.Scoped {
+		if !stale && full && scoped {
 			warnings = append(warnings, "A scoped usage window is exhausted.")
 		}
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
 			warnings = append(warnings, "Augment display budget reached; provider quota is unverified.")
 		}
+		if w.UsageUnknown {
+			continue // the schema has no unknown percentage; the state covers it
+		}
 		percent := boundedPercent(w.UtilizationPct)
-		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": w.Label, "window_seconds": nil, "scoped": w.Scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
+		name := w.Label
+		if w.Account > 0 {
+			name = fmt.Sprintf("Account %d · %s", w.Account, name)
+		}
+		window := map[string]any{"window_id": stableWindowID(i, w), "window_name": name, "window_seconds": nil, "scoped": scoped, "utilization_percentage": percent, "remaining_percentage": 100 - percent, "reset_at": nil, "availability_state": windowState}
 		if w.WindowSeconds != nil && *w.WindowSeconds >= 0 {
 			window["window_seconds"] = *w.WindowSeconds
 		}
@@ -122,6 +171,24 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			window["reset_at"] = w.ResetAt.UTC().Format(time.RFC3339)
 		}
 		windows = append(windows, window)
+	}
+	for account, pool := range pools {
+		if !pool.left {
+			block(account, pool.reset)
+		}
+	}
+	// The provider stays usable through any account that is not known to be at
+	// its limit, including accounts without a reading.
+	var earliest time.Time
+	if len(recovery) > 0 && len(recovery) == len(accounts) && u.accountsHidden == 0 {
+		state = "quota_exhausted"
+		for _, at := range recovery {
+			if at.After(now) && (earliest.IsZero() || at.Before(earliest)) {
+				earliest = at
+			}
+		}
+	} else if len(recovery) > 0 {
+		warnings = append(warnings, "One or more accounts have exhausted their quota.")
 	}
 	if stale {
 		state = "telemetry_stale"

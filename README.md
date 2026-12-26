@@ -6,7 +6,7 @@ utilization** for your agent providers — how much of each rate-limit window
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
 Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
-plus Augment's own Analytics API.
+plus Augment's own Analytics API and, when enabled, the omp CLI's `omp usage`.
 
 ## Screenshots
 
@@ -256,7 +256,11 @@ does not pass the `workspace_id` provider extra to the adapter. Configure these
 for the same Windows user and environment that runs Kandev. Setup details for
 upstream CodexBar are in its [Devin provider guide](https://github.com/steipete/CodexBar/blob/v0.83.0/docs/devin.md).
 
-**Shared settings** holds the refresh interval and status-bar presentation.
+**Shared settings → Providers shown** is a dropdown that filters every detected
+provider from one place. Clearing a provider has the same effect as turning off
+its **Show usage** switch: it is paused for all users and leaves every panel.
+
+**Shared settings** also holds the refresh interval and status-bar presentation.
 Expand **Status bar providers** to choose the saved provider, several named
 providers, or all providers. An empty setting follows the saved provider.
 Existing selections remain editable even when a provider is not detected.
@@ -280,7 +284,9 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
 | `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
-| `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
+| `disabled_providers`        | Paused provider IDs, managed by **Providers shown** and each section's Show usage switch. Their usage stays out of every panel. |
+| `omp_usage_enabled`         | `off` (default) or `on`. Show the accounts signed in to the omp CLI as their own provider. |
+| `omp_usage_command`         | Explicit omp path. Empty = `omp` on PATH. The plugin never downloads omp. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
@@ -307,6 +313,36 @@ could be resolved (download blocked, unsupported platform, checksum mismatch),
 `not working` when one was found but wouldn't run. Both show the raw error plus
 the next step to take. The same reason also appears in the hover panel, so a
 blank pill explains itself without a trip to Settings.
+
+### omp
+
+omp is a provider with its own card, off by default. Turn it on with **Show
+usage** in the **omp** section, which appears when omp is installed on the
+machine running Kandev. If omp is installed but not detected, enter its path
+under **Shared settings → Advanced → omp CLI path** first. Each refresh then runs `omp usage --json`.
+
+- The card lists every account signed in to omp, whichever provider it belongs
+  to, each in its own box with the provider's icon and a heading such as
+  "Claude · you@example.com · Team". The top bar
+  shows the highest usage among them.
+- The Claude, Codex and other cards are not affected. An account signed in to
+  both omp and that provider's own CLI appears on both cards.
+- An account's saved resets appear below its limits, as on the Codex card, with
+  when each expires. Like omp, the count includes resets that cannot be used yet.
+- An account without a percentage shows its balance or what it used, or that omp
+  reported no limits for it.
+- The panels show omp's own names for accounts and limits. The MCP tool and the
+  webhooks that need no sign-in never do. They say "Account 1 · Claude weekly" or
+  "Account 2 · Claude limit 3 · weekly", and leave out the provider's name when
+  an omp extension added it.
+- As for other providers, the top bar shows the provider you saved, also in a chat
+  run by the omp agent. The `session` webhook reports omp for such a chat.
+- The MCP tool reports exhausted quota for omp only when every account is known
+  to be exhausted. It follows omp's own verdict. A spent plan that paid usage
+  can continue is not exhausted.
+- When omp fails, its last reading stays with its age, as for other providers.
+  The MCP tool then calls it stale, not exhausted.
+- `codexbar_providers` selects CodexBar's providers and does not apply to omp.
 
 ### Switching OpenCode Go accounts
 

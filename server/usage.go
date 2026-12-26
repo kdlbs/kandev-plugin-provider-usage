@@ -20,6 +20,9 @@ type UtilizationWindow struct {
 	// ResetDescription is codexbar's human-friendly reset string, kept verbatim
 	// because it already carries the provider's own timezone/wording.
 	ResetDescription string `json:"reset_description,omitempty"`
+	// ResetVerb replaces "resets" when ResetAt is not a full reset, such as
+	// credits that expire.
+	ResetVerb string `json:"reset_verb,omitempty"`
 	// Scoped marks a narrow/extra window (e.g. codexbar's "Fable only") so the UI
 	// can exclude it from the at-a-glance peak while still listing it.
 	Scoped       bool   `json:"scoped,omitempty"`
@@ -30,12 +33,49 @@ type UtilizationWindow struct {
 	// Keep Codex pace with its window: omitted primary/secondary slots are
 	// removed from Windows, so array indices cannot identify their pace sides.
 	Pace *Pace `json:"pace,omitempty"`
+	// Account is the 1-based omp account this window belongs to, else 0.
+	Account int `json:"account,omitempty"`
+	// FetchedAt is when this account's windows were read, which can be earlier
+	// than the card. Set only alongside Account.
+	FetchedAt time.Time `json:"fetched_at,omitzero"`
+	// AccountLabel is the window's own name, for display below its account's.
+	// Only the authenticated providers webhook sets it, from accountLabel.
+	// privateLabel and accountDetail replace Label and Detail there.
+	AccountLabel                              string `json:"account_label,omitempty"`
+	accountLabel, privateLabel, accountDetail string
+	// LimitReached tells the UI whether an omp limit is reached now. Without it
+	// the UI goes by the percentage. Only the authenticated providers webhook
+	// sets it.
+	LimitReached *bool `json:"limit_reached,omitempty"`
+	// partOnly marks a window that does not stop the whole account, such as one
+	// model's. Unlike Scoped it still counts in the UI's headline percentage.
+	partOnly bool
+	// overageResetAt is when spent paid usage renews, which can unblock the
+	// account before the window itself resets.
+	overageResetAt time.Time
+	// alternative marks windows that stand in for each other: the account stops
+	// only when all of them are spent.
+	alternative bool
+	// limitReached is the source's own verdict. It wins over UtilizationPct.
+	limitReached *bool
 	// sourceSlot keeps a primary/secondary/tertiary identity after absent
 	// source windows have been removed from the display slice.
 	sourceSlot *int
 	// Extra windows keep their adapter ID even if their display title changes.
 	sourceExtraID string
 	sourceExtraAt *int
+}
+
+// exhausted reports whether the window is at its limit now. A reading taken
+// before the window reset says nothing about the current one.
+func (w UtilizationWindow) exhausted(fetched, now time.Time) bool {
+	if !w.ResetAt.IsZero() && fetched.Before(w.ResetAt) && !w.ResetAt.After(now) {
+		return false
+	}
+	if w.limitReached != nil {
+		return *w.limitReached
+	}
+	return w.UtilizationPct >= 100
 }
 
 // Pace carries codexbar's optional burn-rate summary for a window ("52% in
@@ -79,6 +119,16 @@ type ProviderUsage struct {
 	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
 	accountID    string
 	accountEmail string
+	// The omp accounts behind the windows, their omp provider IDs and their
+	// saved resets, in Account order. Published only by the authenticated providers webhook.
+	accountNames     []string
+	accountProviders []string
+	accountResets    []*ResetCredits
+	// outdated marks a reading that must not tell agents what is exhausted now,
+	// although it is recent.
+	outdated bool
+	// Accounts without windows, and those of them that could not be read.
+	accountsHidden, accountsUnread int
 }
 
 type UsageSpend struct {
@@ -446,6 +496,9 @@ func (u *cbUsage) windows(provider string) []UtilizationWindow {
 			window.Scoped = i > 0
 		case "copilot":
 			window.Label = []string{"Premium interactions", "Chat", "Completions"}[i]
+			window.partOnly = i > 0
+		case "claude":
+			window.partOnly = i == 2 // Sonnet or Opus
 		}
 		out = append(out, window)
 	}
