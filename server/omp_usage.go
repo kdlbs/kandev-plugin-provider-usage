@@ -105,6 +105,8 @@ type ompLimit struct {
 		ModelID     string `json:"modelId"`
 		SharedGroup string `json:"sharedGroup"` // one part of the account's quota
 		Shared      bool   `json:"shared"`      // covers the whole account
+		AccountID   string `json:"accountId"`
+		ProjectID   string `json:"projectId"`
 	} `json:"scope"`
 	Window struct {
 		ID         string  `json:"id"`
@@ -199,7 +201,11 @@ func ompTime(ms float64) time.Time {
 
 // login is who the account belongs to. It never leaves the plugin without sign-in.
 func (r ompReport) login() string {
-	return cmp.Or(r.metadata("email"), r.metadata("accountId"), r.metadata("projectId"))
+	login := cmp.Or(r.metadata("email"), r.metadata("accountId"), r.metadata("projectId"))
+	for i := 0; login == "" && i < len(r.Limits); i++ {
+		login = cmp.Or(r.Limits[i].Scope.AccountID, r.Limits[i].Scope.ProjectID)
+	}
+	return login
 }
 
 // mayHideQuota reports a reading that says nothing certain about being out of

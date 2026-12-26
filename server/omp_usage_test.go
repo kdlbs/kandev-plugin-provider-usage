@@ -445,6 +445,20 @@ func TestOmpAccountNames(t *testing.T) {
 	require.Equal(t, []string{"Claude · a@x · One", "Claude · A@x · org-2", "Codex · a@x", "Copilot · octocat · pro", "Z.ai"}, ompAccountNames(parsed.Reports))
 }
 
+func TestOmpAccountNamesFallBackToLimits(t *testing.T) {
+	doc := ompDoc(
+		`{"provider":"ext-quota","fetchedAt":1798113600000,"limits":[{"label":"A","amount":{"usedFraction":0.1}},{"label":"B","scope":{"accountId":"seat-1","projectId":"project-1"},"amount":{"usedFraction":0.1}}]}`,
+		`{"provider":"ext-quota","fetchedAt":1798113600000,"limits":[{"label":"A","scope":{"projectId":"project-2"},"amount":{"usedFraction":0.1}}]}`,
+		`{"provider":"ext-quota","fetchedAt":1798113600000,"metadata":{"email":"a@x"},"limits":[{"label":"A","scope":{"accountId":"seat-3"},"amount":{"usedFraction":0.1}}]}`)
+	p := ompPlugin(t, nil, nil, &doc)
+	require.Equal(t, []string{"ext-quota · seat-1", "ext-quota · project-2", "ext-quota · a@x"}, ompSignedIn(t, p)[0].Accounts)
+	public, err := json.Marshal(p.pollOnce(context.Background(), 0))
+	require.NoError(t, err)
+	for _, private := range []string{"seat-", "project-", "a@x"} {
+		require.NotContains(t, string(public), private)
+	}
+}
+
 func TestOmpAccountNamesTellSameLoginsApart(t *testing.T) {
 	codex := func(ids string) string {
 		return `{"provider":"openai-codex","metadata":{"email":"a@x","orgName":"free","planType":"team"` + ids + `},"limits":[]}`

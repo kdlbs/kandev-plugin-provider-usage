@@ -857,6 +857,17 @@ test("omp's own verdict decides when a limit is reached", () => {
   }
 });
 
+test("an exceeded omp limit shows its real percentage", () => {
+  const { statusMeterDetail, toolbarQuotaWarning } = statusMeterHelpers();
+  const shown = provider => {
+    const usage = { provider, windows: [{ label: "Credits", utilization_pct: 125, limit_reached: provider === "omp" ? false : undefined }] };
+    const detail = statusMeterDetail(usage, true);
+    return [detail.pct, detail.compactText, detail.used, detail.remaining, toolbarQuotaWarning(usage, detail, 75).text];
+  };
+  assert.deepEqual(shown("omp"), [100, "125%", "125% used", "0% remaining", "omp Credits at 125%"]);
+  assert.deepEqual(shown("claude"), [100, "100%", "100% used", "0% remaining", "Claude Credits limit reached"]);
+});
+
 test("omp usage without a percentage is not called unavailable", () => {
   const { statusMeterDrawerRow, tabStrip } = statusMeterHelpers();
   const host = { jsx: element };

@@ -387,7 +387,8 @@ function statusMeterDetail(usage, skipExpired, translation) {
       }
     });
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
-  var used = fmtPct(pct);
+  // An omp limit can be exceeded, which its bar cannot show.
+  var used = fmtPct(usage && usage.provider === "omp" ? Math.max(pct, selectedPct) : pct);
   var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
   var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
@@ -397,6 +398,7 @@ function statusMeterDetail(usage, skipExpired, translation) {
     reached: limitReached(selected, pct),
     compactText: missingGemini ? lastReported : selected ? used : undefined,
     partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
+    usedPct: used,
     used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
@@ -408,7 +410,7 @@ function toolbarQuotaWarning(usage, detail, warn) {
   var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
   if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
   return {
-    text: name + (detail.reached ? " limit reached" : detail.pct >= 100 ? " at 100%" : " limit nearly reached"),
+    text: name + (detail.reached ? " limit reached" : detail.pct >= 100 ? " at " + detail.usedPct : " limit nearly reached"),
     tone: detail.reached ? "danger" : "warning",
   };
 }
