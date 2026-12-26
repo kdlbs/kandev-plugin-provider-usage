@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0] - 2026-12-26
+
+### Changed
+
+- Show refresh progress in provider usage (#57) (723287c)
+
+
 ## [0.23.0] - 2026-12-19
 
 ### Changed
