@@ -675,6 +675,56 @@ func TestOmpAlternativesRecoverTogether(t *testing.T) {
 	}
 }
 
+// configHost can fail to return the plugin's settings.
+type configHost struct {
+	*fakeHost
+	err error
+}
+
+func (h *configHost) GetConfig(ctx context.Context) (map[string]any, error) {
+	if h.err != nil {
+		return nil, h.err
+	}
+	return h.fakeHost.GetConfig(ctx)
+}
+
+func TestOmpStaysWhenSettingsCannotBeRead(t *testing.T) {
+	doc := ompDoc(ompCodexReport)
+	p := ompPlugin(t, nil, nil, &doc)
+	runs, run := 0, p.run
+	p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "omp" && slices.Contains(args, "usage") {
+			runs++
+		}
+		return run(ctx, name, args...)
+	}
+	host := &configHost{fakeHost: p.Host().(*fakeHost), err: context.Canceled}
+	p.SetHost(host)
+	report := p.pollOnce(context.Background(), 0)
+	require.Nil(t, ompCard(t, report, providerOmp))
+	require.False(t, slices.ContainsFunc(report.Unavailable, func(e ProviderError) bool { return e.Provider == providerOmp }), "omp may be off")
+
+	host.err = nil
+	require.NotNil(t, ompCard(t, p.pollOnce(context.Background(), 0), providerOmp))
+	require.Equal(t, 1, runs)
+
+	host.err = context.Canceled
+	for range 2 {
+		report = p.pollOnce(context.Background(), 0)
+		require.NotNil(t, ompCard(t, report, providerOmp))
+		record, partial := ompRecord(t, report)
+		require.Equal(t, "telemetry_stale", record["availability_state"])
+		require.True(t, partial)
+	}
+	require.Equal(t, 1, runs, "omp does not run on unknown settings")
+
+	host.err = nil
+	record, _ := ompRecord(t, p.pollOnce(context.Background(), 0))
+	require.Equal(t, "available", record["availability_state"])
+	host.config = map[string]any{"codexbar_command": "codexbar", "omp_usage_enabled": "off"}
+	require.Nil(t, ompCard(t, p.pollOnce(context.Background(), 0), providerOmp), "turning omp off removes it")
+}
+
 func TestOmpExhaustionEndsWhenPaidUsageRenews(t *testing.T) {
 	limit := func(id string, reset time.Duration) string {
 		return fmt.Sprintf(`{"id":"%s","label":"%s","window":{"resetsAt":%d},"amount":{"usedFraction":1},"status":"exhausted"}`, id, id, ompNow.Add(reset).UnixMilli())

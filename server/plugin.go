@@ -196,7 +196,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		p.mu.Lock()
 		revision, openCodeRevision := p.cursorSelectionRevision, p.openCodeRevision
 		p.mu.Unlock()
-		cfg := p.config(runCtx)
+		cfg, cfgErr := p.readConfig(runCtx)
 		mode, _ := cfg["display_tab_percentage"].(string)
 		var before *openCodeAccounts
 		if openCodeOAuth(cfg) {
@@ -224,6 +224,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 			if usage.Provider == "antigravity" {
 				usage.AntigravityLastReported = usage.antigravityLastReading(prior[usage.Provider], p.now())
 			}
+		}
+		if _, shown := prior[providerOmp]; shown && cfgErr != nil {
+			// Unread settings do not mean that omp was turned off.
+			report.Unavailable = append(report.Unavailable, ProviderError{Provider: providerOmp, Kind: "provider_unavailable", Message: "The plugin settings could not be read"})
 		}
 		// A failed provider probe must not evict a still-useful value from the
 		// previous poll. Retain it alongside the failure so agent-tool consumers
@@ -1266,16 +1270,22 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 // --- config -------------------------------------------------------------------
 
 func (p *plugin) config(ctx context.Context) map[string]any {
+	cfg, _ := p.readConfig(ctx)
+	return cfg
+}
+
+// readConfig returns an empty config along with any error.
+func (p *plugin) readConfig(ctx context.Context) (map[string]any, error) {
 	host := p.Host()
 	if host == nil {
-		return map[string]any{}
+		return map[string]any{}, nil
 	}
 	cfg, err := host.GetConfig(ctx)
 	if err != nil {
 		log.Printf("reading plugin config: %v", err)
-		return map[string]any{}
+		return map[string]any{}, err
 	}
-	return cfg
+	return cfg, nil
 }
 
 func (p *plugin) configuredCommand(ctx context.Context) string {
