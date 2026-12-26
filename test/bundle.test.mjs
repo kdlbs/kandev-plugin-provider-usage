@@ -465,7 +465,7 @@ test("a balance shows its amount and breakdown in every panel without a meter or
   for (const mode of ["percentage", "meter", "both"]) {
     const quota = { provider: "codex", windows: [{ label: "weekly", utilization_pct: 100 }] };
     const bar = (...providers) => statusMeterBar(host, { providers, status_bar_providers: ["all"] }, { density: "compact" }, mode, "");
-    const layout = node => ["flexWrap", "rowGap", "flex", "minWidth", "overflow"].map(key => node.props.style[key]);
+    const layout = node => ["flexWrap", "rowGap", "flex", "minWidth", "gridTemplateColumns"].map(key => node.props.style[key]);
     const items = tree => everyElement(tree, node => node.props.role === "group").map(layout);
     const mixed = bar(quota, balanceUsage("positive"));
     assert.match(mixed.props.className, /overflow-hidden/);
@@ -473,7 +473,9 @@ test("a balance shows its amount and breakdown in every panel without a meter or
     // The host's item does not shrink by itself, so wrapping depends on this rule.
     assert.equal(mixed.props["data-provider-usage-balances"], true);
     assert.match(renderedText(mixed), /^\[data-status-item-id\]:has\(\[data-provider-usage-balances\]\)\{flex-shrink:1\}/);
-    assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "calc(13px + 0.75rem + 6ch)", "hidden"], [undefined, undefined, "0 0 auto", 0, undefined]]);
+    // Only the icon and the reading count towards the quota's minimum width.
+    const columns = { percentage: "max-content max-content", meter: "max-content minmax(40px,1fr)", both: "max-content minmax(0,1fr) max-content" }[mode];
+    assert.deepEqual(items(mixed), [[undefined, undefined, undefined, "min-content", columns], [undefined, undefined, "0 0 auto", 0, undefined]]);
     const quotaOnly = bar(quota);
     assert.deepEqual(layout(quotaOnly).slice(0, 2), [undefined, undefined]);
     assert.equal(everyElement(quotaOnly, node => node.type === "style").length, 0);

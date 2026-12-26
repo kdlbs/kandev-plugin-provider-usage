@@ -240,7 +240,7 @@ function providerMonoIcon(h, id, size, accessibleLabel) {
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        width: s + "px",
+        minWidth: s + "px", // grows with a browser's minimum font size
         height: s + "px",
         borderRadius: "4px",
         background: spec.bg,
@@ -1375,6 +1375,16 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
   var meterWidth = full ? "170px" : "96px";
   var percentageMaxWidth = detail.balance ? "none" : full ? "126px" : "54px";
   var fixedWidth = parts.meter && !detail.balance;
+  var showName = full && !iconOnly;
+  var showTrack = parts.meter && detail.window && !partial;
+  var showText = !iconOnly && (parts.percentage || detail.balance || (parts.meter && partial));
+  var showReset = full && detail.reset && !partial;
+  // An amount cannot shrink, so an equal share would let it cover the next item.
+  // A quota beside it is a grid whose minimum is its icon and percentage as
+  // rendered; the name, meter and reset collapse first. Alone, a meter keeps 40px.
+  var columns = besideBalance && !detail.balance ? ["max-content", showName && "minmax(0,max-content)",
+    showTrack && (showText ? "minmax(0,1fr)" : "minmax(40px,1fr)"), showText && "max-content",
+    showReset && "minmax(0,max-content)"].filter(Boolean).join(" ") : undefined;
   var title = statusMeterTitle(usage, detail);
   return h(
     "div",
@@ -1387,13 +1397,9 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
       style: {
         width: fixedWidth ? meterWidth : "auto",
         maxWidth: fixedWidth ? meterWidth : percentageMaxWidth,
-        // An amount cannot shrink, so an equal share would let it cover the next
-        // item. A quota beside it keeps room for its icon, gaps and "100%", in ch
-        // because browsers can enforce a larger minimum font size. Six, as ch is
-        // only half an em when the host font has no digits.
-        fontSize: besideBalance ? "11px" : undefined,
-        minWidth: besideBalance && !detail.balance ? "calc(13px + 0.75rem + 6ch)" : 0,
-        overflow: besideBalance && !detail.balance ? "hidden" : undefined,
+        display: columns && "grid",
+        gridTemplateColumns: columns,
+        minWidth: columns ? "min-content" : 0,
         flex: detail.balance ? "0 0 auto" : undefined,
         userSelect: "none",
         WebkitUserSelect: "none",
@@ -1401,15 +1407,15 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
       },
     },
     providerIcon(h, usage.provider, 13, providerLabel(usage.provider)),
-    full && !iconOnly
+    showName
       ? h(
           "span",
           { className: "min-w-0 truncate text-[11px] font-medium text-foreground/90" },
           providerShort(usage.provider),
         )
       : null,
-    parts.meter && detail.window && !partial ? statusMeterTrack(h, detail, warn, high) : null,
-    !iconOnly && (parts.percentage || detail.balance || (parts.meter && partial))
+    showTrack ? statusMeterTrack(h, detail, warn, high) : null,
+    showText
       ? h(
           "span",
           {
@@ -1427,7 +1433,7 @@ function statusMeterBarItem(host, usage, warn, high, density, mode, translation,
           detail.compactText || "—",
         )
       : null,
-    full && detail.reset && !partial
+    showReset
       ? h(
           "span",
           {
