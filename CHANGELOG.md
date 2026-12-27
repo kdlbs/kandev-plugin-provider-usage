@@ -16,6 +16,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
+
 ### Added
 
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.

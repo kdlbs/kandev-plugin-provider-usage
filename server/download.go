@@ -22,12 +22,12 @@ import (
 // auto-download path fetches. Pinned so the `usage --format json` shape can't
 // drift under us; bump deliberately after re-probing the output and refreshing
 // the per-platform checksums below.
-const pinnedVersion = "0.83.0"
+const pinnedVersion = "0.88.3"
 
 // winPinnedVersion is the Win-CodexBar release the Windows path fetches. It is
 // versioned separately because that port cuts its own releases and skips
 // upstream versions entirely — the two numbers do not track each other.
-const winPinnedVersion = "0.56.8"
+const winPinnedVersion = "0.88.3"
 
 // codexbarBinName is the executable inside every upstream CodexBarCLI tarball;
 // the Windows port names its own binary differently.
@@ -54,14 +54,14 @@ type platformAsset struct {
 // upstream codexbar; Windows has no upstream build, so it comes from
 // Win-CodexBar, a third-party port that publishes a compatible CLI.
 var codexbarAssets = map[string]platformAsset{
-	"linux-amd64":  upstreamAsset("linux-musl-x86_64", "00e453ece6ee2efda9aecbd8a1c47f0eea6391ae1c8a922f019b9e466f809e53"),
-	"linux-arm64":  upstreamAsset("linux-musl-aarch64", "959ccce724a8945658e9a8ddbba1b9bf4abc42eeaea671a4bd0cc09270527178"),
-	"darwin-amd64": upstreamAsset("macos-x86_64", "29e26cf8b0781bded65970028cccbf60c0ef5153a9a1ee3e5c65b00f489b61c7"),
-	"darwin-arm64": upstreamAsset("macos-arm64", "3fb6af9582a0b232dc1708e1d8f13985441dbe2e74903791c902d1fa8bb7c4a9"),
+	"linux-amd64":  upstreamAsset("linux-musl-x86_64", "17e9edc52fe3d54fd256b6af1d70ec8b85bd375e6101d5b150179d1dc9b8f371"),
+	"linux-arm64":  upstreamAsset("linux-musl-aarch64", "c61d83c82b27e1437b46efd8d7458d5e722cad618af5bbe190e9817a44539839"),
+	"darwin-amd64": upstreamAsset("macos-x86_64", "dccfa06bde5e2ce19e11687e754bf9d04bf0d8c624fa55d14a54cebf165836ce"),
+	"darwin-arm64": upstreamAsset("macos-arm64", "ef59216ac0d80fe80bc740e5dcd77941000395349cf2f737c02575c9d2349897"),
 	"windows-amd64": {
 		version: winPinnedVersion,
 		suffix:  "windows-x64",
-		sha256:  "9c547e004f219d4e226ef557bc1cdae790cae6534aa013a895642585dd10e2be",
+		sha256:  "ec6e55a6aec4298f7d89a513116ecc4cb664f293c7fd37090e487508a7fbbf2c",
 		url:     winCodexbarURL("windows-x64"),
 		binName: winCodexbarBinName,
 		zipped:  true,
