@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0] - 2026-12-27
+
+### Changed
+
+- feat: expose provider usage across MCP contexts (#37) (50bf354)
+
+
 ## [0.25.0] - 2026-12-27
 
 ### Changed
