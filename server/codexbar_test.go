@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/kandev/kandev/pkg/pluginsdk"
+	"github.com/kdlbs/kandev/pluginsdk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -249,6 +249,7 @@ func TestDownloadHint_NamesThePlatformsOwnVersion(t *testing.T) {
 		Version: winAsset.version,
 		Err:     errors.New("unexpected status 404"),
 	})
-	require.Contains(t, hint, winPinnedVersion)
-	require.NotContains(t, hint, pinnedVersion, "the upstream version is not what Windows fetches")
+	require.Contains(t, hint, winAsset.version)
+	require.Contains(t, hint, "nesszer/Win-CodexBar",
+		"Windows download hints should name the port release URL")
 }

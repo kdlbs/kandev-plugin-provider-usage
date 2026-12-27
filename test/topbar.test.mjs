@@ -116,7 +116,7 @@ function text(tree) {
   if (tree == null || typeof tree === "boolean") return "";
   return typeof tree === "object" ? text(tree.children) : String(tree);
 }
-const snapshot = { current_provider: "", pill_providers: [], providers: [
+const snapshot = { providers: [
   { provider: "claude", windows: [{ utilization_pct: 17 }] },
   { provider: "codex", windows: [{ utilization_pct: 61 }] },
 ] };
@@ -131,8 +131,80 @@ async function loadSettings(app, data, config = {}) {
   await flush();
   return app.render();
 }
+
+test("Devin settings show CodexBar authentication guidance and preserve its diagnostic", async () => {
+  const app = mount("plugin-settings");
+  const report = {
+    ...snapshot,
+    providers: [],
+    detected_providers: [{ provider: "devin", via: "configuration" }],
+    unavailable: [{
+      provider: "devin",
+      kind: "not_configured",
+      code: "devin_authorization",
+      message: "Error: selected source requires web support and is only supported on macOS.",
+      setup: { hint: "CodexBar browser import is macOS-only. Configure manual auth in the CodexBar config used by Kandev." },
+    }],
+  };
+  const tree = await loadSettings(app, report);
+  const section = nodes(tree, n => n.props["data-provider-settings"] === "devin")[0];
+  assert.ok(section);
+  assert.match(text(section), /Needs setup/);
+  assert.match(text(section), /Configure Devin authentication in CodexBar/);
+  assert.match(text(section), /manual auth in the CodexBar config/);
+  assert.match(text(section), /only supported on macOS/, "the original CLI diagnostic stays available in Connection details");
+  app.unmount();
+});
 const settingsInput = (tree, key) => nodes(tree, n => n.props.id === "provider-setting-" + key)[0];
 const saveSettings = tree => nodes(tree, n => n.type === "button" && text(n) === "Save settings")[0];
+
+function providerActions(tree) {
+  const [actions] = nodes(tree, n => n.props.className === "provider-settings-actions");
+  return nodes(actions, n => n.type === "button");
+}
+
+// @covers AC-PLUGINS-SETTINGS-008.2
+test("settings offers one primary rescan after an empty scan and after a discovery failure", async () => {
+  const app = mount("plugin-settings");
+  let tree = app.render();
+  assert.deepEqual(providerActions(tree).map(text), ["Scanning…"]);
+  assert.equal(providerActions(tree)[0].props.disabled, true);
+  app.requests.find(r => r.url === "webhooks/providers").resolve({ providers: [] });
+  app.requests.find(r => r.url === "config").resolve({ config: {} });
+  app.requests.find(r => r.url === "webhooks/discovery").resolve({ detected_providers: [] });
+  await flush();
+
+  tree = app.render();
+  assert.match(text(tree), /No providers detected/);
+  assert.deepEqual(providerActions(tree).map(text), ["Rescan providers"]);
+  const [rescan] = providerActions(tree);
+  assert.equal(rescan.props.variant, "default");
+  assert.equal(rescan.props.disabled, false);
+  const count = app.requests.length;
+  rescan.props.onClick();
+  assert.deepEqual(app.requests.slice(count).map(r => r.url), ["webhooks/discovery"]);
+  tree = app.render();
+  assert.deepEqual(providerActions(tree).map(text), ["Scanning…"]);
+  assert.equal(providerActions(tree)[0].props.disabled, true);
+
+  app.requests.at(-1).resolve({ error: "Scan unavailable" }, false);
+  await flush();
+  tree = app.render();
+  assert.ok(nodes(tree, n => n.props.role === "alert" && text(n) === "Scan unavailable").length);
+  assert.deepEqual(providerActions(tree).map(text), ["Rescan providers"]);
+  const [retry] = providerActions(tree);
+  assert.equal(retry.props.variant, "default");
+  assert.equal(retry.props.disabled, false);
+  retry.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/discovery");
+  app.requests.at(-1).resolve({ detected_providers: [{ provider: "codex", via: "cli" }] });
+  await flush();
+  tree = app.render();
+  assert.doesNotMatch(text(tree), /No providers detected|Scan unavailable/);
+  assert.ok(nodes(tree, n => n.props["data-provider-settings"] === "codex").length);
+  assert.deepEqual(providerActions(tree).map(text), ["Refresh usage", "Rescan providers"]);
+  app.unmount();
+});
 
 test("settings is usable while remote usage is still pending and rescan stays local", async () => {
   const app = mount("plugin-settings"); app.render();
@@ -146,8 +218,17 @@ test("settings is usable while remote usage is still pending and rescan stays lo
   const count = app.requests.length;
   [...app.intervals.values()][0]();
   assert.equal(app.requests.length, count, "background timers must not queue duplicate slow requests");
-  nodes(tree, n => n.type === "button" && text(n) === "Rescan")[0].props.onClick();
+  assert.deepEqual(providerActions(tree).map(text), ["Checking usage…", "Rescan providers"]);
+  providerActions(tree)[1].props.onClick();
   assert.equal(app.requests.at(-1).url, "webhooks/discovery");
+  app.requests.at(-1).resolve({ error: "Scan unavailable" }, false); await flush();
+  tree = app.render();
+  assert.ok(settingsInput(tree, "augment_api_token"), "a failed scan keeps previously detected providers");
+  assert.deepEqual(providerActions(tree).map(n => [text(n), n.props.variant]), [
+    ["Rescan providers", "default"],
+    ["Checking usage…", "outline"],
+  ]);
+  assert.equal(providerActions(tree)[0].props.disabled, false);
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "7" } });
   tree = app.render();
   assert.equal(saveSettings(tree).props.disabled, false);
@@ -157,6 +238,7 @@ test("settings is usable while remote usage is still pending and rescan stays lo
   assert.equal(app.writes, writes);
 });
 
+// @covers AC-PLUGINS-SETTINGS-008.2
 test("provider sections show quota summaries, reset times and source without losing controls", async () => {
   const app = mount("plugin-settings");
   const tree = await loadSettings(app, { providers: [{ provider: "codex", plan: "pro", source: "oauth", fetched_at: new Date().toISOString(), windows: [
@@ -171,6 +253,12 @@ test("provider sections show quota summaries, reset times and source without los
   assert.match(text(section), /OAuth/);
   assert.equal(nodes(section, n => n.props.role === "meter").length, 2);
   assert.equal(nodes(section, n => n.props.type === "checkbox").length, 1);
+  const [refresh, rescan] = providerActions(tree);
+  assert.deepEqual([text(refresh), refresh.props.variant], ["Refresh usage", "default"]);
+  assert.deepEqual([text(rescan), rescan.props.variant], ["Rescan providers", "outline"]);
+  refresh.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  assert.equal(providerActions(app.render())[0].props.disabled, true);
   app.unmount();
 });
 
@@ -263,6 +351,8 @@ test("configuration save merges edited fields into latest settings and preserves
   assert.equal(settingsInput(tree, "cursor_cookie_header").props.placeholder, "Saved securely");
   settingsInput(tree, "cursor_agent_keychain").props.onChange({ target: { value: "on" } });
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "8" } });
+  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "auto");
+  settingsInput(tree, "display_tab_percentage").props.onChange({ target: { value: "on" } });
   saveSettings(app.render()).props.onClick();
   saveSettings(tree).props.onClick();
   assert.equal(app.requests.at(-1).url, "config");
@@ -276,12 +366,13 @@ test("configuration save merges edited fields into latest settings and preserves
   assert.equal(request.init.method, "PATCH");
   assert.equal(request.init.credentials, "include");
   assert.deepEqual(JSON.parse(request.init.body).config, {
-    cursor_cookie_header: "********", cursor_agent_keychain: "on", augment_api_token: "********", codexbar_poll_minutes: 8, display_status_bar_mode: "both", unrelated: "keep",
+    cursor_cookie_header: "********", cursor_agent_keychain: "on", augment_api_token: "********", codexbar_poll_minutes: 8, display_status_bar_mode: "both", display_tab_percentage: "on", unrelated: "keep",
   });
   request.resolve({ updated: true }); await flush();
   tree = app.render();
   assert.equal(saveSettings(tree).props.disabled, true);
   assert.equal(settingsInput(tree, "display_status_bar_mode").props.value, "both");
+  assert.equal(settingsInput(tree, "display_tab_percentage").props.value, "on");
   assert.match(text(tree), /Settings saved/);
   app.unmount();
 });
@@ -337,7 +428,7 @@ test("status provider choices retain undetected saved providers and support curr
   assert.equal(statusProvider(tree, "current").props.checked, true);
   saveSettings(tree).props.onClick();
   app.requests.at(-1).resolve({ config }); await flush();
-  assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_pill_providers, undefined, "empty selection uses the existing current-session default");
+  assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_pill_providers, undefined, "empty selection follows the saved provider");
   app.unmount();
 });
 
@@ -406,7 +497,7 @@ test("settings edits survive rescanning and do not accept invalid numeric values
   const app = mount("plugin-settings");
   let tree = await loadSettings(app, snapshot);
   settingsInput(tree, "codexbar_poll_minutes").props.onChange({ target: { value: "0" } });
-  nodes(app.render(), n => n.type === "button" && text(n) === "Rescan")[0].props.onClick();
+  nodes(app.render(), n => n.type === "button" && text(n) === "Rescan providers")[0].props.onClick();
   app.requests.at(-1).resolve(snapshot); await flush();
   tree = app.render();
   assert.equal(settingsInput(tree, "codexbar_poll_minutes").props.value, "0");
@@ -463,22 +554,124 @@ for (const slotProps of [undefined, { workspaceId: "workspace", currentPage: "ka
   test(`unscoped toolbar selects saved provider and refreshes (${JSON.stringify(slotProps)})`, async () => {
     const app = mount("main-top-bar", slotProps, "codex");
     app.render();
-    assert.equal(app.requests[0].url, "webhooks/overview?task_id=&active=");
+    assert.equal(app.requests[0].url, "webhooks/providers");
     app.requests[0].resolve(snapshot); await flush();
-    assert.match(text(app.render()), /61%/);
+    assert.equal(trigger(app.render()).props.text, "61%");
     trigger(app.render()).props.onClick();
     const opened = app.render();
+    assert.match(text(opened), /61% used/);
     nodes(opened, n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
-    assert.equal(app.requests.at(-1).url, "webhooks/overview?task_id=&active=&refresh=1");
+    assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
     app.requests.at(-1).resolve(snapshot); await flush();
     const tabs = nodes(app.render(), n => n.type === "button" && n.props.title?.includes("Claude"));
     tabs[0].props.onClick();
     assert.equal(app.saved, "claude");
-    assert.match(text(app.render()), /17%/);
+    assert.equal(trigger(app.render()).props.text, "17%");
     app.unmount();
     assert.equal(app.intervals.size, 0);
   });
 }
+
+test("provider tabs default to names and show used quota when percentages are enabled", async () => {
+  for (const enabled of [false, true]) {
+    const app = mount();
+    app.render();
+    app.requests[0].resolve({ ...snapshot, ...(enabled ? { tab_percentage: true } : {}), providers: [
+      { provider: "antigravity", windows: [], antigravity_quota_groups: [
+        { label: "Gemini", limits: [{ label: "Weekly", utilization_pct: 53.03 }] },
+      ] },
+      { provider: "codex", windows: [] },
+    ] });
+    await flush();
+    trigger(app.render()).props.onClick();
+    const tabs = nodes(app.render(), n => n.type === "button" && n.props["aria-pressed"] !== undefined);
+    assert.equal(tabs.length, 2);
+    assert.equal(text(tabs[0]), enabled ? "53%" : "Antigravity");
+    assert.equal(text(tabs[1]), enabled ? "—" : "Codex");
+    assert.equal(tabs[0].props["aria-label"], enabled ? "Antigravity · 53% used" : "Antigravity");
+    assert.equal(tabs[1].props["aria-label"], enabled ? "Codex / OpenAI · Usage unavailable" : "Codex / OpenAI");
+    app.unmount();
+  }
+});
+
+test("the topbar and tabs show Antigravity's last reported usage or just its icon", async () => {
+  const now = Date.parse("2026-12-03T07:00:00Z");
+  const app = mount("main-top-bar", { presentation: "mobile" }, "antigravity", { now });
+  const partner = { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] };
+  const unknownGemini = { label: "Gemini", limits: [
+    { label: "Weekly", utilization_pct: 0, usage_unknown: true, reset_description: "resets in 2d 3h" },
+  ] };
+  const report = (groups, lastReported) => ({ tab_percentage: true, providers: [
+    { provider: "antigravity", windows: [], antigravity_quota_groups: groups, antigravity_last_reported: lastReported },
+    snapshot.providers[1],
+  ] });
+
+  app.render();
+  app.requests[0].resolve(report([partner]));
+  await flush();
+  const action = trigger(app.render());
+  assert.equal(action.props.text, undefined);
+  assert.equal(action.props.icon.props.viewBox, "0 0 100 100");
+  assert.equal(action.props.label, "Provider usage · Gemini quota unavailable");
+
+  action.props.onClick();
+  const opened = app.render();
+  const tab = nodes(opened, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(tab), "");
+  assert.equal(nodes(tab, n => n.type === "svg").length, 1);
+  assert.equal(tab.props["aria-label"], "Antigravity · Gemini quota unavailable");
+  assert.ok(nodes(opened, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
+  const meters = nodes(opened, n => n.props.role === "meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].props["aria-label"], "Claude + GPT Reported limit usage");
+  assert.equal(meters[0].props["aria-valuetext"], "0% used");
+
+  const refresh = tree => nodes(tree, n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
+  refresh(opened);
+  app.requests.at(-1).resolve(report([unknownGemini, partner]));
+  await flush();
+  const resetOnly = app.render();
+  assert.equal(trigger(resetOnly).props.text, undefined);
+  assert.ok(nodes(resetOnly, n => n.type === "p" && text(n) === "Gemini quota unavailable").length);
+  const gemini = nodes(resetOnly, n => n.props["data-antigravity-quota-group"] === "Gemini")[0];
+  assert.match(text(gemini), /Not reported/);
+  assert.match(text(gemini), /resets in 2d 3h/);
+  assert.equal(nodes(gemini, n => n.props.role === "meter").length, 0);
+
+  refresh(resetOnly);
+  const last = { utilization_pct: 92.4, reset_at: "2026-12-03T08:00:00Z" };
+  app.requests.at(-1).resolve(report([unknownGemini, partner], last));
+  await flush();
+  const retained = app.render();
+  const description = "Gemini quota unavailable · Last reported usage 92%";
+  assert.equal(trigger(retained).props.text, "92%");
+  assert.equal(trigger(retained).props.label, "Provider usage · " + description);
+  assert.equal(trigger(retained).props.tone, undefined);
+  const retainedTab = nodes(retained, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(retainedTab), "92%");
+  assert.equal(retainedTab.props["aria-label"], "Antigravity · " + description);
+  assert.ok(nodes(retained, n => n.type === "p" && text(n) === description).length);
+  assert.equal(nodes(retained, n => n.props.role === "meter").length, 1);
+
+  app.advanceTo(Date.parse(last.reset_at));
+  const expired = app.render();
+  assert.equal(trigger(expired).props.text, undefined);
+  const expiredTab = nodes(expired, n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(text(expiredTab), "");
+  assert.doesNotMatch(text(expired), /Last reported usage/);
+
+  refresh(expired);
+  app.requests.at(-1).resolve(report([
+    unknownGemini,
+    { label: "Gemini 4 Argon", limits: [{ label: "Weekly", utilization_pct: 0 }] },
+    partner,
+  ]));
+  await flush();
+  const recovered = app.render();
+  assert.equal(trigger(recovered).props.text, "0%");
+  assert.doesNotMatch(text(recovered), /Gemini quota unavailable/);
+  app.unmount();
+});
 
 test("both topbar slots use one host Action and retain the disclosure trigger", async () => {
   for (const [slot, slotProps] of [
@@ -501,11 +694,11 @@ test("both topbar slots use one host Action and retain the disclosure trigger", 
     }
     assert.equal(nodes(tree, n => n.props.id === "provider-usage-topbar").length, 1);
 
-    app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
+    app.requests[0].resolve({ ...snapshot, status_bar_mode: "off" }); await flush();
     tree = app.render();
     action = trigger(tree);
-    assert.equal(action.props.text, "61%");
-    assert.equal(action.props.label, "Provider usage", "the accessible name stays stable as the value changes");
+    assert.equal(action.props.text, "61%", "topbar usage is visible with the global status bar off");
+    assert.equal(action.props.label, "Provider usage · 61%");
 
     action.props.onFocus();
     tree = app.render();
@@ -525,7 +718,7 @@ test("topbar Action stays an icon while loading, with no providers, and after an
   assert.equal(action.type, app.Action);
   assert.equal(action.props.text, undefined);
   assert.equal(action.props.onFocus, undefined, "phone activation remains tap-driven");
-  app.requests[0].resolve({ providers: [], current_provider: "", pill_providers: [] }); await flush();
+  app.requests[0].resolve({ providers: [] }); await flush();
   tree = app.render();
   action = trigger(tree);
   assert.equal(action.props.text, undefined);
@@ -543,6 +736,25 @@ test("topbar Action stays an icon while loading, with no providers, and after an
   assert.equal(action.props.text, undefined);
   assert.equal(action.props.label, "Provider usage");
   failed.unmount();
+});
+
+test("topbar only shows a percentage for active, reported quota", async () => {
+  const app = mount("main-top-bar", { presentation: "desktop" }, "codex", { now: Date.UTC(2026, 10, 30) });
+  const unavailable = [
+    { label: "weekly", utilization_pct: 100, reset_at: "2026-11-29T00:00:00Z" },
+    { label: "unknown", utilization_pct: 100, usage_unknown: true },
+    { label: "missing" },
+  ];
+  app.render();
+  app.requests[0].resolve({ providers: [{ provider: "codex", windows: unavailable }] }); await flush();
+  assert.equal(trigger(app.render()).props.text, undefined);
+
+  [...app.intervals.values()][0]();
+  app.requests[1].resolve({ providers: [{ provider: "codex", windows: [
+    ...unavailable, { label: "weekly", utilization_pct: 0, reset_at: "2026-12-06T00:00:00Z" },
+  ] }] }); await flush();
+  assert.equal(trigger(app.render()).props.text, "0%");
+  app.unmount();
 });
 
 test("provider usage English and pt-PT labels are registered and looked up by i18n", () => {
@@ -585,22 +797,30 @@ test("older registries without translation support keep the English label fallba
   app.unmount();
 });
 
-test("topbar Action sends long metric text to the host without adding fixed geometry", async () => {
-  const app = mount("main-top-bar", { presentation: "desktop" });
+test("topbar Action shows just the percentage at the warning threshold", async () => {
+  const app = mount("main-top-bar", { presentation: "desktop" }, "antigravity");
   app.render();
-  app.requests[0].resolve({ current_provider: "codex", providers: [
-    { provider: "codex", windows: [{ utilization_pct: 123456.78 }] },
+  app.requests[0].resolve({ providers: [
+    { provider: "codex", windows: [{ utilization_pct: 100 }] },
+    { provider: "antigravity", windows: [{ label: "Raw model entry", utilization_pct: 100 }],
+      antigravity_quota_groups: [{ label: "Gemini", limits: [
+        { label: "Weekly", utilization_pct: 91 },
+        { label: "5-hour", utilization_pct: 100, reset_at: "2020-01-01T00:00:00Z" },
+      ] }, { label: "Claude + GPT", limits: [
+        { label: "Weekly", utilization_pct: 100, usage_unknown: true },
+      ] }] },
   ] }); await flush();
   const action = trigger(app.render());
   assert.equal(action.type, app.Action);
-  assert.equal(action.props.text, "123457%");
-  assert.equal(action.props.label, "Provider usage");
+  assert.equal(action.props.text, "91%");
+  assert.equal(action.props.label, "Provider usage · 91% · Gemini weekly limit nearly reached");
+  assert.equal(action.props.tone, "warning");
   assert.equal(Object.hasOwn(action.props, "style"), false);
   assert.equal(Object.hasOwn(action.props, "className"), false);
   app.unmount();
 });
 
-test("an older host selects the original Button once and keeps the rich provider pill", async () => {
+test("an older host renders one Button and opens the same subscription details", async () => {
   const app = mount("main-top-bar", { presentation: "desktop" }, "codex", {
     actionsSupported: false,
     i18nLocale: "pt-pt",
@@ -611,9 +831,11 @@ test("an older host selects the original Button once and keeps the rich provider
   const fallback = trigger(tree);
   assert.equal(fallback.type, "button");
   assert.equal(fallback.props["data-provider-usage-legacy"], "true");
-  assert.equal(fallback.props["aria-label"], "Utilização do fornecedor");
-  assert.match(fallback.props.className, /h-6 gap-1\.5 px-2/);
-  assert.match(text(fallback), /61%/);
+  assert.equal(fallback.props["aria-label"], "Utilização do fornecedor · 61%");
+  assert.equal(fallback.props["data-provider-usage-mode"], "pill");
+  assert.equal(text(fallback), "61%");
+  fallback.props.onClick();
+  assert.match(text(app.render()), /61% used/);
   assert.equal(nodes(tree, n => n.props.id === "provider-usage-topbar").length, 1);
   assert.equal(nodes(tree, n => n.props["data-provider-usage-legacy"] === "true").length, 1);
   app.unmount();
@@ -626,24 +848,31 @@ test("an older host selects the original Button once and keeps the rich provider
 test("unscoped fallback, empty, error and silent poll recovery", async () => {
   const app = mount("main-top-bar", {}, "missing");
   app.render(); app.requests[0].resolve(snapshot); await flush();
-  assert.match(text(app.render()), /17%/);
   trigger(app.render()).props.onClick(); app.render();
+  assert.match(text(app.render()), /17% used/);
   [...app.intervals.values()][0](); app.requests.at(-1).reject(new Error("offline")); await flush();
   assert.match(text(app.render()), /17%/);
   nodes(app.render(), n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
+  const busy = nodes(app.render(), n => n.type === "button" && text(n) === "Refreshing…")[0];
+  assert.equal(busy.props.disabled, true);
+  assert.equal(busy.props["aria-busy"], true);
+  assert.match(text(app.render()), /Refreshing usage/);
   app.requests.at(-1).reject(new Error("offline")); await flush();
-  assert.match(text(app.render()), /Couldn't load usage: offline/);
+  assert.match(text(app.render()), /Showing earlier usage: offline/);
+  assert.match(text(app.render()), /17% used/);
   [...app.intervals.values()][0](); app.requests.at(-1).resolve({ providers: [] }); await flush();
   assert.match(text(app.render()), /No provider usage yet/);
   app.unmount();
 });
 
-test("Dockview retains scoped requests and current-provider fallback", async () => {
-  const app = mount("chat-top-bar", { taskId: "task/1", activeSessionId: "session/1" });
+test("Dockview opens the saved subscription using account-wide requests", async () => {
+  const app = mount("chat-top-bar", { taskId: "task/1", activeSessionId: "session/1" }, "claude");
   app.render();
-  assert.equal(app.requests[0].url, "webhooks/overview?task_id=task%2F1&active=session%2F1");
+  assert.equal(app.requests[0].url, "webhooks/providers");
   app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
-  assert.match(text(app.render()), /61%/);
+  trigger(app.render()).props.onClick();
+  assert.match(text(app.render()), /17% used/);
+  assert.doesNotMatch(text(app.render()), /this session/);
   app.unmount();
 });
 
@@ -673,15 +902,16 @@ test("navigation clears hover timeout and ignores an in-flight response", async 
 });
 
 
-test("changing toolbar context discards stale responses and replaces the poll timer", async () => {
+test("changing chats keeps the subscription request and poll timer", async () => {
   const app = mount("chat-top-bar", { taskId: "old", activeSessionId: "old-session" });
   app.render();
+  const [timer] = app.intervals.keys();
   app.render({ taskId: "new", activeSessionId: "new-session" });
-  assert.equal(app.intervals.size, 1);
-  assert.equal(app.requests[1].url, "webhooks/overview?task_id=new&active=new-session");
-  app.requests[1].resolve({ ...snapshot, current_provider: "codex" }); await flush();
-  app.requests[0].resolve({ ...snapshot, current_provider: "claude" }); await flush();
-  assert.match(text(app.render()), /61%/);
+  assert.deepEqual([...app.intervals.keys()], [timer]);
+  assert.equal(app.requests.length, 1);
+  app.requests[0].resolve({ ...snapshot, current_provider: "codex" }); await flush();
+  trigger(app.render()).props.onClick();
+  assert.match(text(app.render()), /17% used/);
   app.unmount();
   assert.equal(app.intervals.size, 0);
 });
@@ -936,7 +1166,7 @@ for (const [slot, props] of [
   test(`${slot} expires daily spend at UTC midnight without a network update`, async () => {
     const midnight = Date.parse("2026-09-30T00:00:00Z");
     const app = mount(slot, props, "cursor", { now: midnight - 1000 });
-    const data = { ...snapshot, status_bar_mode: "both", pill_providers: ["cursor"], providers: [{
+    const data = { ...snapshot, status_bar_mode: "both", status_bar_providers: ["cursor"], providers: [{
       provider: "cursor", windows: [{ label: "Total Usage", utilization_pct: 25 }],
       daily_usage: { used: 12.34, currency: "USD", start_at: "2026-09-29T00:00:00Z", end_at: "2026-09-30T00:00:00Z" },
     }] };
@@ -969,3 +1199,127 @@ test("daily spend expiry timer is cancelled on unmount", async () => {
   app.advanceTo(Date.parse("2026-09-30T00:00:00Z"));
   assert.equal(app.writes, writes);
 });
+
+const openCodeReport = {
+  providers: [{ provider: "opencodego", windows: [{ label: "Weekly", utilization_pct: 100 }] }],
+  opencode_accounts: { active: "a", accounts: [{ id: "a", label: "Work" }, { id: "b", label: "Work" }] },
+};
+
+test("OpenCode switching clears old quota, ignores late reads and rechecks the shared account", async () => {
+  const app = mount("main-top-bar");
+  app.render();
+  app.requests[0].resolve(openCodeReport); await flush();
+  trigger(app.render()).props.onClick();
+  const control = picker(app.render());
+  assert.equal(control.props.value, "a");
+  assert.deepEqual(nodes(control, n => n.type === "option").map(text), ["Work (1)", "Work (2)"]);
+  [...app.intervals.values()][0]();
+  const stale = app.requests.at(-1);
+  control.props.onChange({ target: { value: "b" } });
+  control.props.onChange({ target: { value: "b" } });
+  assert.equal(app.requests.length, 3);
+  assert.equal(app.requests[2].url, "webhooks/opencode-account");
+  assert.equal(app.requests[2].init.method, "POST");
+  assert.deepEqual(JSON.parse(app.requests[2].init.body), { id: "b", active: "a" });
+  assert.doesNotMatch(text(app.render()), /100%/);
+  app.requests[2].resolve({}); await flush();
+  assert.equal(app.requests[3].url, "webhooks/providers");
+  app.requests[3].resolve({ providers: [], opencode_accounts: { ...openCodeReport.opencode_accounts, active: "b" } });
+  await flush();
+  stale.resolve(openCodeReport); await flush();
+  const tree = app.render();
+  assert.equal(picker(tree).props.value, "b");
+  assert.match(text(tree), /Quota unavailable/);
+  assert.doesNotMatch(text(tree), /100%/);
+  app.unmount();
+});
+
+test("OpenCode shows a retry after the new account quota fails to load", async () => {
+  const app = mount("main-top-bar");
+  app.render();
+  app.requests[0].resolve(openCodeReport); await flush();
+  trigger(app.render()).props.onClick();
+  picker(app.render()).props.onChange({ target: { value: "b" } });
+  app.requests.at(-1).resolve({}); await flush();
+  assert.match(text(app.render()), /Checking quota/);
+
+  app.requests.at(-1).reject(new Error("offline")); await flush();
+  const tree = app.render();
+  assert.doesNotMatch(text(tree), /Checking quota|100%/);
+  assert.match(text(tree), /Quota unavailable/);
+  const retry = nodes(tree, n => n.type === "button" && text(n) === "Refresh")[0];
+  assert.equal(retry.props.disabled, false);
+  retry.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  app.unmount();
+});
+
+test("OpenCode settings reconcile rejected switches without optimistic activation", async () => {
+  const app = mount("plugin-settings");
+  const tree = await loadSettings(app, openCodeReport, { opencodego_login: "v2_oauth" });
+  const account = t => nodes(t, n => n.props["aria-label"] === "Shared OpenCode account")[0];
+  account(tree).props.onChange({ target: { value: "b" } });
+  app.requests.at(-1).resolve({ error: "OpenCode accounts changed." }, false); await flush();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
+  app.requests.at(-1).resolve(openCodeReport); await flush();
+  const updated = app.render();
+  assert.match(text(updated), /OpenCode accounts changed/);
+  assert.equal(account(updated).props.value, "a");
+  app.unmount();
+});
+
+for (const fails of [false, true]) {
+  test(`shared account switch during CodexBar update preserves ${fails ? "failure" : "success"} cleanup`, async () => {
+    const app = mount("plugin-settings");
+    const report = { ...openCodeReport, codexbar: { installed: true, source: "download" } };
+    const tree = await loadSettings(app, report, { opencodego_login: "v2_oauth" });
+    const update = t => nodes(t, n => n.type === "button" && text(n) === "Update CodexBar")[0];
+    const account = t => nodes(t, n => n.props["aria-label"] === "Shared OpenCode account")[0];
+    // Invoke the shared picker handler as another mounted view would while
+    // Settings has disabled its own controls.
+    const switchAccount = account(tree).props.onChange;
+    update(tree).props.onClick();
+    const pendingUpdate = app.requests.at(-1);
+    assert.equal(pendingUpdate.url, "webhooks/update");
+    switchAccount({ target: { value: "b" } });
+    app.requests.at(-1).resolve({}); await flush();
+    assert.match(text(app.render()), /Updating/);
+    if (fails) pendingUpdate.reject(new Error("offline"));
+    else pendingUpdate.resolve({ codexbar: report.codexbar, message: "Update complete" });
+    await flush();
+    assert.match(text(app.render()), fails ? /offline/ : /Update complete/);
+    assert.equal(update(app.render()).props.disabled, false);
+    assert.equal(app.requests.at(-1).url, "webhooks/providers");
+    app.requests.at(-1).resolve({ ...report, opencode_accounts: { ...report.opencode_accounts, active: "b" } });
+    await flush();
+    assert.equal(account(app.render()).props.value, "b");
+    app.unmount();
+  });
+}
+
+for (const count of [0, 1, 2]) {
+  test(`OpenCode offers switching only for multiple accounts (${count} saved)`, async () => {
+    const data = { ...openCodeReport, opencode_accounts: {
+      active: count ? "a" : "", accounts: openCodeReport.opencode_accounts.accounts.slice(0, count),
+    } };
+    const settings = mount("plugin-settings");
+    const settingsTree = await loadSettings(settings, data, { opencodego_login: "v2_oauth" });
+    const controls = tree => nodes(tree, n => n.props["aria-label"] === "Shared OpenCode account");
+    assert.equal(controls(settingsTree).length, count > 1 ? 1 : 0);
+    settings.unmount();
+
+    const app = mount("main-top-bar");
+    app.render(); app.requests[0].resolve(data); await flush();
+    trigger(app.render()).props.onClick();
+    const tree = app.render();
+    const advanced = nodes(tree, n => n.type === "details" && text(n).includes("Advanced"));
+    assert.equal(advanced.length, count > 1 ? 1 : 0);
+    assert.equal(controls(tree).length, advanced.length);
+    if (count > 1) {
+      assert.ok(!advanced[0].props.open);
+      assert.equal(controls(advanced[0]).length, 1);
+      assert.ok(text(tree).indexOf("Weekly") < text(tree).indexOf("Advanced"));
+    }
+    app.unmount();
+  });
+}

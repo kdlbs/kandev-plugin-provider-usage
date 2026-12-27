@@ -1,0 +1,25 @@
+{
+  "release": "https://github.com/steipete/CodexBar/releases/tag/v0.88.3",
+  "assets": [
+    {
+      "platform": "linux-amd64",
+      "filename": "CodexBarCLI-v0.88.3-linux-musl-x86_64.tar.gz",
+      "sha256": "17e9edc52fe3d54fd256b6af1d70ec8b85bd375e6101d5b150179d1dc9b8f371"
+    },
+    {
+      "platform": "linux-arm64",
+      "filename": "CodexBarCLI-v0.88.3-linux-musl-aarch64.tar.gz",
+      "sha256": "c61d83c82b27e1437b46efd8d7458d5e722cad618af5bbe190e9817a44539839"
+    },
+    {
+      "platform": "darwin-amd64",
+      "filename": "CodexBarCLI-v0.88.3-macos-x86_64.tar.gz",
+      "sha256": "dccfa06bde5e2ce19e11687e754bf9d04bf0d8c624fa55d14a54cebf165836ce"
+    },
+    {
+      "platform": "darwin-arm64",
+      "filename": "CodexBarCLI-v0.88.3-macos-arm64.tar.gz",
+      "sha256": "ef59216ac0d80fe80bc740e5dcd77941000395349cf2f737c02575c9d2349897"
+    }
+  ]
+}

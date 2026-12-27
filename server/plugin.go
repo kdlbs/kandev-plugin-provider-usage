@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kandev/kandev/pkg/pluginsdk"
+	"github.com/kdlbs/kandev/pluginsdk"
 )
 
 const (
@@ -75,7 +75,9 @@ const (
 // operator hasn't set `providers`. These are the agent providers that read
 // LOCAL credentials/CLIs, so they resolve quickly and without web cookies —
 // unlike codexbar's ~50 web-only providers, which the `all` sweep wastes time
-// probing. Each is still queried; unconfigured ones surface as unavailable.
+// probing. Devin is added dynamically when its CLI or CodexBar credentials are
+// discovered. Each selected provider is queried; unconfigured ones surface as
+// unavailable.
 var defaultProviders = []string{
 	"claude", "codex", "antigravity", "grok", "copilot", "cursor", "opencodego", "amp",
 }
@@ -112,12 +114,15 @@ type plugin struct {
 	// never run codexbar concurrently.
 	pollMu           sync.Mutex
 	cursorSettingsMu sync.Mutex
+	openCodeMu       sync.Mutex
 
 	// mu guards the snapshot pointer, timestamp, and session fallback coordination.
 	mu                      sync.Mutex
 	snapshot                *AllProvidersReport
 	snapshotAt              time.Time
 	cursorSelectionRevision uint64
+	openCodeRevision        uint64
+	openCodeSwitching       bool
 	sessionFallbacks        map[string]*sessionFallback
 }
 
@@ -134,18 +139,9 @@ var _ pluginsdk.Plugin = (*plugin)(nil)
 func newPlugin() *plugin {
 	return &plugin{
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			cmd := exec.CommandContext(ctx, name, args...)
-			// --no-color only reaches codexbar's own output; its log lines are
-			// colored by the logging layer and reach stderr as escape sequences
-			// even through a pipe. NO_COLOR turns those off, so a failure reason
-			// lifted from stderr is readable on the Settings card.
-			cmd.Env = append(os.Environ(), "NO_COLOR=1")
-			// Killing the process on a context deadline doesn't unblock Wait: it
-			// keeps reading the output pipe until every process holding the write
-			// end exits. WaitDelay bounds that, so a codexbar run that leaks its
-			// handles to a child can't wedge the poller (which holds pollMu).
-			cmd.WaitDelay = 2 * time.Second
-			out, err := cmd.Output()
+			// A process tree, so a timed-out codexbar never leaves its children
+			// (such as the conhost.exe of a pseudo console) behind.
+			out, err := runProcessTree(ctx, 2*time.Second, name, args...)
 			return out, withStderr(err)
 		},
 		lookPath: exec.LookPath,
@@ -196,22 +192,41 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 	defer cancel()
 	for {
 		p.mu.Lock()
-		revision := p.cursorSelectionRevision
+		revision, openCodeRevision := p.cursorSelectionRevision, p.openCodeRevision
 		p.mu.Unlock()
-		report := p.collectProviders(runCtx)
+		cfg := p.config(runCtx)
+		mode, _ := cfg["display_tab_percentage"].(string)
+		var before *openCodeAccounts
+		if openCodeOAuth(cfg) {
+			before = readOpenCodeAccounts(runCtx)
+		}
+		report := p.collectProviders(runCtx, cfg)
+		if before != nil {
+			report.openCode = readOpenCodeAccounts(runCtx)
+			if before.Error != "" || before.Active == "" || before.Active != report.openCode.Active || report.openCode.Error != "" {
+				report.clearOpenCode()
+			}
+		}
 		p.mu.Lock()
-		// A failed provider probe must not evict a still-useful value from the
-		// previous poll. Retain it alongside the failure so agent-tool consumers
-		// receive a partial snapshot without triggering new provider I/O.
+		var prior map[string]ProviderUsage
 		if p.snapshot != nil {
-			prior := make(map[string]ProviderUsage, len(p.snapshot.Providers))
+			prior = make(map[string]ProviderUsage, len(p.snapshot.Providers))
 			for _, usage := range p.snapshot.Providers {
 				prior[usage.Provider] = usage
 			}
-			present := make(map[string]bool, len(report.Providers))
-			for _, usage := range report.Providers {
-				present[usage.Provider] = true
+		}
+		present := make(map[string]bool, len(report.Providers))
+		for i := range report.Providers {
+			usage := &report.Providers[i]
+			present[usage.Provider] = true
+			if usage.Provider == "antigravity" {
+				usage.AntigravityLastReported = usage.antigravityLastReading(prior[usage.Provider], p.now())
 			}
+		}
+		// A failed provider probe must not evict a still-useful value from the
+		// previous poll. Retain it alongside the failure so agent-tool consumers
+		// receive a partial snapshot without triggering new provider I/O.
+		if prior != nil {
 			// A failed all-provider sweep or CLI probe has no per-provider
 			// failures. Expand it over prior values so consumers can keep usable
 			// telemetry while seeing that the latest refresh failed.
@@ -258,6 +273,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				}
 			}
 			for _, unavailable := range report.Unavailable {
+				// A switch can leave the old account at its limit.
+				if unavailable.Provider == "opencodego" && (useAuthJSON(cfg) || openCodeOAuth(cfg)) {
+					continue
+				}
 				if unavailable.Provider == "cursor" && report.cursorVerificationFailed {
 					continue
 				}
@@ -267,16 +286,29 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				}
 			}
 		}
-		if revision == p.cursorSelectionRevision {
+		cursorChanged := revision != p.cursorSelectionRevision
+		accountChanged := openCodeRevision != p.openCodeRevision
+		if !cursorChanged && !accountChanged {
+			if p.openCodeSwitching {
+				report.clearOpenCode()
+				report.openCode = nil
+			}
+			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			p.snapshot, p.snapshotAt = report, p.now()
 			p.mu.Unlock()
 			return report
 		}
 		p.mu.Unlock()
-		// A team was saved while this poll was in flight. Never publish its
-		// old Cursor totals; rebuild using the selection that is now stored.
+		// A selection changed mid-poll. Rebuild before publishing.
 		if runCtx.Err() != nil {
-			cursorUnavailable(report, errors.New("Cursor team changed. Refresh to load its usage."))
+			if accountChanged {
+				report.clearOpenCode()
+				report.openCode = nil
+			}
+			if cursorChanged {
+				cursorUnavailable(report, errors.New("Cursor team changed. Refresh to load its usage."))
+			}
+			report.TabPercentage = showTabPercentages(mode, len(report.Providers))
 			return report
 		}
 	}
@@ -295,7 +327,7 @@ func (p *plugin) snapshotForRead(ctx context.Context, refresh bool) *AllProvider
 	if refresh {
 		return p.pollOnce(ctx, 0)
 	}
-	if snap, _ := p.currentSnapshot(); snap != nil {
+	if snap, at := p.currentSnapshot(); snap != nil && !at.IsZero() {
 		return snap
 	}
 	return p.pollOnce(ctx, cacheTTL)
@@ -311,6 +343,8 @@ func (p *plugin) HandleWebhook(ctx context.Context, req *pluginsdk.WebhookReques
 	switch req.WebhookKey {
 	case webhookKeyDiscovery:
 		return p.discoveryWebhook(ctx, req.Method), nil
+	case webhookOpenCodeAccount:
+		return p.switchOpenCode(ctx, req), nil
 	case webhookKeyCursorTeams:
 		return p.cursorTeamsWebhook(ctx, req.Method), nil
 	case webhookKeyCursorTeam:
@@ -496,7 +530,9 @@ type AllProvidersReport struct {
 	HighThreshold     float64            `json:"high_threshold"`
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
-	StatusBarMode string `json:"status_bar_mode"`
+	StatusBarMode      string   `json:"status_bar_mode"`
+	StatusBarProviders []string `json:"status_bar_providers,omitempty"`
+	TabPercentage      bool     `json:"tab_percentage"`
 	// PollMinutes is the background refresh interval, echoed so the UI can show
 	// "auto-refreshes every N min".
 	PollMinutes float64         `json:"poll_minutes"`
@@ -505,15 +541,30 @@ type AllProvidersReport struct {
 	// A failed saved-team check must not resurrect an unverified Cursor value
 	// from an earlier poll. Ordinary provider failures may retain their cache.
 	cursorVerificationFailed bool
+	// Only exposed by the authenticated providers endpoint.
+	openCode *openCodeAccounts
 }
 
 func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
-	return marshalOr(p.snapshotForRead(ctx, refresh), `{"error":"encoding providers report"}`)
+	type providerWithBalance struct {
+		*ProviderUsage
+		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
+	}
+	snapshot := p.snapshotForRead(ctx, refresh)
+	providers := make([]providerWithBalance, len(snapshot.Providers))
+	for i := range snapshot.Providers {
+		usage := &snapshot.Providers[i]
+		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance}
+	}
+	report := struct {
+		*AllProvidersReport
+		Providers []providerWithBalance `json:"providers"`
+		OpenCode  *openCodeAccounts     `json:"opencode_accounts,omitempty"`
+	}{AllProvidersReport: snapshot, Providers: providers, OpenCode: snapshot.openCode}
+	return marshalOr(report, `{"error":"encoding providers report"}`)
 }
 
-// OverviewReport is the chat-top-bar payload: the whole snapshot plus the
-// provider that backs the active session, so the UI can list every provider and
-// open on the current one.
+// OverviewReport adds the session provider hint for legacy webhook clients.
 type OverviewReport struct {
 	*AllProvidersReport
 	CurrentProvider string `json:"current_provider"`
@@ -587,6 +638,10 @@ var providerAliases = map[string]string{
 // canonicalizing legacy provider ids through providerAliases.
 func (p *plugin) configuredList(ctx context.Context, key string) []string {
 	raw, _ := p.config(ctx)[key].(string)
+	return parseProviderList(raw)
+}
+
+func parseProviderList(raw string) []string {
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
 		s := strings.ToLower(strings.TrimSpace(part))
@@ -601,22 +656,27 @@ func (p *plugin) configuredList(ctx context.Context, key string) []string {
 	return out
 }
 
+func showTabPercentages(mode string, providerCount int) bool {
+	return mode == "on" || (mode != "off" && providerCount >= 3)
+}
+
 // collectProviders probes codexbar, then queries each provider and partitions
 // the result into usable utilization vs unavailable providers. When codexbar
 // itself can't run, it still tries providers with an independent integration
 // before returning the degraded report and setup guidance.
-func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
-	cfg := p.config(ctx)
+func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllProvidersReport {
+	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
 	report := &AllProvidersReport{
-		GeneratedAt:   p.now().UTC().Format(time.RFC3339),
-		WarnThreshold: warn,
-		HighThreshold: high,
-		StatusBarMode: p.configuredStatusBarMode(ctx),
-		PollMinutes:   p.pollInterval(ctx).Minutes(),
-		Providers:     []ProviderUsage{},
-		Unavailable:   []ProviderError{},
+		GeneratedAt:        p.now().UTC().Format(time.RFC3339),
+		WarnThreshold:      warn,
+		HighThreshold:      high,
+		StatusBarMode:      p.configuredStatusBarMode(ctx),
+		StatusBarProviders: parseProviderList(statusProviders),
+		PollMinutes:        p.pollInterval(ctx).Minutes(),
+		Providers:          []ProviderUsage{},
+		Unavailable:        []ProviderError{},
 	}
 	defer func() {
 		report.DetectedProviders = p.discoverProviders(cfg, report)
@@ -664,6 +724,7 @@ func (p *plugin) collectProviders(ctx context.Context) *AllProvidersReport {
 		}
 	}
 	p.addCopilotSetup(ctx, cmd, report)
+	p.addDevinSetup(report)
 	// The two independent APIs share the report deadline, not each other's
 	// latency. Keep their mutable reports separate until both have completed.
 	var augment AllProvidersReport
@@ -864,7 +925,18 @@ func (p *plugin) providerList(ctx context.Context) []string {
 		return nil
 	}
 	if len(configured) == 0 {
-		configured = defaultProviders
+		configured = append([]string(nil), defaultProviders...)
+		// Devin is opt-in to automatic polling because its connection can be
+		// available through CodexBar's browser import or manual settings rather
+		// than one of the curated local agent CLIs.
+		if p.scanProviders != nil {
+			for _, provider := range p.scanProviders(p.config(ctx)) {
+				if provider.Provider == "devin" {
+					configured = append(configured, "devin")
+					break
+				}
+			}
+		}
 	}
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
@@ -898,7 +970,22 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 		if err != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: providersAll, Kind: hardProviderFailureKind(err), Message: err.Error()})
 		}
-		return entries
+		cfg := p.config(ctx)
+		if !useAuthJSON(cfg) && !openCodeOAuth(cfg) {
+			return entries
+		}
+		// Replace the sweep's automatic selection with a scoped API read.
+		filtered := entries[:0]
+		for _, e := range entries {
+			if e.Provider != "opencodego" {
+				filtered = append(filtered, e)
+			}
+		}
+		if providerDisabled(cfg, "opencodego") {
+			return filtered
+		}
+		extra := p.queryProviders(ctx, cmd, []string{"opencodego"}, report)
+		return append(filtered, extra...)
 	}
 
 	type result struct {
@@ -913,7 +1000,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 			defer cancel()
-			es, err := runUsageFast(cctx, cmd, p.run, prov)
+			es, err := p.queryProvider(cctx, cmd, prov)
 			if err != nil {
 				results[i] = result{perr: &ProviderError{
 					Provider: prov,
@@ -1063,7 +1150,7 @@ func (p *plugin) sessionUsageOnDemand(ctx context.Context, snap *AllProvidersRep
 func (p *plugin) fetchSessionUsage(ctx context.Context, provider string) (*ProviderUsage, string) {
 	runCtx, cancel := context.WithTimeout(ctx, perProviderTimeout)
 	defer cancel()
-	entries, err := runUsageFast(runCtx, p.resolveCommand(runCtx), p.run, provider)
+	entries, err := p.queryProvider(runCtx, p.resolveCommand(runCtx), provider)
 	if err != nil {
 		log.Printf("codexbar session run failed (degrading): %v", err)
 		return nil, providerErrMessage(err, runCtx, ctx)

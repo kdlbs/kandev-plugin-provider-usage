@@ -12,9 +12,7 @@
 //   • "plugin-settings" — configuration grouped by detected provider, with
 //     shared refresh/display options and the usage connection's maintenance.
 //
-// All data comes from this plugin's Go backend: status surfaces read the
-// "overview" webhook, the settings card the "providers" webhook. Both return
-// the poller's warm snapshot computed server-side — this bundle only renders it.
+// All surfaces read the account-wide snapshot from the "providers" webhook.
 
 // AUTO_REFRESH_MS is how often the UI silently re-reads the backend's warm
 // snapshot so an open panel / settings card / top-bar pill keeps up with the
@@ -26,17 +24,63 @@ var TOPBAR_STYLE_ID = "kandev-provider-usage-topbar-style";
 var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
+    codexCreditsRemaining: "Credits remaining",
+    geminiQuotaUnavailable: "Gemini quota unavailable",
+    lastReportedUsage: "Last reported usage {percentage}",
     cursorDailyUsage: "Daily Usage",
     cursorDailySpendSuffix: "spent",
     cursorDailyNotReported: "Not reported",
     cursorDailyTodayUtc: "Today · UTC",
+    rescanProviders: "Rescan providers",
+    loadingSettings: "Loading settings…",
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
+    codexCreditsRemaining: "Créditos restantes",
+    geminiQuotaUnavailable: "Quota do Gemini indisponível",
+    lastReportedUsage: "Última utilização reportada {percentage}",
     cursorDailyUsage: "Utilização diária",
     cursorDailySpendSuffix: "gastos",
     cursorDailyNotReported: "Não reportado",
     cursorDailyTodayUtc: "Hoje · UTC",
+    rescanProviders: "Voltar a procurar fornecedores",
+    loadingSettings: "A carregar definições…",
+  },
+  "zh-cn": {
+    codexCreditsRemaining: "剩余点数",
+    geminiQuotaUnavailable: "Gemini 配额不可用",
+    lastReportedUsage: "上次报告的用量为 {percentage}",
+    rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
+  },
+  "zh-tw": {
+    codexCreditsRemaining: "剩餘點數",
+    geminiQuotaUnavailable: "無法取得 Gemini 配額",
+    lastReportedUsage: "上次回報的用量為 {percentage}",
+    rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
+  },
+  "zh-hk": {
+    codexCreditsRemaining: "剩餘點數",
+    geminiQuotaUnavailable: "未能取得 Gemini 配額",
+    lastReportedUsage: "上次回報的用量為 {percentage}",
+    rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
+  },
+  ja: {
+    codexCreditsRemaining: "残りクレジット",
+    geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
+    lastReportedUsage: "前回報告された使用率は {percentage}",
+    rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
+  },
+  ko: {
+    codexCreditsRemaining: "남은 크레딧",
+    geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
+    lastReportedUsage: "마지막으로 보고된 사용량 {percentage}",
+    rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
+  },
+  pseudo: {
+    codexCreditsRemaining: "［Çŕéđíţš ŕéḿáíńíńğ］",
+    geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
+    lastReportedUsage: "［Ļåšţ řéþöřţéð ûšåĝé {percentage}］",
+    rescanProviders: "［Řéšçåñ þřöṽîðéřš］", loadingSettings: "［Ļöåðîñĝ šéţţîñĝš…］",
   },
 };
 var TOPBAR_CSS =
@@ -45,6 +89,11 @@ var TOPBAR_CSS =
   "@media (max-width:639px){#provider-usage-topbar[data-provider-usage-legacy=true]{height:44px;min-height:44px}" +
   "#provider-usage-topbar[data-provider-usage-legacy=true][data-provider-usage-mode=icon]{width:44px}}" +
   ".provider-usage-menu [data-provider-usage-panel] button{min-height:44px!important;min-width:44px!important}" +
+  "button.provider-usage-refresh{min-height:24px;padding:2px 6px}" +
+  "@media (max-width:639px),(pointer:coarse){button.provider-usage-refresh{min-height:44px;min-width:44px}}" +
+  ".provider-quota-summary{cursor:pointer;border-radius:4px}" +
+  ".provider-quota-summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px}" +
+  "@media (max-width:639px),(pointer:coarse){.provider-quota-summary{min-height:44px;align-content:center}}" +
   // Match the host utility layer so its important square-button rules can be overridden.
   "@layer utilities{.provider-usage-menu #provider-usage-topbar[data-provider-usage-legacy=true]{width:auto!important;padding:0 8px!important;align-self:flex-start}" +
   ".provider-usage-menu #provider-usage-topbar[data-provider-usage-legacy=true][data-provider-usage-mode=pill]{min-width:72px!important}}";
@@ -57,7 +106,9 @@ var RESET_CREDITS_CSS =
   ".provider-reset-credits details[open] .provider-reset-chevron{transform:rotate(180deg)}" +
   "@media (prefers-reduced-motion:reduce){.provider-reset-credits .provider-reset-chevron{transition:none}}";
 var PROVIDER_TABS_CSS =
-  ".provider-usage-tabs{position:relative;display:flex;gap:3px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:2px 0 8px;border-bottom:1px solid var(--border);--tab-fade-left:#000;--tab-fade-right:#000;mask-image:linear-gradient(to right,var(--tab-fade-left),#000 14px,#000 calc(100% - 14px),var(--tab-fade-right))}" +
+  ".provider-usage-tabs{position:relative;display:flex;gap:3px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:2px 0 8px;border-bottom:1px solid var(--border);--tab-fade-left:#000;--tab-fade-right:#000}" +
+  ".provider-usage-tabs[data-wrap=true]{flex-wrap:wrap}" +
+  ".provider-usage-tabs:is([data-overflow-start=true],[data-overflow-end=true]){mask-image:linear-gradient(to right,var(--tab-fade-left),#000 14px,#000 calc(100% - 14px),var(--tab-fade-right))}" +
   ".provider-usage-tabs[data-overflow-start=true]{--tab-fade-left:transparent}" +
   ".provider-usage-tabs[data-overflow-end=true]{--tab-fade-right:transparent}" +
   ".provider-usage-tabs:hover,.provider-usage-tabs:focus-within{scrollbar-color:var(--muted-foreground) transparent}" +
@@ -65,6 +116,7 @@ var PROVIDER_TABS_CSS =
   ".provider-usage-tabs::-webkit-scrollbar-track,.provider-usage-tabs::-webkit-scrollbar-thumb{background:transparent}" +
   ".provider-usage-tabs:hover::-webkit-scrollbar-thumb,.provider-usage-tabs:focus-within::-webkit-scrollbar-thumb{background:var(--muted-foreground);border-radius:4px}" +
   ".provider-usage-tabs button{flex:none}" +
+  ".provider-usage-tabs[data-count='3'] button{flex:1 0 auto;justify-content:center}" +
   ".provider-usage-tabs button:focus-visible{outline:2px solid var(--ring,var(--foreground));outline-offset:-2px}";
 
 function injectTopbarStyles() {
@@ -81,6 +133,7 @@ function usePluginTranslation(host) {
 }
 
 function translatedText(translation, key, fallback) {
+  if (fallback === undefined) fallback = TRANSLATIONS.en[key];
   if (!translation || typeof translation.t !== "function") return fallback;
   var value = translation.t(key, { defaultValue: fallback });
   return typeof value === "string" && value ? value : fallback;
@@ -131,6 +184,7 @@ var PROVIDER_LABELS = {
   antigravity: "Antigravity",
   copilot: "GitHub Copilot",
   cursor: "Cursor",
+  devin: "Devin",
   grok: "Grok",
   opencodego: "OpenCode",
   amp: "Amp",
@@ -153,6 +207,7 @@ var PROVIDER_ICON = {
   grok: { mono: "Gk", bg: "#1f2937" },
   copilot: { mono: "Co", bg: "#6e5494" },
   cursor: { mono: "Cu", bg: "#111827" },
+  devin: { mono: "Dv", bg: "#3765e6" },
   augment: { mono: "Au", bg: "#6152d9" },
   amp: { mono: "Am", bg: "#8b5cf6" },
 };
@@ -251,8 +306,38 @@ function fmtReset(w) {
   return "";
 }
 
-// usageDisplayWindows uses a Copilot credit allowance when quota windows are absent.
+function antigravityLimitReported(limit) {
+  return !limit.usage_unknown && Number.isFinite(limit.utilization_pct);
+}
+
+function antigravityGeminiMissing(groups) {
+  return Boolean(groups && groups.some(function (group) { return group.label === "Claude + GPT"; }) &&
+    !groups.some(function (group) {
+      return /^Gemini\b/i.test(group.label) && group.limits.some(antigravityLimitReported);
+    }));
+}
+
+function antigravityLastReportedPercent(usage) {
+  var last = usage.antigravity_last_reported;
+  if (!last || !Number.isFinite(last.utilization_pct) || (last.reset_at && Date.parse(last.reset_at) <= Date.now())) return;
+  return fmtPct(Math.max(0, Math.min(100, last.utilization_pct)));
+}
+
+function antigravityPartialDescription(translation, lastReported) {
+  var unavailable = translatedText(translation, "geminiQuotaUnavailable");
+  if (!lastReported) return unavailable;
+  return unavailable + " · " + translatedText(translation, "lastReportedUsage").replace("{percentage}", lastReported);
+}
+
 function usageDisplayWindows(usage) {
+  if (usage && usage.antigravity_quota_groups) {
+    return usage.antigravity_quota_groups.flatMap(function (group) {
+      return group.limits.filter(antigravityLimitReported).map(function (limit) {
+        var label = group.label + (limit.label === "Reported limit" ? "" : " " + limit.label.toLowerCase());
+        return Object.assign({}, limit, { label: label });
+      });
+    });
+  }
   var windows = (usage && usage.windows) || [];
   if (windows.length) return windows;
   var credits = usage && usage.provider === "copilot" && usage.copilot_credits;
@@ -262,38 +347,17 @@ function usageDisplayWindows(usage) {
     reset_at: credits.reset_at, reset_description: credits.reset_description, display_allowance: true }];
 }
 
-// peakPct returns the highest window utilization for a provider, ignoring scoped
-// windows (e.g. "Fable only") so a niche cap doesn't dominate the glance value.
-function peakPct(usage) {
-  var windows = usageDisplayWindows(usage);
-  var max = 0;
-  var any = false;
-  for (var i = 0; i < windows.length; i++) {
-    if (windows[i].scoped) continue;
-    var p = windows[i].utilization_pct;
-    if (typeof p === "number") {
-      any = true;
-      if (p > max) max = p;
-    }
-  }
-  if (any) return max;
-  // All windows scoped (rare) — fall back to the overall max.
-  for (var j = 0; j < windows.length; j++) {
-    var q = windows[j].utilization_pct;
-    if (typeof q === "number" && q > max) max = q;
-  }
-  return max;
-}
-
-// statusMeterDetail keeps the compact meter honest: its percentage, remaining
-// capacity, and reset all describe the same highest non-scoped window.
-function statusMeterDetail(usage) {
+// The percentage, remaining capacity, and reset describe the same quota window.
+function statusMeterDetail(usage, skipExpired, translation) {
   var windows = usageDisplayWindows(usage);
   var selected = null;
   var selectedPct = -1;
+  var now = skipExpired ? Date.now() : 0;
   function consider(window, allowScoped) {
-    if (!window || (!allowScoped && window.scoped)) return;
-    var pct = typeof window.utilization_pct === "number" ? window.utilization_pct : 0;
+    if (!window || window.usage_unknown || (!allowScoped && window.scoped)) return;
+    var pct = window.utilization_pct;
+    if (!Number.isFinite(pct)) return;
+    if (skipExpired && window.reset_at && Date.parse(window.reset_at) <= now) return;
     if (pct > selectedPct) {
       selected = window;
       selectedPct = pct;
@@ -304,13 +368,28 @@ function statusMeterDetail(usage) {
     for (var j = 0; j < windows.length; j++) consider(windows[j], true);
   }
   var pct = Math.max(0, Math.min(100, selectedPct < 0 ? 0 : selectedPct));
+  var used = fmtPct(pct);
+  var missingGemini = antigravityGeminiMissing(usage && usage.antigravity_quota_groups);
+  var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
     window: selected,
     label: (selected && selected.label) || "usage",
     pct: pct,
-    used: fmtPct(pct) + " used",
+    compactText: missingGemini ? lastReported : selected ? used : undefined,
+    partialDescription: missingGemini ? antigravityPartialDescription(translation, lastReported) : "",
+    used: used + " used",
     remaining: fmtPct(100 - pct) + " remaining",
     reset: selected ? fmtReset(selected) : "",
+  };
+}
+
+function toolbarQuotaWarning(usage, detail, warn) {
+  if (!detail.window || detail.pct < (typeof warn === "number" ? warn : 75)) return null;
+  var name = usage.antigravity_quota_groups ? detail.label : providerShort(usage.provider);
+  if (!usage.antigravity_quota_groups && !/^(usage|primary|secondary|tertiary)$/i.test(detail.label)) name += " " + detail.label;
+  return {
+    text: name + (detail.pct >= 100 ? " limit reached" : " limit nearly reached"),
+    tone: detail.pct >= 100 ? "danger" : "warning",
   };
 }
 
@@ -364,8 +443,9 @@ function cleanWindow(h, w, warn, high, pace, showLimitReached) {
   );
 }
 
-function providerWindows(h, p, warn, high) {
+function providerWindows(h, p, warn, high, translation) {
   var windows = p.windows || [];
+  if (p.antigravity_quota_groups) return antigravityQuotaGroups(h, p, warn, high, translation);
   var paceFor = [p.pace_primary, p.pace_secondary];
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
@@ -386,6 +466,56 @@ function providerWindows(h, p, warn, high) {
   windows.forEach(function (w) {
     if (labels.indexOf(w.label) < 0) rows.push(h("div", { key: w.label }, cleanWindow(h, w, warn, high, "", true)));
   });
+  return rows;
+}
+
+function antigravityLimit(h, group, limit, index, warn, high) {
+  var unknown = !antigravityLimitReported(limit);
+  var pct = Math.max(0, Math.min(100, limit.utilization_pct));
+  var reset = fmtReset(limit);
+  var value = unknown ? "Not reported" : fmtPct(pct) + " used";
+  return h("div", { key: index, style: { display: "grid", gap: "3px", fontSize: "11px" } },
+    h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" } },
+      h("span", null, limit.label),
+      h("strong", { style: { fontVariantNumeric: "tabular-nums" } }, value)),
+    unknown ? null : h("div", { role: "meter", "aria-label": group + " " + limit.label + " usage",
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-valuetext": value,
+      style: { height: "3px", borderRadius: "9999px", background: COLOR.track, overflow: "hidden" } },
+      h("div", { style: { height: "100%", width: pct + "%", background: tierColor(pct, warn, high) } })),
+    reset && reset.toLowerCase() !== "quota available"
+      ? h("span", { style: { color: "var(--muted-foreground)" } }, reset) : null,
+  );
+}
+
+function antigravityQuotaGroups(h, usage, warn, high, translation) {
+  var groups = usage.antigravity_quota_groups;
+  var rows = groups.map(function (group, index) {
+    var full = group.limits.length === 2 &&
+      group.limits.some(function (limit) { return limit.label === "Weekly"; }) &&
+      group.limits.some(function (limit) { return limit.label === "5-hour"; }) &&
+      group.limits.every(function (limit) { return !limit.usage_unknown && limit.utilization_pct === 0; });
+    var title = h("strong", { style: { fontSize: "13px" } }, group.label);
+    var content = h("div", { style: { display: "grid", gap: "8px", marginTop: "6px" } },
+      group.limits.map(function (limit, i) { return antigravityLimit(h, group.label, limit, i, warn, high); }),
+      group.models && group.models.length
+        ? h("details", null,
+          h("summary", { className: "provider-quota-summary", style: { fontSize: "11px", color: "var(--muted-foreground)" } }, "Models included"),
+          h("ul", { style: { listStyleType: "disc", margin: "4px 0 0", paddingLeft: "18px", fontSize: "11px" } },
+            group.models.map(function (model) { return h("li", { key: model }, model); })))
+        : null,
+    );
+    if (full) {
+      return h("details", { key: index, "data-antigravity-quota-group": group.label },
+        h("summary", { className: "provider-quota-summary", style: { fontSize: "11px" } }, title,
+          h("span", { style: { color: "var(--muted-foreground)", marginLeft: "6px" } }, "Both limits available")),
+        content);
+    }
+    return h("section", { key: index, "aria-label": group.label, "data-antigravity-quota-group": group.label }, title, content);
+  });
+  if (antigravityGeminiMissing(groups)) {
+    rows.unshift(h("p", { key: "gemini-unavailable", style: { margin: 0, fontSize: "12px", color: "var(--muted-foreground)" } },
+      antigravityPartialDescription(translation, antigravityLastReportedPercent(usage))));
+  }
   return rows;
 }
 
@@ -511,20 +641,27 @@ function saveTopBarProviderPreference(provider, storage) {
 // topBarSelectedProvider resolves the client preference against the latest
 // overview without overwriting it. This lets a temporarily absent saved
 // provider return on a later refresh, while a panel always has a useful tab.
-function topBarSelectedProvider(providers, current, saved) {
+function topBarSelectedProvider(providers, saved) {
   var list = providers || [];
   // Legacy alias: the saved id was `opencode` before the Go-CLI provider
   // (opencodego) replaced it; keep honoring the stored selection.
   if (saved === "opencode") saved = "opencodego";
-  return providerByName(list, saved) || providerByName(list, current) || list[0] || null;
+  return providerByName(list, saved) || list[0] || null;
 }
 
-function providerIndex(providers, provider) {
-  var list = providers || [];
-  for (var i = 0; i < list.length; i++) {
-    if (list[i].provider === provider) return i;
-  }
-  return -1;
+var providerPreferenceListeners = new Set();
+
+function useTopBarProviderPreference(React) {
+  var preference = React.useState(readTopBarProviderPreference);
+  var setProvider = preference[1];
+  React.useEffect(function () {
+    providerPreferenceListeners.add(setProvider);
+    return function () { providerPreferenceListeners.delete(setProvider); };
+  }, []);
+  return [preference[0], function (provider) {
+    saveTopBarProviderPreference(provider);
+    providerPreferenceListeners.forEach(function (listener) { listener(provider); });
+  }];
 }
 
 // Long-lived credits need calendar dates, not day-and-hour ticking counters.
@@ -623,7 +760,7 @@ function resetCreditsPanel(h, provider) {
   );
 }
 
-// ---- one provider's panel (name + plan + updated, then window bars) --------
+// ---- one provider's panel (name, usage, refresh footer) --------
 function copilotCreditsPanel(h, usage, warn, high) {
   var credits = usage && usage.provider === "copilot" && usage.copilot_credits;
   if (!credits || typeof credits.used !== "number" || !isFinite(credits.used) || credits.used < 0) return null;
@@ -644,46 +781,134 @@ function copilotCreditsPanel(h, usage, warn, high) {
   );
 }
 
-function providerPanel(host, p, warn, high, generatedAt, reload, isCurrent, translation) {
+function codexCreditBalanceRow(h, usage, translation) {
+  var remaining = usage.codex_credits_remaining;
+  if (usage.provider !== "codex" || !Number.isFinite(remaining)) return null;
+  return h(
+    "dl",
+    { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px",
+      margin: 0, borderTop: "1px solid var(--border)", paddingTop: "10px", fontSize: "12px", lineHeight: 1.5 } },
+    h("dt", { style: { fontWeight: 600 } }, translatedText(translation, "codexCreditsRemaining")),
+    h("dd", { style: { margin: 0, fontSize: "13px", fontWeight: 650, fontVariantNumeric: "tabular-nums" } },
+      remaining.toLocaleString()),
+  );
+}
+
+// The top bar, status bar and settings each own their own snapshot. Discard
+// pending responses in all three when the shared host login changes.
+var openCodeViews = new Set();
+var switchingOpenCode = false;
+
+function switchOpenCode(host, data, id) {
+  if (switchingOpenCode || !id || id === data.active) return;
+  switchingOpenCode = true;
+  openCodeViews.forEach(function (update) { update(true); });
+  host.api.fetch("webhooks/opencode-account", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: id, active: data.active || "" }),
+  }).then(function (response) {
+    return response.json().then(function (result) {
+      if (!response.ok || result.error) throw new Error(result.error || "Could not switch OpenCode accounts.");
+    });
+  }).then(function () { finish(""); }, function (error) { finish(error.message || "Refresh to verify the active account."); });
+
+  function finish(error) {
+    switchingOpenCode = false;
+    openCodeViews.forEach(function (update) { update(false, error); });
+  }
+}
+
+function useOpenCodeUpdates(React, setState, invalidate, reload) {
+  React.useEffect(function () {
+    function update(starting, error) {
+      invalidate();
+      setState(function (s) {
+        if (!s.data) return s;
+        var data = Object.assign({}, s.data, {
+          providers: (s.data.providers || []).filter(function (p) { return p.provider !== "opencodego"; }),
+          opencode_accounts: { pending: !error, error: error, accounts: [] },
+        });
+        return { data: data, loading: !error, error: null };
+      });
+      if (!starting) reload(error);
+    }
+    openCodeViews.add(update);
+    return function () { openCodeViews.delete(update); };
+  }, []);
+}
+
+function openCodePicker(host, data, disabled, inPanel) {
+  if (!data) return null;
+  var h = host.jsx, accounts = data.accounts || [];
+  var error = data.error || data.switchError;
+  if (data.pending) return inPanel ? null : h("div", { role: "status" }, "Refreshing account…");
+  var alert = error ? h("div", { role: "alert", style: { fontSize: "12px" } }, error) : null;
+  if (data.error || accounts.length < 2) return alert;
+
+  var select = h("select", {
+    "aria-label": "Shared OpenCode account", value: data.active || "", disabled: !!disabled,
+    className: inPanel ? undefined : "provider-settings-control",
+    style: inPanel ? {
+      appearance: "none", boxSizing: "border-box", width: "100%", minWidth: 0, minHeight: "34px",
+      color: "inherit", background: "var(--background)", border: "1px solid var(--border)",
+      borderRadius: "6px", padding: "4px 8px", paddingInlineEnd: "32px", textOverflow: "ellipsis",
+    } : undefined,
+    onChange: function (event) { switchOpenCode(host, data, event.target.value); },
+  }, !data.active ? h("option", { value: "", disabled: true }, "Choose an account") : null,
+  accounts.map(function (account, i) {
+    var duplicate = accounts.some(function (a) { return a.id !== account.id && a.label === account.label; });
+    var label = account.label || "Account";
+    return h("option", { key: account.id, value: account.id }, duplicate ? label + " (" + (i + 1) + ")" : label);
+  }));
+  var field = h("div", { style: { minWidth: 0, marginTop: inPanel ? "8px" : 0 } },
+    h("label", { style: { display: "block", fontSize: inPanel ? "12px" : "13px", fontWeight: 600 } },
+      "Shared account", h("span", {
+        className: inPanel ? undefined : "provider-settings-select",
+        style: { display: "block", position: "relative", marginTop: "6px", fontWeight: 400 },
+      }, select, inPanel ? h("span", { "aria-hidden": true, style: {
+        position: "absolute", top: "50%", insetInlineEnd: "14px", width: "8px", height: "8px",
+        boxSizing: "border-box", border: "solid var(--muted-foreground)", borderWidth: "0 1.5px 1.5px 0",
+        transform: "translateY(-75%) rotate(45deg)", pointerEvents: "none",
+      } }) : null)),
+    h("p", { style: { fontSize: "12px", opacity: 0.7, lineHeight: 1.5, margin: "6px 0 0" } },
+      inPanel ? "Changes the login for everyone on this host." : "Applies immediately. Running sessions may keep their previous account."),
+  );
+  if (!inPanel) return h("div", { style: { minWidth: 0 } }, field, alert);
+  return h("div", { style: { fontSize: "12px" } },
+    alert,
+    h("details", null, h("summary", { style: { cursor: "pointer", color: "var(--muted-foreground)", padding: "4px 0" } }, "Advanced"), field));
+}
+
+function providerPanel(host, p, warn, high, generatedAt, reload, translation, accounts, loading, feedback) {
   var h = host.jsx;
   var windows = p.windows || [];
+  var creditBalance = codexCreditBalanceRow(h, p, translation);
 
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "13px" } },
-    // header: name (+ this-session marker) with plan on the right, then meta row
+    // header: provider name and plan
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "2px" } },
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px" } },
-        h(
-          "span",
-          { style: { display: "inline-flex", alignItems: "baseline", gap: "7px", minWidth: 0 } },
-          h("span", { style: { fontWeight: 700, fontSize: "14px" } }, providerLabel(p.provider)),
-          isCurrent ? h("span", { style: { fontSize: "10px", color: COLOR.accent, opacity: 0.85 } }, "this session") : null,
-        ),
+        h("span", { style: { fontWeight: 700, fontSize: "14px" } }, providerLabel(p.provider)),
         p.plan ? h("span", { style: { fontSize: "11.5px", opacity: 0.55, textAlign: "right", whiteSpace: "nowrap" } }, p.plan) : null,
       ),
       cursorTeamLabel(h, p),
-      h(
-        "div",
-        { style: { fontSize: "10.5px", opacity: 0.5, display: "flex", gap: "6px", alignItems: "center" } },
-        h("span", null, "Updated " + relTime(p.fetched_at || generatedAt)),
-        h("span", { style: { opacity: 0.5 } }, "·"),
-        h("button", { type: "button", onClick: reload, style: { border: "none", background: "transparent", padding: 0, cursor: "pointer", color: "inherit", opacity: 0.9, fontSize: "10.5px" } }, "Refresh"),
-      ),
     ),
-    windows.length || p.provider === "cursor"
+    windows.length || p.antigravity_quota_groups || p.provider === "cursor"
       ? h(
           "div",
           { style: { display: "flex", flexDirection: "column", gap: "13px" } },
-          providerWindows(h, p, warn, high),
+          providerWindows(h, p, warn, high, translation),
         )
-      : p.detail || p.copilot_credits
+      : p.detail || p.copilot_credits || creditBalance
         ? null
         : h("div", { style: { fontSize: "12px", opacity: 0.55 } }, "No rate-limit windows reported."),
+    creditBalance,
     resetCreditsPanel(h, p),
     copilotCreditsPanel(h, p, warn, high),
     cursorExtrasPanel(h, p, translation),
@@ -696,22 +921,36 @@ function providerPanel(host, p, warn, high, generatedAt, reload, isCurrent, tran
           p.detail_extra ? h("div", { style: { fontSize: "10.5px", opacity: 0.45, fontVariantNumeric: "tabular-nums" } }, p.detail_extra) : null,
         )
       : null,
+    p.provider === "opencodego" ? openCodePicker(host, accounts, loading, true) : null,
+    h(
+      "footer",
+      { style: { display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", fontSize: "11px" } },
+      h("span", { role: "status", "aria-live": "polite", style: { color: "var(--muted-foreground)" } }, loading ? "Refreshing usage…" : feedback || "Updated " + relTime(p.fetched_at || generatedAt)),
+      h("button", {
+        type: "button", onClick: reload, disabled: loading, "aria-busy": !!loading, className: "provider-usage-refresh",
+        style: { display: "inline-flex", alignItems: "center", gap: "5px", borderRadius: "6px",
+          background: "var(--muted)", border: "none", cursor: "pointer", color: "inherit", fontSize: "11px", fontWeight: 500 },
+      }, loading && host.ui.Spinner ? h(host.ui.Spinner, { style: { width: "12px", height: "12px" } }) : refreshGlyph(h), loading ? "Refreshing…" : "Refresh"),
+    ),
   );
 }
 
-// ---- provider tab strip (text pills) --------------------------------------
+// ---- provider tab strip --------------------------------------
 function updateTabOverflow(node) {
   if (!node) return;
   node.setAttribute("data-overflow-start", String(node.scrollLeft > 1));
   node.setAttribute("data-overflow-end", String(node.scrollWidth - node.clientWidth - node.scrollLeft > 1));
 }
 
-function tabStrip(host, providers, active, current, onSelect) {
+function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, translation) {
   var h = host.jsx;
+  var active = providers.findIndex(function (provider) { return provider.provider === selectedProvider; });
   return h(
     "div",
     {
       className: "provider-usage-tabs", role: "group", "aria-label": "Usage providers",
+      "data-wrap": providers.length <= 4,
+      "data-count": providers.length,
       ref: function (node) {
         if (!node) return;
         // Reveal a newly selected provider without resetting a user's scroll
@@ -733,20 +972,27 @@ function tabStrip(host, providers, active, current, onSelect) {
     },
     providers.map(function (p, i) {
       var isActive = i === active;
-      var isCurrent = current && p.provider === current;
+      var label = providerLabel(p.provider);
+      var text = providerShort(p.provider);
+      if (showPercentage) {
+        var detail = statusMeterDetail(p, true, translation);
+        text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
+        label += " · " + (detail.partialDescription || (detail.window ? detail.used : "Usage unavailable"));
+      }
       return h(
         "button",
         {
           key: p.provider,
           type: "button",
-          title: providerLabel(p.provider) + (isCurrent ? " · this session" : ""),
+          title: label,
           "aria-pressed": isActive,
-          onClick: function () { onSelect(i); },
+          "aria-label": label,
+          onClick: function () { onSelect(p.provider); },
           style: {
             display: "inline-flex",
             alignItems: "center",
             gap: "5px",
-            padding: "3px 8px",
+            padding: "3px 6px",
             border: "none",
             borderRadius: "7px",
             cursor: "pointer",
@@ -759,33 +1005,13 @@ function tabStrip(host, providers, active, current, onSelect) {
           },
         },
         providerIcon(h, p.provider, 13),
-        h("span", { style: { opacity: isActive ? 1 : 0.62 } }, providerShort(p.provider)),
+        text ? h("span", { style: { opacity: isActive ? 1 : 0.62 } }, text) : null,
       );
     }),
   );
 }
 
-// reorderProviders puts the current session's provider first.
-function reorderProviders(providers, current) {
-  var list = (providers || []).slice();
-  if (!current) return list;
-  var idx = -1;
-  for (var i = 0; i < list.length; i++) {
-    if (list[i].provider === current) {
-      idx = i;
-      break;
-    }
-  }
-  if (idx > 0) {
-    var found = list.splice(idx, 1)[0];
-    list.unshift(found);
-  }
-  return list;
-}
-
 // ---- the panel body (tabs + selected provider) ----------------------------
-// topBarSelection switches from the status popover's transient numeric index
-// to the top bar's persistent provider-id preference.
 // codexbarProblem condenses a failed codexbar install into one explanatory line
 // for the hover panel: the backend's hint when it produced one (it names the
 // fix), else the raw error. "" when codexbar is fine.
@@ -794,7 +1020,7 @@ function codexbarProblem(st) {
   return st.hint || st.error || "";
 }
 
-function panelBody(host, state, index, setIndex, reload, topBarSelection, translation) {
+function panelBody(host, state, savedProvider, selectProvider, reload, translation) {
   var h = host.jsx;
   var ui = host.ui;
   var wrap = function (body) {
@@ -804,11 +1030,14 @@ function panelBody(host, state, index, setIndex, reload, topBarSelection, transl
   if (state.loading && !state.data) {
     return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7, display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 0" } }, ui.Spinner ? h(ui.Spinner, { style: { width: "13px", height: "13px" } }) : null, "Loading usage…"));
   }
-  if (state.error) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.8 } }, "Couldn't load usage: " + state.error));
+  if (state.error && !state.data) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.8 } }, "Couldn't load usage: " + state.error));
   var d = state.data;
   if (!d) return wrap(h("div", { style: { fontSize: "12px", opacity: 0.7 } }, "Hover to load provider usage"));
 
-  var providers = topBarSelection ? (d.providers || []) : reorderProviders(d.providers, d.current_provider);
+  var providers = d.providers || [];
+  if (d.opencode_accounts && !providerByName(providers, "opencodego")) {
+    providers = providers.concat([{ provider: "opencodego", detail: d.opencode_accounts.pending ? "Checking quota…" : "Quota unavailable. Refresh to retry." }]);
+  }
   if (!providers.length) {
     var broken = d.codexbar && d.codexbar.installed === false;
     var msg = broken
@@ -832,21 +1061,14 @@ function panelBody(host, state, index, setIndex, reload, topBarSelection, transl
     );
   }
 
-  var selected = topBarSelection ? topBarSelectedProvider(providers, d.current_provider, index) : null;
-  var i = topBarSelection ? providerIndex(providers, selected && selected.provider) : Math.min(index, providers.length - 1);
-  var p = providers[i];
-  var select = topBarSelection
-    ? function (selectedIndex) {
-        var provider = providers[selectedIndex];
-        if (provider) setIndex(provider.provider);
-      }
-    : setIndex;
+  var p = topBarSelectedProvider(providers, savedProvider);
   return wrap(
     h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: "12px" } },
-      providers.length > 1 ? tabStrip(host, providers, i, d.current_provider, select) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, d.current_provider && p.provider === d.current_provider, translation),
+      state.error ? h("div", { role: "alert", style: { fontSize: "11px", color: COLOR.high } }, "Showing earlier usage: " + state.error) : null,
+      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
+      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
     ),
   );
 }
@@ -866,6 +1088,65 @@ function usagePopoverPosition(rect, viewportWidth, viewportHeight, placement) {
   return { top: rect.bottom, left: left };
 }
 
+function useUsageSnapshot(host, retryOnStartup) {
+  var React = host.React;
+  var result = React.useState({ loading: false, data: null, error: null });
+  var state = result[0];
+  var setState = result[1];
+  var generation = React.useRef(0);
+  var fetching = React.useRef(false);
+  useDailyUsageExpiry(React, state.data);
+
+  function load(options) {
+    options = options || {};
+    if (switchingOpenCode || (fetching.current && !options.refresh)) return;
+    var request = ++generation.current;
+    fetching.current = true;
+    if (!options.silent) {
+      setState(function (current) { return { loading: true, data: current.data, error: null }; });
+    }
+    host.api.fetch("webhooks/providers" + (options.refresh ? "?refresh=1" : ""))
+      .then(function (response) {
+        if (response.ok === false) throw new Error("Request failed (" + response.status + ")");
+        return response.json();
+      })
+      .then(function (data) {
+        if (generation.current !== request) return;
+        fetching.current = false;
+        if (options.switchError && data.opencode_accounts) data.opencode_accounts.switchError = options.switchError;
+        setState({ loading: false, data: data, error: null, refreshed: !!options.refresh });
+      })
+      .catch(function (error) {
+        if (generation.current !== request) return;
+        fetching.current = false;
+        if (!options.silent) setState(function (current) {
+          var data = current.data;
+          if (data && data.opencode_accounts && data.opencode_accounts.pending) {
+            data = Object.assign({}, data, {
+              opencode_accounts: Object.assign({}, data.opencode_accounts, { pending: false }),
+            });
+          }
+          return { loading: false, data: data, error: String(error && error.message || error) };
+        });
+      });
+  }
+
+  React.useEffect(function () {
+    load();
+    return function () { generation.current++; fetching.current = false; };
+  }, []);
+  useOpenCodeUpdates(React, setState, function () { generation.current++; fetching.current = false; }, function (error) {
+    load({ refresh: !!error, switchError: error });
+  });
+  var delay = retryOnStartup ? statusRefreshDelay(state.data) : AUTO_REFRESH_MS;
+  React.useEffect(function () {
+    var timer = setInterval(function () { load({ silent: true }); }, delay);
+    return function () { clearInterval(timer); };
+  }, [delay]);
+
+  return [state, load];
+}
+
 function makeTopBarStatus(host) {
   var React = host.React;
   var h = host.jsx;
@@ -875,73 +1156,21 @@ function makeTopBarStatus(host) {
     var ctx = (props && props.slotProps) || {};
     var mobileMenu = ctx.presentation === "mobile";
     var translation = usePluginTranslation(host);
-    var stateHook = React.useState({ loading: false, data: null, error: null });
-    var state = stateHook[0];
-    var setState = stateHook[1];
-    useDailyUsageExpiry(React, state.data);
-    var selectedProviderHook = React.useState(function () { return readTopBarProviderPreference(); });
-    var selectedProvider = selectedProviderHook[0];
-    var setSelectedProvider = selectedProviderHook[1];
+    var snapshot = useUsageSnapshot(host, false);
+    var state = snapshot[0];
+    var load = snapshot[1];
+    var preference = useTopBarProviderPreference(React);
+    var selectedProvider = preference[0];
+    var selectProvider = preference[1];
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
     var posHook = React.useState({ top: 0, left: 0 });
     var pos = posHook[0];
     var setPos = posHook[1];
-    var loadedForRef = React.useRef(null);
     var wrapRef = React.useRef(null);
     var closeTimer = React.useRef(null);
-    var generation = React.useRef(0);
-
-    // fetchOverview reads the overview webhook. backendRefresh forces the server
-    // to re-run codexbar (expensive); silent skips the loading flash and keeps
-    // the current data/index so a periodic re-read doesn't flicker the panel.
-    function fetchOverview(opts) {
-      opts = opts || {};
-      var active = ctx.activeSessionId || "";
-      var requestGeneration = generation.current;
-      loadedForRef.current = active;
-      if (!opts.silent) {
-        setState(function (s) { return { loading: true, data: opts.backendRefresh ? s.data : null, error: null }; });
-      }
-      var qs =
-        "webhooks/overview?task_id=" +
-        encodeURIComponent(ctx.taskId || "") +
-        "&active=" +
-        encodeURIComponent(active) +
-        (opts.backendRefresh ? "&refresh=1" : "");
-      host.api
-        .fetch(qs)
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          if (generation.current !== requestGeneration) return;
-          setState({ loading: false, data: data, error: null });
-        })
-        .catch(function (err) {
-          if (generation.current !== requestGeneration) return;
-          if (opts.silent) return; // keep the last good render on a transient poll failure
-          setState({ loading: false, data: null, error: String(err && err.message ? err.message : err) });
-        });
-    }
-
-    function load(force) {
-      var active = ctx.activeSessionId || "";
-      if (!force && loadedForRef.current === active && state.data) return;
-      fetchOverview({ backendRefresh: force });
-    }
-
-    React.useEffect(function () {
-      loadedForRef.current = null;
-      load(false);
-      return function () { generation.current++; cancelClose(); };
-    }, [ctx.activeSessionId, ctx.taskId]);
-
-    // Keep the pill / open panel in step with the backend poller by silently
-    // re-reading the warm snapshot on an interval.
-    React.useEffect(function () {
-      var id = setInterval(function () { fetchOverview({ silent: true }); }, AUTO_REFRESH_MS);
-      return function () { clearInterval(id); };
-    }, [ctx.activeSessionId, ctx.taskId]);
+    React.useEffect(function () { return cancelClose; }, []);
 
     function reposition() {
       var el = wrapRef.current;
@@ -953,26 +1182,21 @@ function makeTopBarStatus(host) {
       setPos(usagePopoverPosition(r, window.innerWidth, window.innerHeight, "below"));
     }
     function cancelClose() { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } }
-    function openNow() { cancelClose(); reposition(); setOpen(true); load(false); }
+    function openNow() { cancelClose(); reposition(); setOpen(true); if (!state.data) load(); }
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
 
-    function selectProvider(provider) {
-      setSelectedProvider(provider);
-      saveTopBarProviderPreference(provider);
-    }
-
-    // The top-bar pill mirrors the user's selected provider. The configured
-    // pill list continues to drive the separate optional global status bar.
     var d = state.data;
-    var selected = topBarSelectedProvider(d && d.providers, d && d.current_provider, selectedProvider);
-    var pill = pillContent(host, d, selected && selected.provider);
+    var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
+    var detail = statusMeterDetail(selected, true, translation);
+    var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
+    var actionText = detail.compactText;
     var actionIcon = selected
       ? providerIcon(h, selected.provider, 14)
       : gaugeIcon(h, 14);
-    var actionText = selected
-      ? (usageDisplayWindows(selected).length ? fmtPct(peakPct(selected)) : "—")
-      : undefined;
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
+    var actionDescription = detail.partialDescription || actionText;
+    if (actionDescription) actionLabel += " · " + actionDescription;
+    if (warning) actionLabel += " · " + warning.text;
     var trigger;
 
     if (typeof ui.Action === "function") {
@@ -981,28 +1205,31 @@ function makeTopBarStatus(host) {
         label: actionLabel,
         icon: actionIcon,
         text: actionText,
+        tone: warning ? warning.tone : undefined,
         tooltip: "",
         "aria-expanded": open,
         onFocus: mobileMenu ? undefined : openNow,
         onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
       });
     } else {
+      var textStyle = warning && { color: warning.tone === "danger" ? COLOR.high : COLOR.warn };
       trigger = h(
         ui.Button,
         {
           id: "provider-usage-topbar",
           "data-provider-usage-legacy": "true",
-          "data-provider-usage-mode": pill ? "pill" : "icon",
+          "data-provider-usage-mode": actionText ? "pill" : "icon",
           type: "button",
           variant: "outline",
           size: "sm",
-          className: (pill ? "h-6 gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
+          className: (actionText ? "h-6 min-w-0 max-w-full gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
           "aria-label": actionLabel,
           "aria-expanded": open,
           onFocus: mobileMenu ? undefined : openNow,
           onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
         },
-        pill || gaugeIcon(h, 14),
+        actionIcon,
+        actionText ? h("span", { className: "truncate", style: textStyle }, actionText) : null,
       );
     }
 
@@ -1029,7 +1256,7 @@ function makeTopBarStatus(host) {
             h(
               ui.Card,
               { style: { padding: "13px 14px", maxHeight: Math.max(120, window.innerHeight - pos.top - 24) + "px", overflowY: "auto", boxShadow: "0 10px 28px rgba(15,20,40,0.20)" } },
-              panelBody(host, state, selectedProvider, selectProvider, function () { load(true); }, true, translation),
+              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation),
             ),
           )
         : null,
@@ -1045,53 +1272,28 @@ function providerByName(providers, name) {
 
 // statusMeterProviders follows the existing pill configuration so the optional
 // status-surface contribution never introduces a second provider picker.
-function statusMeterProviders(data) {
-  var ids = (data && data.pill_providers) || [];
+function statusMeterProviders(data, savedProvider) {
+  var ids = (data && data.status_bar_providers) || [];
   var providers = (data && data.providers) || [];
+  var selected = topBarSelectedProvider(providers, savedProvider);
+  if (!ids.length) return selected ? [selected] : [];
+  if (ids.indexOf("all") >= 0) return providers;
   var out = [];
   ids.forEach(function (id) {
-    var usage = providerByName(providers, id);
-    if (usage) out.push(usage);
+    var usage = id === "current" ? selected : providerByName(providers, id);
+    if (usage && out.indexOf(usage) < 0) out.push(usage);
   });
   return out;
 }
 
-// pillContent renders configured pill providers for callers that do not supply
-// a selectedProvider. The session top-bar passes one, so its pill always
-// mirrors the user's saved selection instead.
-function pillContent(host, d, selectedProvider) {
-  var h = host.jsx;
-  var ids = selectedProvider ? [selectedProvider] : (d && d.pill_providers) || [];
-  var segs = [];
-  ids.forEach(function (id) {
-    var pu = providerByName(d.providers, id);
-    if (!pu) return;
-    var hasQuota = usageDisplayWindows(pu).length > 0;
-    var pct = hasQuota ? fmtPct(peakPct(pu)) : "—";
-    if (segs.length) {
-      segs.push(h("span", { key: "sep" + id, style: { width: "1px", alignSelf: "stretch", background: "currentColor", opacity: 0.22, margin: "1px 0" } }));
-    }
-    segs.push(
-      h(
-        "span",
-        { key: "seg" + id, title: providerLabel(id) + " · " + (hasQuota ? pct + " used" : "Quota not reported"), style: { display: "inline-flex", alignItems: "center", gap: "4px" } },
-        providerIcon(h, id, 14),
-        h("span", { style: { fontVariantNumeric: "tabular-nums", fontWeight: 600 } }, pct),
-      ),
-    );
-  });
-  if (!segs.length) return null;
-  return h("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } }, segs);
-}
-
 // ---- optional global app-status-bar contribution --------------------------
 // The host renders one of two presentations: a 24px desktop/tablet bar or a
-// phone drawer. This component deliberately owns no task/executor state; the
-// active IDs only let the backend place the current provider first when the
-// shared provider configuration includes `current`.
+// phone drawer. The preferred provider comes from the same saved selection
+// as the popover.
 function statusMeterTitle(usage, detail) {
   var bits = [providerLabel(usage.provider)];
   if (usage.detail) bits.push(usage.detail);
+  if (detail.partialDescription) bits.push(detail.partialDescription);
   if (detail.window) {
     bits.push(detail.label + " · " + detail.used);
     bits.push(detail.remaining);
@@ -1121,11 +1323,14 @@ function statusMeterTrack(h, detail, warn, high) {
   );
 }
 
-function statusMeterBarItem(host, usage, warn, high, density, mode) {
+function statusMeterBarItem(host, usage, warn, high, density, mode, translation) {
   var h = host.jsx;
-  var detail = statusMeterDetail(usage);
+  var isAntigravity = usage.provider === "antigravity";
+  var detail = statusMeterDetail(usage, isAntigravity, translation);
   var full = density !== "compact";
   var parts = statusBarParts(mode);
+  var partial = Boolean(detail.partialDescription);
+  var iconOnly = isAntigravity && !detail.compactText;
   var meterWidth = full ? "170px" : "96px";
   var percentageMaxWidth = full ? "126px" : "54px";
   var title = statusMeterTitle(usage, detail);
@@ -1147,15 +1352,15 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
       },
     },
     providerIcon(h, usage.provider, 13, providerLabel(usage.provider)),
-    full
+    full && !iconOnly
       ? h(
           "span",
           { className: "min-w-0 truncate text-[11px] font-medium text-foreground/90" },
           providerShort(usage.provider),
         )
       : null,
-    parts.meter && detail.window ? statusMeterTrack(h, detail, warn, high) : null,
-    parts.percentage
+    parts.meter && detail.window && !partial ? statusMeterTrack(h, detail, warn, high) : null,
+    !iconOnly && (parts.percentage || (parts.meter && partial))
       ? h(
           "span",
           {
@@ -1169,10 +1374,10 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
               whiteSpace: "nowrap",
             },
           },
-          detail.window ? fmtPct(detail.pct) : "—",
+          detail.compactText || "—",
         )
       : null,
-    full && detail.reset
+    full && detail.reset && !partial
       ? h(
           "span",
           {
@@ -1195,9 +1400,9 @@ function statusMeterBarItem(host, usage, warn, high, density, mode) {
   );
 }
 
-function statusMeterBar(host, data, ctx, mode) {
+function statusMeterBar(host, data, ctx, mode, savedProvider, translation) {
   var h = host.jsx;
-  var providers = statusMeterProviders(data);
+  var providers = statusMeterProviders(data, savedProvider);
   if (!providers.length) return null;
   return h(
     "div",
@@ -1206,15 +1411,16 @@ function statusMeterBar(host, data, ctx, mode) {
       style: { userSelect: "none", WebkitUserSelect: "none" },
     },
     providers.map(function (usage) {
-      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode);
+      return statusMeterBarItem(host, usage, data.warn_threshold, data.high_threshold, ctx.density, mode, translation);
     }),
   );
 }
 
 function statusMeterDrawerRow(host, usage, warn, high, translation) {
   var h = host.jsx;
-  var detail = statusMeterDetail(usage);
+  var detail = statusMeterDetail(usage, false, translation);
   var title = statusMeterTitle(usage, detail);
+  var quotaGroups = usage.antigravity_quota_groups;
   var credits = usage.provider === "copilot" && usage.copilot_credits;
   var hasCreditUsage = credits && typeof credits.used === "number" && isFinite(credits.used) && credits.used >= 0;
   var usageText = detail.window ? detail.used + " · " + detail.remaining
@@ -1236,17 +1442,17 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
         "div",
         { className: "flex min-w-0 items-baseline justify-between gap-3" },
         h("span", { className: "min-w-0 truncate text-sm font-medium text-foreground" }, providerLabel(usage.provider)),
-        detail.window
-          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, fmtPct(detail.pct))
+        detail.window && !quotaGroups
+          ? h("span", { className: "shrink-0 text-xs font-medium tabular-nums text-foreground" }, detail.compactText)
           : null,
       ),
       cursorTeamLabel(h, usage),
-      h(
+      quotaGroups ? null : h(
         "div",
         { className: "min-w-0 truncate text-xs text-muted-foreground" },
         usageText + (detail.reset ? " · " + detail.reset : ""),
       ),
-      usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high))
+      quotaGroups || usage.provider === "cursor" ? h("div", { style: { display: "flex", flexDirection: "column", gap: "13px", marginTop: "8px" } }, providerWindows(h, usage, warn, high, translation))
         : detail.window && !detail.window.display_allowance ? statusMeterTrack(h, detail, warn, high) : null,
       usage.provider === "codex" && detail.window && paceText(detail.window.pace)
         ? h("div", { style: { fontSize: "11px", color: "var(--muted-foreground)", fontVariantNumeric: "tabular-nums" } }, paceText(detail.window.pace)) : null,
@@ -1257,9 +1463,9 @@ function statusMeterDrawerRow(host, usage, warn, high, translation) {
   );
 }
 
-function statusMeterDrawer(host, data, translation) {
+function statusMeterDrawer(host, data, savedProvider, translation) {
   var h = host.jsx;
-  var providers = statusMeterProviders(data);
+  var providers = statusMeterProviders(data, savedProvider);
   if (!providers.length) return null;
   return h(
     "section",
@@ -1279,13 +1485,12 @@ function makeAppStatusBarUsage(host) {
   return function AppStatusBarUsage(props) {
     var ctx = (props && props.slotProps) || {};
     var translation = usePluginTranslation(host);
-    var stateHook = React.useState({ loading: true, data: null, error: null });
-    var state = stateHook[0];
-    var setState = stateHook[1];
-    useDailyUsageExpiry(React, state.data);
-    var indexHook = React.useState(0);
-    var index = indexHook[0];
-    var setIndex = indexHook[1];
+    var snapshot = useUsageSnapshot(host, true);
+    var state = snapshot[0];
+    var load = snapshot[1];
+    var preference = useTopBarProviderPreference(React);
+    var selectedProvider = preference[0];
+    var selectProvider = preference[1];
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
@@ -1294,63 +1499,10 @@ function makeAppStatusBarUsage(host) {
     var setPos = posHook[1];
     var triggerRef = React.useRef(null);
     var closeTimer = React.useRef(null);
-    var contextVersion = React.useRef(0);
-
-    function fetchOverview(opts) {
-      opts = opts || {};
-      var version = contextVersion.current;
-      var active = ctx.activeSessionId || "";
-      var taskID = ctx.activeTaskId || "";
-      if (!opts.silent) {
-        setState(function (current) {
-          return { loading: true, data: opts.backendRefresh ? current.data : null, error: null };
-        });
-      }
-      host.api
-        .fetch(
-          "webhooks/overview?task_id=" +
-            encodeURIComponent(taskID) +
-            "&active=" +
-            encodeURIComponent(active) +
-            (opts.backendRefresh ? "&refresh=1" : ""),
-        )
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
-          if (version !== contextVersion.current) return;
-          setState({ loading: false, data: data, error: null });
-          if (!opts.silent) setIndex(0);
-        })
-        .catch(function (error) {
-          if (opts.silent || version !== contextVersion.current) return;
-          setState({ loading: false, data: null, error: String(error && error.message ? error.message : error) });
-        });
-    }
-
-    React.useEffect(function () {
-      contextVersion.current += 1;
-      fetchOverview();
-      return function () { contextVersion.current += 1; };
-    }, [ctx.activeSessionId, ctx.activeTaskId]);
 
     var data = state.data;
     var mode = statusBarMode(data && data.status_bar_mode);
-
-    // A missing first response retries quickly through plugin startup. Once a
-    // snapshot exists, even off mode rechecks the cheap cache once a minute so
-    // a saved presentation change appears without a page reload.
-    var refreshDelay = statusRefreshDelay(data);
-    React.useEffect(function () {
-      var id = setInterval(function () {
-        fetchOverview({ silent: true });
-      }, refreshDelay);
-      return function () { clearInterval(id); };
-    }, [refreshDelay, ctx.activeSessionId, ctx.activeTaskId]);
-
-    React.useEffect(function () {
-      return function () {
-        if (closeTimer.current) clearTimeout(closeTimer.current);
-      };
-    }, []);
+    React.useEffect(function () { return cancelClose; }, []);
 
     function cancelClose() {
       if (!closeTimer.current) return;
@@ -1376,9 +1528,9 @@ function makeAppStatusBarUsage(host) {
     }
 
     if (mode === "off" || !data) return null;
-    if (ctx.presentation === "mobile-drawer") return statusMeterDrawer(host, data, translation);
+    if (ctx.presentation === "mobile-drawer") return statusMeterDrawer(host, data, selectedProvider, translation);
 
-    var bar = statusMeterBar(host, data, ctx, mode);
+    var bar = statusMeterBar(host, data, ctx, mode, selectedProvider, translation);
     if (!bar) return null;
     return h(
       "div",
@@ -1430,7 +1582,7 @@ function makeAppStatusBarUsage(host) {
             h(
               ui.Card,
               { style: { padding: "13px 14px", maxHeight: Math.max(120, window.innerHeight - pos.bottom - 24) + "px", overflowY: "auto", boxShadow: "0 10px 28px rgba(15,20,40,0.20)" } },
-              panelBody(host, state, index, setIndex, function () { fetchOverview({ backendRefresh: true }); }, false, translation),
+              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation),
             ),
           )
         : null,
@@ -1755,17 +1907,19 @@ function makeCursorTeamSettings(host) {
       h("label", { htmlFor: "provider-usage-cursor-team", style: { fontSize: "13px", fontWeight: 600 } }, "Team"),
       h("p", { style: { fontSize: "12px", opacity: 0.65, margin: "6px 0 12px" } }, "Choose which team's usage to show. Account usage (automatic) keeps account-wide usage when optional details fail. A selected team shows only that team's usage for your member account. Choose and save to change scope."),
       h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" } },
-        h("select", {
-          id: "provider-usage-cursor-team", "aria-label": "Cursor team", value: choice, disabled: disabled || !state.data,
-          onChange: function (event) {
-            setChoice(event.target.value);
-            setState(function (s) { return Object.assign({}, s, { error: null, message: null }); });
+        h("div", { className: "provider-settings-select", style: { flex: "1 1 200px", minWidth: 0, maxWidth: "100%" } },
+          h("select", {
+            id: "provider-usage-cursor-team", "aria-label": "Cursor team", value: choice, disabled: disabled || !state.data,
+            className: "provider-settings-control",
+            onChange: function (event) {
+              setChoice(event.target.value);
+              setState(function (s) { return Object.assign({}, s, { error: null, message: null }); });
+            },
           },
-          style: { flex: "1 1 200px", minWidth: 0, maxWidth: "100%", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--background)", color: "inherit", fontSize: "13px" },
-        },
-          h("option", { value: "" }, state.loading && !state.data ? "Loading teams…" : "Account usage (automatic)"),
-          missing ? h("option", { value: saved, disabled: true }, (state.data.error ? "Saved team (" : "Unavailable team (") + saved + ")") : null,
-          teams.map(function (team) { return h("option", { key: team.id, value: team.id }, team.name + (names[team.name] > 1 ? " (" + team.id + ")" : "")); }),
+            h("option", { value: "" }, state.loading && !state.data ? "Loading teams…" : "Account usage (automatic)"),
+            missing ? h("option", { value: saved, disabled: true }, (state.data.error ? "Saved team (" : "Unavailable team (") + saved + ")") : null,
+            teams.map(function (team) { return h("option", { key: team.id, value: team.id }, team.name + (names[team.name] > 1 ? " (" + team.id + ")" : "")); }),
+          ),
         ),
         h(host.ui.Button, { type: "button", style: { minHeight: "44px" }, disabled: disabled || !state.data || choice === saved, onClick: function () { save(); } }, state.saving ? "Saving…" : "Save team"),
         h(host.ui.Button, { type: "button", style: { minHeight: "44px" }, variant: "outline", disabled: disabled, onClick: load }, "Reload teams"),
@@ -1788,8 +1942,10 @@ var SETTINGS_FIELDS = {
   augment_email: { label: "Account email", type: "email", hint: "Your Augment organization email." },
   augment_monthly_budget: { label: "Monthly budget", type: "number", min: 0, hint: "Leave empty to use the budget reported by Augment." },
   augment_resource: { label: "Plan unit", default: "credits", options: [["credits", "Credits"], ["usd", "USD"]] },
+  opencodego_login: { label: "Login source", default: "auto", options: [["auto", "Automatic"], ["v2_oauth", "OpenCode v2 OAuth"], ["auth_json", "OpenCode Go (auth.json)"]], hint: "With v2 OAuth, all authenticated Kandev users can view and switch saved accounts. Enable only on trusted hosts." },
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
+  display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -1797,6 +1953,7 @@ var SETTINGS_FIELDS = {
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
 };
 var PROVIDER_SETTING_FIELDS = {
+  opencodego: ["opencodego_login"],
   copilot: ["copilot_monthly_credits"],
   cursor: ["cursor_cookie_header", "cursor_desktop_keychain", "cursor_agent_keychain"],
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
@@ -1886,22 +2043,21 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   var h = host.jsx, id = "provider-setting-" + key;
   var selected = settingsList(value).filter(function (item, i, list) { return list.indexOf(item) === i; });
   if (!selected.length) selected = ["current"];
-  var options = [["current", "Current session"], ["all", "All providers"]];
+  var options = [["current", "Selected provider"], ["all", "All providers"]];
   providers.map(function (provider) { return provider.provider; }).concat(selected).forEach(function (provider) {
     if (!options.some(function (option) { return option[0] === provider; })) options.push([provider, providerLabel(provider)]);
   });
   var all = selected.indexOf("all") >= 0;
   var summary = all ? "All providers" : selected.map(function (provider) {
-    return provider === "current" ? "Current session" : providerLabel(provider);
+    return provider === "current" ? "Selected provider" : providerLabel(provider);
   }).join(", ");
   return h("div", { key: key, style: { minWidth: 0 } },
     h("div", { id: id + "-label", style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, "Status bar providers"),
-    h("details", { id: id, style: { border: "1px solid var(--border)", borderRadius: "6px", background: "var(--background)", fontSize: "13px" } },
-      h("summary", { "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
+    h("details", { id: id },
+      h("summary", { className: "provider-settings-control provider-settings-picker-summary", "aria-labelledby": id + "-label " + id + "-summary", "aria-disabled": disabled,
         onClick: function (event) { if (disabled) event.preventDefault(); },
-        style: { padding: "12px 10px", minHeight: "44px", cursor: disabled ? "default" : "pointer", overflowWrap: "anywhere" },
-      }, h("span", { id: id + "-summary" }, summary)),
-      h("fieldset", { disabled: disabled, "aria-labelledby": id + "-label", style: { border: 0, margin: 0, padding: "0 10px 10px", display: "flex", flexDirection: "column", gap: "6px" } },
+      }, h("span", { id: id + "-summary", title: summary }, summary)),
+      h("fieldset", { className: "provider-settings-picker-options", disabled: disabled, "aria-labelledby": id + "-label" },
         options.map(function (option) {
           return h("label", { key: option[0], style: { display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", overflowWrap: "anywhere" } },
             h("input", { type: "checkbox", value: option[0], checked: all ? option[0] === "all" : selected.indexOf(option[0]) >= 0,
@@ -1911,8 +2067,9 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
                 change(key, next.join(","));
               },
             }), option[1]);
-        })),
-      h("p", { style: { margin: "0 10px 10px", fontSize: "12px", color: "var(--muted-foreground)" } }, "Choose several providers or All providers. With none selected, the current session is used.")),
+        }),
+        h("p", { style: { margin: "4px 0 0", fontSize: "12px", color: "var(--muted-foreground)" } }, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.")),
+    ),
   );
 }
 
@@ -1922,12 +2079,13 @@ function configurationField(host, key, value, change, disabled, providers) {
   var props = {
     id: id, value: spec.secret && value === SETTINGS_SECRET_MASK ? "" : value, disabled: disabled,
     onChange: function (event) { change(key, event.target.value); },
-    style: { width: "100%", minWidth: 0, padding: "8px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--background)", color: "inherit", font: "inherit", fontSize: "13px" },
+    className: "provider-settings-control",
   };
   var options = spec.options ? spec.options.slice() : null;
   if (options && !options.some(function (option) { return option[0] === value; })) options.push([value, value.split(",").map(providerLabel).join(", ")]);
   var input = options
-    ? h("select", props, options.map(function (option) { return h("option", { key: option[0], value: option[0] }, option[1]); }))
+    ? h("div", { className: "provider-settings-select" },
+      h("select", props, options.map(function (option) { return h("option", { key: option[0], value: option[0] }, option[1]); })))
     : h("input", Object.assign({}, props, { type: spec.secret ? "password" : spec.type || "text", min: spec.min, max: spec.max, step: "any", autoComplete: "off", placeholder: spec.secret && value === SETTINGS_SECRET_MASK ? "Saved securely" : undefined }));
   return h("div", { key: key, style: { minWidth: 0 } },
     h("label", { htmlFor: id, style: { display: "block", fontWeight: 600, fontSize: "13px", marginBottom: "6px" } }, spec.label),
@@ -1968,6 +2126,9 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
   }
   if (pending) return { label: "Checking usage", tone: "neutral", summary: settingsFoundVia(provider.via), hint: "Reading usage in the background. You can configure this provider while it loads." };
   if (failure) {
+    if (id === "devin" && failure.code === "devin_authorization") {
+      return { label: "Needs setup", tone: "warning", summary: "Configure Devin authentication in CodexBar", hint: failure.setup && failure.setup.hint || "Set up Devin authentication in the CodexBar installation used by Kandev, then refresh usage." };
+    }
     if (id === "copilot" && failure.code === "copilot_authorization") {
       return { label: "Needs setup", tone: "warning", summary: "Authorize Copilot in CodexBar", hint: failure.setup && failure.setup.hint || "Copilot CLI sign-in and CodexBar authorization are separate. Update CodexBar, then refresh usage for setup instructions." };
     }
@@ -2009,8 +2170,8 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
   return h("div", { className: "provider-settings-details" },
     usage ? h("div", { className: "provider-settings-usage" },
       usage.detail ? h("p", { className: "provider-settings-consumption" }, usage.detail) : null,
-      (usage.windows || []).length ? h("div", { className: "provider-settings-quotas", "aria-label": providerLabel(provider.provider) + " usage" },
-        providerWindows(h, usage, report && report.warn_threshold, report && report.high_threshold)) : null,
+      (usage.windows || []).length || usage.antigravity_quota_groups ? h("div", { className: "provider-settings-quotas", "aria-label": providerLabel(provider.provider) + " usage" },
+        providerWindows(h, usage, report && report.warn_threshold, report && report.high_threshold, translation)) : null,
       cursorExtrasPanel(h, usage, translation),
       copilotCreditsPanel(h, usage, report && report.warn_threshold, report && report.high_threshold),
       resetCreditsPanel(h, usage),
@@ -2030,7 +2191,82 @@ function settingsProviderDetails(host, provider, usage, failure, connection, pen
   );
 }
 
-var PROVIDER_SETTINGS_CSS =
+var PROVIDER_SETTINGS_CSS = `
+  #provider-usage-settings :is(.provider-settings-control, .provider-settings-picker-options) {
+    box-sizing: border-box;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--background);
+  }
+  #provider-usage-settings .provider-settings-control {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  #provider-usage-settings select.provider-settings-control {
+    appearance: none;
+  }
+  #provider-usage-settings :is(select, summary).provider-settings-control {
+    padding-inline-end: 32px;
+  }
+  #provider-usage-settings :is(.provider-settings-select, .provider-settings-picker-summary) {
+    position: relative;
+  }
+  #provider-usage-settings :is(.provider-settings-select, .provider-settings-picker-summary)::after {
+    content: "";
+    box-sizing: border-box;
+    position: absolute;
+    top: 50%;
+    inset-inline-end: 14px;
+    width: 8px;
+    height: 8px;
+    border: solid var(--muted-foreground);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-75%) rotate(45deg);
+    pointer-events: none;
+  }
+  #provider-usage-settings .provider-settings-picker-summary {
+    display: flex;
+    align-items: center;
+    list-style: none;
+    cursor: pointer;
+  }
+  #provider-usage-settings .provider-settings-picker-summary[aria-disabled="true"] {
+    cursor: default;
+  }
+  #provider-usage-settings .provider-settings-picker-summary > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #provider-usage-settings details[open] > .provider-settings-picker-summary {
+    border-radius: 6px 6px 0 0;
+  }
+  #provider-usage-settings details[open] > .provider-settings-picker-summary::after {
+    transform: translateY(-25%) rotate(225deg);
+  }
+  #provider-usage-settings .provider-settings-picker-options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0 10px 10px;
+    border-top: 0;
+    border-radius: 0 0 6px 6px;
+    font-size: 13px;
+  }
+  @media (any-pointer: coarse) {
+    #provider-usage-settings .provider-settings-control {
+      font-size: 16px;
+    }
+  }
+` +
   '#provider-usage-settings .provider-settings-summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;padding:16px 18px;min-height:72px}' +
   '#provider-usage-settings .provider-settings-chevron{flex:none;color:var(--muted-foreground)}' +
   '#provider-usage-settings .provider-settings-icon{display:flex;align-items:center;justify-content:center;flex:none;width:38px;height:38px;border-radius:10px;background:var(--muted)}' +
@@ -2056,8 +2292,10 @@ var PROVIDER_SETTINGS_CSS =
   '#provider-usage-settings .provider-settings-diagnostics summary{cursor:pointer;min-height:28px}' +
   '#provider-usage-settings .provider-settings-diagnostics p{margin:6px 0 0}' +
   '#provider-usage-settings .provider-settings-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}' +
-  '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
-  '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}#provider-usage-settings .provider-settings-toolbar{align-items:flex-start}}';
+  '#provider-usage-settings .provider-settings-toolbar[data-empty=true]{flex-direction:column;align-items:flex-start}' +
+  '#provider-usage-settings .provider-settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}' +
+  '@media(max-width:767px){#provider-usage-settings .provider-settings-toolbar{flex-direction:column;align-items:flex-start}}' +
+  '@media(max-width:639px){#provider-usage-settings .provider-settings-summary{flex-wrap:wrap;gap:10px;padding:14px}#provider-usage-settings .provider-settings-preview{width:100%;margin-left:64px}#provider-usage-settings .provider-settings-body{padding:14px}#provider-usage-settings .provider-settings-title{gap:6px}}';
 
 function makeSettingsStatus(host) {
   var React = host.React;
@@ -2080,7 +2318,9 @@ function makeSettingsStatus(host) {
     var updateState = updateHook[0], setUpdateState = updateHook[1];
     var updating = React.useRef(false);
     var mounted = React.useRef(true);
-    var requestGeneration = React.useRef(0);
+    var usageGeneration = React.useRef(0);
+    var updateGeneration = React.useRef(0);
+    var pendingAccountRefresh = React.useRef(null);
     var providerRequest = React.useRef(null);
     var discoveryHook = React.useState({ loading: true, data: null, error: null });
     var discovery = discoveryHook[0], setDiscovery = discoveryHook[1];
@@ -2141,7 +2381,7 @@ function makeSettingsStatus(host) {
       saving.current = true;
       // Config saves restart the plugin. Release this page's usage request
       // first so the host does not wait for a slow provider before restarting.
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
       setState(function (s) { return Object.assign({}, s, { loading: false }); });
@@ -2172,6 +2412,7 @@ function makeSettingsStatus(host) {
         if (!mounted.current || generation !== configGeneration.current) return;
         saving.current = false;
         setSaveState({ loading: false, error: err.message || String(err), message: null });
+        if (pendingAccountRefresh.current) fetchProviders();
       });
     }
 
@@ -2180,11 +2421,18 @@ function makeSettingsStatus(host) {
     function fetchProviders(opts) {
       opts = opts || {};
       if (!mounted.current || updating.current || saving.current) return;
+      if (switchingOpenCode) return;
+      // A shared switch can finish while a save or CLI update blocks reads.
+      // Let the first read after that operation reconcile the account.
+      if (pendingAccountRefresh.current) {
+        opts = pendingAccountRefresh.current;
+        pendingAccountRefresh.current = null;
+      }
       if (providerRequest.current && !opts.restart) return;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       var controller = typeof AbortController === "function" ? new AbortController() : null;
       providerRequest.current = controller || {};
-      var generation = ++requestGeneration.current;
+      var generation = ++usageGeneration.current;
       setState(function (s) { return { loading: true, data: s.data, error: null }; });
       host.api
         .fetch("webhooks/providers" + (opts.backendRefresh ? "?refresh=1" : ""), controller ? { signal: controller.signal } : undefined)
@@ -2193,12 +2441,13 @@ function makeSettingsStatus(host) {
           return data;
         }); })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
+          if (opts.switchError && data.opencode_accounts) data.opencode_accounts.switchError = opts.switchError;
           setState({ loading: false, data: data, error: null });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== usageGeneration.current) return;
           providerRequest.current = null;
           setState(function (s) { return { loading: false, data: s.data, error: String(err && err.message ? err.message : err) }; });
         });
@@ -2207,10 +2456,10 @@ function makeSettingsStatus(host) {
     function updateCodexbar() {
       if (!mounted.current || updating.current || saving.current) return;
       updating.current = true;
-      requestGeneration.current++;
+      usageGeneration.current++;
       if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
       providerRequest.current = null;
-      var generation = requestGeneration.current;
+      var generation = ++updateGeneration.current;
       setUpdateState({ loading: true, error: null, message: null });
       host.api.fetch("webhooks/update", { method: "POST" })
         .then(function (r) {
@@ -2220,7 +2469,7 @@ function makeSettingsStatus(host) {
           });
         })
         .then(function (data) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) {
             return { loading: false, error: null, data: Object.assign({}, s.data, { codexbar: data.codexbar }) };
@@ -2229,10 +2478,11 @@ function makeSettingsStatus(host) {
           fetchProviders({ silent: true });
         })
         .catch(function (err) {
-          if (!mounted.current || generation !== requestGeneration.current) return;
+          if (!mounted.current || generation !== updateGeneration.current) return;
           updating.current = false;
           setState(function (s) { return Object.assign({}, s, { loading: false }); });
           setUpdateState({ loading: false, error: String(err && err.message ? err.message : err), message: null });
+          if (pendingAccountRefresh.current) fetchProviders();
         });
     }
 
@@ -2245,13 +2495,19 @@ function makeSettingsStatus(host) {
       loadDiscovery();
       return function () {
         mounted.current = false;
-        requestGeneration.current++;
+        usageGeneration.current++;
+        updateGeneration.current++;
         configGeneration.current++;
         discoveryGeneration.current++;
         if (providerRequest.current && providerRequest.current.abort) providerRequest.current.abort();
         providerRequest.current = null;
       };
     }, []);
+
+    useOpenCodeUpdates(React, setState, function () { usageGeneration.current++; }, function (error) {
+      pendingAccountRefresh.current = { restart: true, backendRefresh: !!error, switchError: error };
+      fetchProviders();
+    });
 
     // Reflect the backend poller's updates (Augment consumption included) while
     // the card stays open, by silently re-reading the warm snapshot.
@@ -2263,8 +2519,19 @@ function makeSettingsStatus(host) {
     var config = configState.data || {};
     var providerData = Object.assign({}, state.data || {}, discovery.data ? { detected_providers: discovery.data.detected_providers } : {});
     var providers = settingsProviders(providerData);
+    var hasProviders = providers.length > 0;
     var ready = !!(configState.data && (discovery.data || state.data));
     var busy = saveState.loading || updateState.loading, changes = changedSettings(config, draft);
+    var rescanPrimary = !hasProviders || !!discovery.error;
+    var rescan = h(ui.Button, { key: "rescan", type: "button", variant: rescanPrimary ? "default" : "outline", onClick: loadDiscovery, disabled: discovery.loading || busy },
+      discovery.loading ? "Scanning…" : translatedText(translation, "rescanProviders", "Rescan providers"));
+    var refresh = hasProviders ? h(ui.Button, { key: "refresh", type: "button", variant: rescanPrimary ? "outline" : "default", onClick: function () { load(true); }, disabled: state.loading || busy },
+      state.loading ? "Checking usage…" : "Refresh usage") : null;
+    var providerStatus = "Usage and connections on the machine running Kandev.";
+    if (discovery.loading) providerStatus = "Scanning for providers on this machine…";
+    else if (!hasProviders) providerStatus = "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.";
+    else if (ready && state.loading) providerStatus = "Checking usage in the background. Settings are ready to edit.";
+    var statusRole = !hasProviders || discovery.loading ? "status" : undefined;
     function value(key) { return key in draft ? draft[key] : settingsValue(config, key); }
     function field(key) { return configurationField(host, key, value(key), change, busy, providers); }
     var cardStyle = { padding: "16px 18px", minWidth: 0 };
@@ -2278,18 +2545,15 @@ function makeSettingsStatus(host) {
         '#provider-usage-settings details[open]>summary .provider-settings-chevron{transform:rotate(90deg)}' +
         '#provider-usage-settings summary::-webkit-details-marker{display:none}' +
         '#provider-usage-settings :is(input,select,button,summary):focus-visible{outline:2px solid var(--ring,#8085e6);outline-offset:3px}'),
-      h("div", { className: "provider-settings-toolbar" },
+      h("div", { className: "provider-settings-toolbar", "data-empty": !hasProviders },
         h("div", null,
           h("h3", { style: { fontSize: "16px", fontWeight: 600, margin: 0 } }, "Detected providers"),
-          h("p", { style: { fontSize: "12px", color: "var(--muted-foreground)", margin: "5px 0 0" } },
-            !ready ? "Finding local provider connections…" : state.loading ? "Checking usage in the background. Settings are ready to edit." : "Usage and connections on the machine running Kandev.")),
-        h("div", { className: "provider-settings-actions" },
-          h(ui.Button, { type: "button", variant: "outline", onClick: loadDiscovery, disabled: discovery.loading || busy }, discovery.loading ? "Scanning…" : "Rescan"),
-          h(ui.Button, { type: "button", onClick: function () { load(true); }, disabled: state.loading || busy }, state.loading ? "Checking usage…" : "Refresh usage"))),
+          h("p", { role: discovery.error ? "alert" : statusRole, style: { fontSize: "12px", color: discovery.error ? COLOR.high : "var(--muted-foreground)", margin: "5px 0 0", overflowWrap: "anywhere" } },
+            discovery.error || providerStatus)),
+        h("div", { className: "provider-settings-actions" }, rescanPrimary ? [rescan, refresh] : [refresh, rescan])),
       configState.error ? h("div", { role: "alert" }, configState.error, " ", h(ui.Button, { type: "button", onClick: loadConfig }, "Retry settings")) : null,
       state.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, state.error) : null,
-      discovery.error ? h("p", { role: "alert", style: { fontSize: "12px", color: COLOR.high } }, discovery.error) : null,
-      !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? "Loading configuration and scanning local providers…" : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      !ready ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, !configState.error && (configState.loading || discovery.loading) ? translatedText(translation, "loadingSettings", "Loading settings…") : "Use the settings form below until configuration is available.") : h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
         providers.map(function (provider) {
           var id = provider.provider, enabled = value("enabled:" + id);
           var usage = ((state.data && state.data.providers) || []).find(function (p) { return p.provider === id; });
@@ -2302,14 +2566,15 @@ function makeSettingsStatus(host) {
                 h("input", { type: "checkbox", checked: enabled, disabled: busy, onChange: function (event) { change("enabled:" + id, event.target.checked); } }), "Show usage"),
               settingsProviderDetails(host, provider, enabled ? usage : null, enabled ? failure : null, connection, enabled && state.loading, providerData, translation),
               id === "cursor" ? h(CursorTeamSettings, { disabled: busy, onSaved: function () { fetchProviders({ restart: true }); } }) : null,
-              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle }, (PROVIDER_SETTING_FIELDS[id] || []).map(field)) : null,
+              (PROVIDER_SETTING_FIELDS[id] || []).length ? h("div", { style: gridStyle },
+                PROVIDER_SETTING_FIELDS[id].map(field),
+                id === "opencodego" ? openCodePicker(host, providerData.opencode_accounts, busy || state.loading) : null) : null,
             ),
           ));
         }),
-        !providers.length ? h("p", { style: { fontSize: "13px", opacity: 0.65 } }, discovery.loading ? "Scanning for providers on this machine…" : "No providers detected. Install or sign in to a provider on the machine running Kandev, then rescan.") : null,
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+          h("div", { style: gridStyle }, field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command")),

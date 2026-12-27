@@ -1,5 +1,128 @@
 # Changelog
 
+## [0.25.0] - 2026-12-27
+
+### Changed
+
+- Bump CodexBar to 0.88.3 for Grok usage (#58) (5dcd942)
+
+
+## [0.24.0] - 2026-12-26
+
+### Changed
+
+- Show refresh progress in provider usage (#57) (723287c)
+
+
+## [0.23.0] - 2026-12-19
+
+### Changed
+
+- Switch OpenCode v2 OAuth accounts from Provider Usage (#53) (bfba6a7)
+
+
+## [Unreleased]
+
+### Changed
+
+- Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
+
+### Added
+
+- Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
+
+## [0.22.0] - 2026-12-17
+
+### Changed
+
+- Support OpenCode Go account switches via auth.json (#52) (b71621f)
+
+
+## [0.21.0] - 2026-12-17
+
+### Changed
+
+- feat: show remaining Codex credits in provider usage (#51) (f4cc9da)
+
+
+## [0.20.0] - 2026-12-15
+
+### Changed
+
+- Show percentages for three or more providers and move refresh to the footer (#50) (41f008f)
+
+
+## [0.19.2] - 2026-12-07
+
+### Changed
+
+- fix: retain the last Antigravity usage percentage (#49) (f3e66d0)
+
+
+## [0.19.1] - 2026-12-06
+
+### Changed
+
+- fix: mark partial Antigravity quota reports (#48) (0ade062)
+
+
+## [0.19.0] - 2026-12-06
+
+### Changed
+
+- fix(settings): prioritize rescanning empty provider usage (#47) (9d8a9de)
+
+
+## [0.18.0] - 2026-11-30
+
+### Changed
+
+- fix: unify provider usage percentages and restore tab labels (#45) (277aba5)
+
+
+## [0.17.0] - 2026-11-30
+
+### Changed
+
+- fix: restore provider usage toolbar percentages (#44) (69fd108)
+
+
+## [0.16.0] - 2026-11-30
+
+### Changed
+
+- Simplify Antigravity subscription usage (#43) (fbb5d75)
+
+
+## [0.15.1] - 2026-11-25
+
+### Changed
+
+- Fix provider usage controls and tab overflow (#42) (f84b4a3)
+
+
+## [0.15.0] - 2026-11-25
+
+### Changed
+
+- Add Devin account quotas to Provider Usage (#41) (fe990bf)
+
+
+## [0.14.0] - 2026-11-24
+
+### Changed
+
+- Add percentage labels for provider tabs (#40) (1c9a260)
+
+
+## [0.13.0] - 2026-11-20
+
+### Changed
+
+- fix: end the codexbar process tree so Windows timeouts leave no orphan conhost (#39) (37832f8)
+- chore: migrate provider usage to public plugin SDK v0.1.0 (#38) (fba546a)
+
+
 ## [0.12.0] - 2026-11-03
 
 ### Changed

@@ -32,7 +32,6 @@ function statusMeterHelpers(now) {
       " readTopBarProviderPreference: typeof readTopBarProviderPreference === 'function' ? readTopBarProviderPreference : null," +
       " saveTopBarProviderPreference: typeof saveTopBarProviderPreference === 'function' ? saveTopBarProviderPreference : null," +
       " topBarSelectedProvider: typeof topBarSelectedProvider === 'function' ? topBarSelectedProvider : null," +
-      " pillContent: typeof pillContent === 'function' ? pillContent : null," +
       " codexbarRow: typeof codexbarRow === 'function' ? codexbarRow : null," +
       " codexbarProblem: typeof codexbarProblem === 'function' ? codexbarProblem : null," +
       " translations: TRANSLATIONS" +
@@ -119,12 +118,12 @@ test("status meter keeps configured provider order and skips unavailable usage",
 
   assert.equal(typeof statusMeterProviders, "function");
   const providers = statusMeterProviders({
-    pill_providers: ["codex", "missing", "claude"],
+    status_bar_providers: ["codex", "missing", "current", "claude"],
     providers: [
       { provider: "claude", windows: [] },
       { provider: "codex", windows: [] },
     ],
-  });
+  }, "claude");
 
   assert.equal(providers.map((provider) => provider.provider).join(","), "codex,claude");
 });
@@ -220,6 +219,26 @@ test("Cursor panel fills Total, Auto and API bars with usage and shows extra spe
   assert.equal(everyElement(panel, (node) => node.type === "details").length, 0);
 });
 
+test("Devin panel displays the returned quota windows and optional resets", () => {
+  const { providerPanel } = statusMeterHelpers(cursorDetailNow);
+  const withResets = providerPanel({ jsx: element }, {
+    provider: "devin",
+    windows: [
+      { label: "daily", utilization_pct: 24, reset_at: "2026-09-11T00:00:00Z" },
+      { label: "weekly", utilization_pct: 63, reset_at: "2026-09-14T00:00:00Z" },
+    ],
+  }, 75, 90, "", () => {}, false);
+  assert.match(renderedText(withResets), /daily.*24% used.*resets in/);
+  assert.match(renderedText(withResets), /weekly.*63% used.*resets in/);
+
+  const withoutResets = providerPanel({ jsx: element }, {
+    provider: "devin",
+    windows: [{ label: "weekly", utilization_pct: 63 }],
+  }, 75, 90, "", () => {}, false);
+  assert.match(renderedText(withoutResets), /weekly.*63% used/);
+  assert.doesNotMatch(renderedText(withoutResets), /resets/);
+});
+
 test("Cursor's single-window Enterprise response shows unknown metrics without inventing zeros", () => {
   const { providerPanel } = statusMeterHelpers(cursorDetailNow);
   const usage = { provider: "cursor", plan: "Cursor Enterprise", windows: [{ label: "Total Usage", utilization_pct: 2.6216666666666666 }] };
@@ -263,17 +282,13 @@ test("Cursor selected team is visible in desktop and phone details", () => {
 });
 
 test("Cursor team spend without a reported quota does not display a false zero percent", () => {
-  const { providerPanel, pillContent, statusMeterBarItem } = statusMeterHelpers(cursorDetailNow);
+  const { providerPanel, statusMeterBarItem } = statusMeterHelpers(cursorDetailNow);
   const usage = { provider: "cursor", team_id: "30677937", windows: [], extra_usage: { used: 12.34, currency: "USD" } };
   const panel = providerPanel({ jsx: element }, usage, 75, 90, "", () => {}, false);
   assert.match(renderedText(panel), /Total UsageNot reported.*Extra Usage\$12\.34 spent/);
-  for (const component of [
-    pillContent({ jsx: element }, { providers: [usage] }, "cursor"),
-    statusMeterBarItem({ jsx: element }, usage, 75, 90, "full", "both"),
-  ]) {
-    assert.doesNotMatch(renderedText(component), /0%/);
-    assert.match(renderedText(component), /—/);
-  }
+  const component = statusMeterBarItem({ jsx: element }, usage, 75, 90, "full", "both");
+  assert.doesNotMatch(renderedText(component), /0%/);
+  assert.match(renderedText(component), /—/);
 });
 
 test("Cursor overall team spend is not mislabeled as extra usage", () => {
@@ -402,6 +417,23 @@ function codexPanel(resetCredits, now = resetCreditNow) {
     reset_credits: resetCredits,
   }, 75, 90, "2026-09-09T12:00:00Z", () => {}, true);
 }
+
+test("Codex panel shows the reported credit balance above manual resets", () => {
+  const { providerPanel } = statusMeterHelpers(resetCreditNow);
+  const usage = {
+    provider: "codex",
+    windows: [{ label: "weekly", utilization_pct: 100 }],
+    reset_credits: { available_count: 1 },
+  };
+  const render = (data) => renderedText(providerPanel({ jsx: element }, data, 75, 90, "", () => {}, null));
+  const amount = 12345.25;
+  assert.ok(render({ ...usage, codex_credits_remaining: amount }).includes(
+    "100% usedCredits remaining" + amount.toLocaleString() + "Manual resets1 available",
+  ));
+  assert.match(render({ ...usage, codex_credits_remaining: 0 }), /Credits remaining0Manual resets/);
+  assert.doesNotMatch(render(usage), /Credits remaining/);
+  assert.doesNotMatch(render({ ...usage, provider: "claude", codex_credits_remaining: amount }), /Credits remaining/);
+});
 
 test("Codex panel shows available manual resets and sorted expirations", () => {
   const panel = codexPanel({
@@ -590,9 +622,8 @@ test("renders provider brand icons at full foreground brightness and selects tab
   const tabs = tabStrip(
     { jsx: element },
     [{ provider: "claude" }, { provider: "codex" }],
-    0,
     "claude",
-    (index) => selected.push(index),
+    (provider) => selected.push(provider),
   );
   const inactiveProviderTab = tabs.children[0][1];
 
@@ -601,7 +632,7 @@ test("renders provider brand icons at full foreground brightness and selects tab
   assert.equal(inactiveProviderTab.props.style.opacity, 1);
   assert.equal(inactiveProviderTab.props.onMouseEnter, undefined);
   inactiveProviderTab.props.onClick();
-  assert.deepEqual(selected, [1]);
+  assert.deepEqual(selected, ["codex"]);
 });
 
 test("renders the real opencode brand mark, not the monogram fallback", () => {
@@ -621,7 +652,34 @@ test("Antigravity has its own provider name and brand mark", () => {
   assert.doesNotMatch(renderedText(panel), /Gemini/);
 });
 
-test("top-bar provider preference persists and falls back to current then first available", () => {
+test("the Status bar and drawer qualify a Claude + GPT-only Antigravity quota", () => {
+  const { statusMeterBarItem, statusMeterDrawerRow } = statusMeterHelpers();
+  const usage = { provider: "antigravity", antigravity_quota_groups: [
+    { label: "Claude + GPT", limits: [{ label: "Reported limit", utilization_pct: 0 }] },
+  ] };
+  const withLastReported = { ...usage, antigravity_last_reported: { utilization_pct: 0 } };
+
+  for (const mode of ["percentage", "meter", "both"]) {
+    const item = statusMeterBarItem({ jsx: element }, usage, 75, 90, "full", mode);
+    assert.equal(renderedText(item), "");
+    assert.match(item.props["aria-label"], /Gemini quota unavailable/);
+
+    const retained = statusMeterBarItem({ jsx: element }, withLastReported, 75, 90, "compact", mode);
+    assert.equal(renderedText(retained), "0%");
+    assert.match(retained.props["aria-label"], /Gemini quota unavailable · Last reported usage 0%/);
+    const tracks = everyElement(retained, node => String(node.props.className || "").includes("bg-muted"));
+    assert.equal(tracks.length, 0);
+  }
+
+  const drawer = statusMeterDrawerRow({ jsx: element }, withLastReported, 75, 90);
+  assert.match(renderedText(drawer), /Gemini quota unavailable · Last reported usage 0%/);
+  const meters = everyElement(drawer, node => node.props.role === "meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].props["aria-label"], "Claude + GPT Reported limit usage");
+  assert.equal(meters[0].props["aria-valuetext"], "0% used");
+});
+
+test("provider preference persists and falls back to the first available subscription", () => {
   const { readTopBarProviderPreference, saveTopBarProviderPreference, topBarSelectedProvider } = statusMeterHelpers();
   const storage = new Map();
   const localStorage = {
@@ -640,28 +698,17 @@ test("top-bar provider preference persists and falls back to current then first 
   assert.equal(readTopBarProviderPreference(localStorage), "");
   saveTopBarProviderPreference("grok", localStorage);
   assert.equal(readTopBarProviderPreference(localStorage), "grok");
-  assert.equal(topBarSelectedProvider(providers, "claude", "grok").provider, "grok");
-  assert.equal(topBarSelectedProvider(providers, "claude", "missing").provider, "claude");
-  assert.equal(topBarSelectedProvider(providers, "missing", "missing").provider, "claude");
+  assert.equal(topBarSelectedProvider(providers, "grok").provider, "grok");
+  assert.equal(topBarSelectedProvider(providers, "missing").provider, "claude");
+  assert.equal(topBarSelectedProvider(providers, "").provider, "claude");
 });
 
-test("top-bar pill immediately renders the user-selected provider", () => {
-  const { pillContent } = statusMeterHelpers();
-  const pill = pillContent(
-    { jsx: element },
-    {
-      pill_providers: ["claude"],
-      providers: [
-        { provider: "claude", windows: [{ utilization_pct: 17 }] },
-        { provider: "grok", windows: [{ utilization_pct: 61 }] },
-      ],
-    },
-    "grok",
-  );
-
-  assert.match(renderedText(pill), /61%/);
-  assert.doesNotMatch(renderedText(pill), /17%/);
-  assert.equal(pill.children[0][0].props.title, "Grok · 61% used");
+test("status display defaults to the user-selected subscription", () => {
+  const { statusMeterProviders } = statusMeterHelpers();
+  const providers = [{ provider: "claude" }, { provider: "grok" }];
+  assert.equal(statusMeterProviders({ providers, current_provider: "claude" }, "grok")[0].provider, "grok");
+  assert.equal(statusMeterProviders({ providers }, "").length, 1);
+  assert.equal(statusMeterProviders({ providers, status_bar_providers: ["all"] }, "grok").length, 2);
 });
 
 test("uses matching type geometry for percentage and reset countdown", () => {
@@ -782,7 +829,7 @@ test("Cursor Daily Usage copy is localized with an English fallback", () => {
   const portuguese = { t: (key, options) => translations["pt-pt"][key] || options.defaultValue };
   const usage = { ...cursorDetailFixture(), daily_usage: { used: 12.34, currency: "USD", start_at: "2026-09-10T00:00:00Z", end_at: "2026-09-11T00:00:00Z" } };
   for (const tree of [
-    providerPanel({ jsx: element }, usage, 75, 90, "", () => {}, false, portuguese),
+    providerPanel({ jsx: element }, usage, 75, 90, "", () => {}, portuguese),
     statusMeterDrawerRow({ jsx: element }, usage, 75, 90, portuguese),
   ]) {
     assert.match(renderedText(tree), /Utilização diária.*12\.34 gastosHoje · UTC/);

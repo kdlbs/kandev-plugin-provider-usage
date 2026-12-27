@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kandev/kandev/pkg/pluginsdk"
+	"github.com/kdlbs/kandev/pluginsdk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1177,4 +1177,98 @@ func TestProviderErrMessage(t *testing.T) {
 
 	require.Equal(t, failed.Error(), providerErrMessage(failed, expired, expired),
 		"a cancelled report is not this provider's timeout, so the run error is more useful")
+}
+
+func TestShowTabPercentages(t *testing.T) {
+	require.False(t, showTabPercentages("", 2))
+	require.True(t, showTabPercentages("", 3))
+	require.True(t, showTabPercentages("auto", 4))
+	require.False(t, showTabPercentages("off", 3))
+	require.True(t, showTabPercentages("on", 2))
+}
+
+func TestPollOnceCountsRetainedProvidersForAutomaticTabs(t *testing.T) {
+	responses := map[string][]byte{
+		"claude":     []byte(sampleClaudeJSON),
+		"codex":      []byte("[" + sampleCodexEntry + "]"),
+		"opencodego": []byte("[" + sampleOpenCodeGoEntry + "]"),
+	}
+	cfg := codexbarConfig(map[string]any{"codexbar_providers": "claude,codex,opencodego"})
+	p := newTestPlugin(t, cfg, nil, providerRunner(nil, responses))
+	first := p.pollOnce(context.Background(), 0)
+	require.Len(t, first.Providers, 3)
+	require.True(t, first.TabPercentage)
+
+	responses["claude"] = []byte(`[{"provider":"claude","error":{"kind":"provider","message":"Temporary failure","code":1}}]`)
+	second := p.pollOnce(context.Background(), 0)
+	require.Len(t, second.Unavailable, 1)
+	require.Equal(t, "claude", second.Unavailable[0].Provider)
+	require.Len(t, second.Providers, 3)
+	require.True(t, second.TabPercentage)
+}
+
+func TestOpenCodeAuthJSONRefresh(t *testing.T) {
+	for _, providers := range []string{"opencodego", "all"} {
+		t.Run(providers, func(t *testing.T) {
+			cfg := codexbarConfig(map[string]any{"codexbar_providers": providers, "opencodego_login": "auth_json"})
+			response := `[{"provider":"opencodego","source":"cli","usage":{"primary":{"usedPercent":100}}}]`
+			run := func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+				if args[0] == "--version" {
+					return []byte("CodexBar 0.83.0"), nil
+				}
+				if argValue(args, "--provider") == "all" {
+					return []byte("[" + sampleOpenCodeGoEntry + "]"), nil
+				}
+				db, ok := ctx.Value(openCodeDBKey{}).(string)
+				if !ok || !filepath.IsAbs(db) || argValue(args, "--source") != "api" {
+					t.Error("expected scoped API lookup")
+				}
+				return []byte(response), nil
+			}
+			p := newTestPlugin(t, cfg, nil, run)
+			refresh := func() *AllProvidersReport { return p.snapshotForRead(context.Background(), true) }
+			first := refresh()
+			require.Len(t, first.Providers, 1)
+			require.Equal(t, 100., first.Providers[0].Windows[0].UtilizationPct)
+			response = strings.Replace(response, "100", "0", 1)
+			second := refresh()
+			require.Len(t, second.Providers, 1)
+			require.Zero(t, second.Providers[0].Windows[0].UtilizationPct)
+			response = `[{"provider":"claude","error":"unrelated error"},{"provider":"opencodego","error":{"kind":"unsupported","message":"API source disabled"}}]`
+			failed := refresh()
+			require.Empty(t, failed.Providers)
+			require.Equal(t, []ProviderError{{
+				Provider: "opencodego",
+				Kind:     "unsupported",
+				Message:  "API source disabled",
+			}}, failed.Unavailable)
+			response = "[" + sampleOpenCodeGoEntry + "]"
+			estimated := refresh()
+			require.Empty(t, estimated.Providers)
+			require.Len(t, estimated.Unavailable, 1)
+			require.Contains(t, estimated.Unavailable[0].Message, "auth.json")
+		})
+	}
+}
+
+func TestOpenCodeAuthJSONChildEnvironment(t *testing.T) {
+	originalDB := filepath.Join(t.TempDir(), "opencode.db")
+	t.Setenv("OPENCODE_DB", originalDB)
+	t.Setenv(helperEnv, "read-opencode-db")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"opencodego_login": "auth_json"}), nil, newPlugin().run)
+
+	entries, err := p.queryProvider(ctx, resolvedCommand{Argv: []string{os.Args[0]}}, "opencodego")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	db := entries[0].Version
+	require.True(t, filepath.IsAbs(db))
+	require.NotEqual(t, originalDB, db)
+	require.NoDirExists(t, filepath.Dir(db))
+	require.Equal(t, originalDB, os.Getenv("OPENCODE_DB"))
+
+	out, err := p.run(ctx, os.Args[0])
+	require.NoError(t, err)
+	require.Equal(t, originalDB, string(out))
 }

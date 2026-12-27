@@ -32,5 +32,40 @@
       "tertiary": null,
       "updatedAt": "2026-10-05T12:00:00Z"
     }
+  },
+  {
+    "provider": "antigravity",
+    "source": "cli",
+    "usage": {
+      "identity": { "providerID": "antigravity", "loginMethod": "Google AI Pro" },
+      "primary": { "usedPercent": 51.85, "windowMinutes": 10080 },
+      "secondary": { "usedPercent": 0, "windowMinutes": 300 },
+      "extraRateWindows": [
+        {
+          "id": "antigravity-quota-summary-gemini-5h",
+          "title": "Gemini 5-hour",
+          "usageKnown": true,
+          "window": { "usedPercent": 40.7, "windowMinutes": 300, "resetDescription": "resets in 3h 24m" }
+        },
+        {
+          "id": "antigravity-quota-summary-gemini-weekly",
+          "title": "Gemini weekly",
+          "usageKnown": true,
+          "window": { "usedPercent": 51.85, "windowMinutes": 10080, "resetDescription": "resets in 3d 12h" }
+        },
+        {
+          "id": "antigravity-quota-summary-3p-5h",
+          "title": "Claude/GPT 5-hour",
+          "usageKnown": true,
+          "window": { "usedPercent": 0, "windowMinutes": 300 }
+        },
+        {
+          "id": "antigravity-quota-summary-3p-weekly",
+          "title": "Claude/GPT weekly",
+          "usageKnown": true,
+          "window": { "usedPercent": 0, "windowMinutes": 10080 }
+        }
+      ]
+    }
   }
 ]

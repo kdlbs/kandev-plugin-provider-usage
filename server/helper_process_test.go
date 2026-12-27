@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,23 @@ const helperStopEnv = "KANDEV_PROVIDER_USAGE_TEST_STOP"
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
+	case "read-opencode-db":
+		db := os.Getenv("OPENCODE_DB")
+		if len(os.Args) > 1 && os.Args[1] == "usage" {
+			// Return the observed path in the version field so the test can
+			// inspect it after running the normal CodexBar query.
+			if err := json.NewEncoder(os.Stdout).Encode([]cbEntry{{
+				Provider: "opencodego",
+				Source:   "cli",
+				Version:  db,
+				Usage:    &cbUsage{},
+			}}); err != nil {
+				os.Exit(1)
+			}
+		} else {
+			fmt.Fprint(os.Stdout, db)
+		}
+		os.Exit(0)
 	case "stderr-exit":
 		fmt.Fprintln(os.Stderr, "config file is corrupt")
 		os.Exit(3)
@@ -39,6 +57,45 @@ func TestMain(m *testing.M) {
 		grandchild.Stderr = os.Stderr
 		if err := grandchild.Start(); err != nil {
 			os.Exit(9)
+		}
+		os.Exit(0)
+	case "spawn-grandchild-exit", "spawn-grandchild-sleep":
+		// Stand-in for a codexbar that starts a helper (like the conhost.exe of
+		// a pseudo console) with no shared pipes, then exits or hangs.
+		grandchild := exec.Command(os.Args[0])
+		grandchild.Env = append(os.Environ(), helperEnv+"=hold-file")
+		if err := grandchild.Start(); err != nil {
+			os.Exit(9)
+		}
+		startedPath := os.Getenv(helperStopEnv) + ".started"
+		started := false
+		for range 1000 {
+			if _, err := os.Stat(startedPath); err == nil {
+				started = true
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !started {
+			os.Exit(9)
+		}
+		if os.Getenv(helperEnv) == "spawn-grandchild-sleep" {
+			time.Sleep(60 * time.Second)
+		}
+		os.Exit(0)
+	case "hold-file":
+		// Survives until the stop file appears, then announces it. A grandchild
+		// ended with its tree never writes the announcement.
+		stop := os.Getenv(helperStopEnv)
+		if err := os.WriteFile(stop+".started", nil, 0o644); err != nil {
+			os.Exit(9)
+		}
+		for range 3000 {
+			if _, err := os.Stat(stop); err == nil {
+				_ = os.WriteFile(stop+".released", nil, 0o644)
+				os.Exit(0)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		os.Exit(0)
 	case "hold-stdout":

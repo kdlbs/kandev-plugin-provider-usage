@@ -5,8 +5,8 @@ utilization** for your agent providers — how much of each rate-limit window
 (5-hour / weekly / monthly …) is used, with reset times — in the shared page-wide
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
-Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Grok, OpenCode, …) plus
-Augment's own Analytics API.
+Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
+plus Augment's own Analytics API.
 
 ## Screenshots
 
@@ -34,15 +34,14 @@ These settings captures show version 0.8.2 installed in an isolated Kandev
 instance, using synthetic accounts and usage. See the
 [screenshot gallery and verification notes](docs/screenshots/README.md).
 
-A pill in the shared page-wide top bar (`main-top-bar` slot) and session top
-bar (`chat-top-bar` slot) shows the selected provider as an icon + %:
+A button in the shared top bar (`main-top-bar` slot) and the chat top bar
+(`chat-top-bar` slot) shows the selected provider. An earlier layout appears below.
 
 ![Top-bar pill](https://raw.githubusercontent.com/kdlbs/kandev-plugin-provider-usage/0cbed6cfb38b0e642a26158392b71f44170e686d/topbar-pill.png)
 
-Hover it to open a panel that cycles through every provider. Click a tab to
-select it; the pill updates immediately and that selection persists
-across app/browser restarts. If it is unavailable, the panel falls back to the
-current session's provider, then the first available provider.
+Hover over the button to open the usage panel. Select a provider by name.
+The browser saves your selection. If that provider is unavailable, the panel
+shows the first available provider.
 
 ![Provider panel — Claude](https://raw.githubusercontent.com/kdlbs/kandev-plugin-provider-usage/0cbed6cfb38b0e642a26158392b71f44170e686d/panel-claude.png)
 
@@ -88,27 +87,17 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   Local discovery loads independently of remote usage, so slow providers do
   not block configuration. Pause each provider with **Show usage**, select a
   named Cursor team, or configure Augment in its own section.
-- **Shared and session top bars (default)**: the same widget in `main-top-bar`
-  (Home/Kanban, Tasks, and Threads) and the existing `chat-top-bar` plugin slot
-  (kandev ≥ [#1827](https://github.com/kdlbs/kandev/pull/1827)) — a pill for
-  your selected provider (icon + %), each real brand mark rendered monochrome.
-  Hosts that expose `host.ui.Action` render its icon and percentage in the
-  host-owned toolbar control; older hosts keep the existing `host.ui.Button`
-  pill. Both paths use the same selected provider and click behavior.
-  Hover to open a panel that cycles through every provider; click to switch,
-  and the selected tab is remembered locally.
-  The shared bar has no task or active session: it reads the same account-wide
-  snapshots and uses the saved provider, then the first available provider.
-  In a session, the current provider remains the fallback before the first
-  available one. On phones, open the listing menu and tap the pill to expand
-  usage inline; provider tabs and Refresh have 44 px minimum touch targets.
+- Both top bars show the saved provider's icon and percent used when quota
+  data is available. The button changes color at the warning threshold.
+  Hosts with `host.ui.Action` use that control. Older hosts use
+  `host.ui.Button`.
+- On a phone, open the listing menu. Tap the provider button to expand usage.
+  Provider tabs and **Refresh** have touch targets of at least 44 px.
 - **Global status display (opt-in)**: `display_status_bar_mode` chooses `off`
   (default), `percentage`, `meter`, or `both`. The contribution in
-  `app-status-bar-right` renders the selected compact presentation plus reset
-  context; hover opens the same full provider panel as the session top-bar
-  pill. It adapts to the host's 24 px desktop/tablet bar and its phone Status
-  drawer. It is global provider/account usage only; session IDs only help
-  resolve `current`.
+  `app-status-bar-right` shows usage in the 24 px status bar and phone Status
+  drawer. It follows the saved provider by default. Settings can specify
+  several providers or all providers. Hover over the bar to open the usage panel.
 - The Action migration covers the single selected-provider top-bar trigger.
   The optional status bar stays a read-only multi-provider strip with reset
   details and a phone drawer. The trigger continues to open the existing
@@ -137,6 +126,9 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   rather than being mislabeled as on-demand Extra Usage. Token-based Enterprise
   teams also show total spend against the effective member limit as a usage bar,
   with reserve or deficit calculated from the team's reported billing cycle.
+- **Codex credits remaining** shows the purchased balance in the provider
+  popover when CodexBar reports an amount. A confirmed zero stays visible.
+  Win-CodexBar's legacy credit output can confirm positive balances only.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,
@@ -150,8 +142,15 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
 - **Antigravity** replaces Gemini in the default provider list. Local discovery
   detects `agy`, Antigravity ACP, and the desktop app. Usage comes from CodexBar's
   Antigravity provider, with automatic selection of the signed-in CLI source.
-  Antigravity sessions use Antigravity quotas, including sessions that run Claude models.
+  The panel groups limits under Gemini and Claude + GPT. Each group shows the
+  percentage used for each reported weekly and five-hour limit. Older sources
+  can report one shared balance for a group. **Models included** lists the names
+  that CodexBar supplies.
   Explicit Gemini provider settings remain available for enterprise and API-key accounts.
+- **Devin** shows its daily and weekly account quotas. Devin sessions use Devin's
+  quota even when the session runs a Claude, GPT, or Fusion model. The default
+  provider list includes Devin when its CLI, CodexBar setup, or supported
+  environment credentials are detected.
 - **Copilot AI credits** show exact consumption, such as `3,313 / 25,000 AI credits`,
   in the provider panel, Settings, and the phone Status drawer.
   The plugin reads numeric credit counters from CodexBar without estimates from rounded percentages.
@@ -174,8 +173,9 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   legacy Gemini sessions, use a separate session cache. A new background snapshot
   invalidates that cache, including after a failed poll. Empty results stay empty;
   they do not become provider failures in Settings or the agent tool.
-  Each refresh tries codexbar's fast `oauth`
-  source first, falling back to the agent CLI only when needed.
+  Each refresh tries CodexBar's fast `oauth` source first, then uses its
+  automatic source when OAuth has no usage. Antigravity and Devin use automatic
+  source selection directly; the `all` sweep remains a single automatic-source call.
 - **Local sign-in**: OAuth providers reuse credentials on the machine running
   Kandev (`~/.claude`, `~/.codex`, …). Cursor can use its Desktop session,
   Cursor Agent CLI login, or a configured dashboard cookie; Augment uses an
@@ -250,9 +250,26 @@ email, budget and plan unit live inside **Augment**, when detected or configured
 Copilot requires separate CodexBar authorization, described below. Paused connections
 retain their section so they can be enabled again.
 
+Devin's quota connection is managed in CodexBar. On macOS, sign in to Devin in a
+supported Chromium browser and open the organization's **Usage & Limits** page;
+CodexBar imports the browser session. CodexBar's browser import is macOS-only.
+On Linux, configure manual Devin authentication in the CodexBar configuration
+used by Kandev. Set `cookieSource` to `manual` even when the token comes from
+`DEVIN_BEARER_TOKEN` or `DEVIN_AUTHORIZATION`. You can omit `cookieHeader` when
+you use one of those environment variables. Set the organization in
+`workspaceID`, `DEVIN_ORGANIZATION`, or `DEVIN_ORG`. The plugin resolves that
+CodexBar configuration through `CODEXBAR_CONFIG`, XDG, or the legacy location.
+
+On Windows, the pinned [Win-CodexBar v0.56.8 Devin adapter](https://github.com/nesszer/Win-CodexBar/blob/v0.56.8/rust/src/providers/devin/mod.rs)
+accepts a bearer token from `DEVIN_BEARER_TOKEN` or `DEVIN_API_KEY` and
+requires `DEVIN_ORG` for the organization ID. The pinned [`usage` command](https://github.com/nesszer/Win-CodexBar/blob/v0.56.8/rust/src/cli/usage.rs)
+does not pass the `workspace_id` provider extra to the adapter. Configure these
+for the same Windows user and environment that runs Kandev. Setup details for
+upstream CodexBar are in its [Devin provider guide](https://github.com/steipete/CodexBar/blob/v0.83.0/docs/devin.md).
+
 **Shared settings** holds the refresh interval and status-bar presentation.
-Expand **Status bar providers** to select several named providers, the current
-session, or all providers. With none selected, the current session is used.
+Expand **Status bar providers** to choose the saved provider, several named
+providers, or all providers. An empty setting follows the saved provider.
 Existing selections remain editable even when a provider is not detected.
 Its **Advanced** disclosure contains usage color thresholds, the CLI path and
 CodexBar maintenance. **Save settings** applies edited fields while preserving
@@ -272,9 +289,11 @@ Configuration keys (retained for compatibility with existing installations):
 | `cursor_desktop_keychain`   | `off` (default) or `on`. On macOS, permit noninteractive access to `Cursor Safe Storage` / `Cursor` for encrypted Desktop sessions. This setting is independent of Agent CLI Keychain. |
 | `codexbar_command`          | Explicit codexbar command. Empty = auto-detect / auto-download.                                             |
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
-| `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set; `"all"` = full sweep (slower).  |
+| `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
+| `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
 | `disabled_providers`        | Paused provider IDs, managed by each section's Show usage switch. Their usage stays out of every panel. |
-| `display_pill_providers`    | Providers included in the optional global status display, comma-separated. Tokens: `current`, `all`, or explicit ids. Empty = current session's provider only. The top-bar pills instead follow the locally remembered tab selection. |
+| `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
+| `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |
@@ -299,6 +318,52 @@ could be resolved (download blocked, unsupported platform, checksum mismatch),
 `not working` when one was found but wouldn't run. Both show the raw error plus
 the next step to take. The same reason also appears in the hover panel, so a
 blank pill explains itself without a trip to Settings.
+
+### Switching OpenCode Go accounts
+
+#### OpenCode v2 OAuth
+
+**Enable switching only on a trusted installation.** Every authenticated Kandev
+user can see saved OAuth labels and change the active login when this option is
+enabled. The selection applies to the host account store, including other clients
+that share it. Running sessions may keep their previous credentials. Remote
+executors with separate stores are outside its scope.
+
+1. Connect each subscription once with `/connect` in OpenCode on the plugin
+   host. Use OAuth and give each account a distinct label. The plugin host needs
+   the v2 `opencode` executable on PATH and access to the same database as CodexBar.
+2. In **Settings → Plugins → Provider Usage → OpenCode**, enable **Show usage**,
+   set **Login source** to **OpenCode v2 OAuth** and save.
+3. With two or more saved OAuth accounts, choose **Shared account** beside
+   **Login source** in settings or expand **Advanced** below the quota bars
+   in the top bar. With fewer accounts, both views hide the selector.
+   The change takes effect on selection. Choosing another saved login switches
+   back. To disable switching, restore **Automatic** and save.
+
+![Shared OpenCode account selector with sample subscription limits](docs/screenshots/opencode-oauth.png)
+
+The plugin reads account metadata from the local v2 credential table in read-only
+mode. It uses `opencode auth switch opencode <credential-id> --standalone` for
+activation, checks the active ID and refreshes the subscription quota. Account
+IDs and labels appear only in the authenticated providers response. OpenCode
+retains the tokens. Adding or renewing logins still uses OpenCode.
+
+If quota is unavailable, click **Refresh**. Check for an expired OAuth session,
+a separate active `opencode-go` login, `OPENCODE_API_KEY`, or a CodexBar API key
+override. These can prevent the plugin from verifying the selected subscription.
+The plugin leaves the quota unavailable until it can verify a fresh reading.
+
+#### OpenCode v1 usage reporting
+
+If OpenCode v1 updates `~/.local/share/opencode/auth.json` while a v2 credential
+table still exists in SQLite, Automatic can report a different account. In the
+OpenCode provider settings, set **Login source** to **OpenCode Go (auth.json)**
+and save. Switch the `opencode-go` login as the same OS user running the plugin,
+then click **Refresh** or wait for the next poll.
+
+This mode uses CodexBar 0.83.0 API mode with database lookup isolated to an
+empty directory. It requires a CLI quota response and discards stale readings
+on failure. Remove separate CodexBar API key overrides. The auth.json option only affects usage reporting.
 
 ### Copilot authorization
 
@@ -459,7 +524,7 @@ It does not assume that the account summary or RPC accepts a team query paramete
 
 ## Layout
 
-- `manifest.yaml` — usage, discovery, team-selection and CLI-maintenance
+- `manifest.yaml` — usage, discovery, account and team selection, and CLI maintenance
   webhooks, the UI bundle, the `api_read: ["sessions"]` capability (to resolve
   the current session's agent → provider server-side), persistent plugin state
   for the selected Cursor team, and the validation/secret-masking schema.
@@ -475,40 +540,68 @@ It does not assume that the account summary or RPC accepts a team query paramete
 
 ## Develop
 
-Use Go 1.26.0 and Node 24. The Node tests use built-in modules and need no npm
-dependencies. `.kandev-sdk-ref` pins the Kandev source used by the Go module
-replacement and the package builder. The manifest remains API v1 and requires
-Kandev 0.99.0 or later for the instance tool contexts. The source pin does not
-set the runtime minimum. The UI selects the old Button when Action is absent.
+Use Go 1.26.0 and Node 24. The Go dependency is the public
+`github.com/kdlbs/kandev/pluginsdk v0.1.0`, with no local replacement. The SDK
+has its own version, independent of this plugin and the host. Its published
+`sdk-release.json` declares minimum Kandev `0.99.0` and API versions `[1, 2]`;
+this plugin retains API v1 and declares that SDK-wide minimum host.
 
-Create the sibling host checkout if needed, then set it to the pinned revision:
+The hand-written `ui/bundle.js` has no npm dependencies or build step. The Node
+tests use built-in modules. There is no frontend SDK package or lockfile to
+migrate, and no separate frontend typecheck command.
 
-```sh
-if [ ! -d ../kandev/.git ]; then
-  git clone https://github.com/kdlbs/kandev.git ../kandev
-fi
-SDK_REF="$(cat .kandev-sdk-ref)"
-git -C ../kandev fetch origin "$SDK_REF"
-git -C ../kandev checkout --detach "$SDK_REF"
-```
-
-Keep that checkout at the same revision while running the commands below.
-`plugin-pack` runs inside `../kandev/apps/backend` so it uses the SDK module's
-own dependency files.
+Compilation and tests work in a standalone checkout without Kandev sources:
 
 ```sh
-make check-format
+go mod download
 go mod tidy
 git diff --exit-code -- go.mod go.sum
-make vet
-make test
-make build
+make sdk-check
+make check-format vet test build
+```
+
+`make sdk-check` runs the installed-dependency compatibility checker:
+
+```sh
+go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.1.0 \
+  --manifest manifest.yaml
+```
+
+Keep SDK pins exact and upgrade deliberately. Install the selected public
+version, regenerate `go.sum`, read its SDK release record, update the manifest
+minimum if necessary, and rerun compatibility, tests, packaging, and a smoke
+test on the declared minimum host before committing an upgrade. If a future
+frontend adopts the SDK, pin `@kdlbs/plugin-sdk` exactly to the shared SDK
+version, commit the generated lockfile, and pass its installed path to the
+checker as `--frontend-sdk node_modules/@kdlbs/plugin-sdk`.
+
+Packaging separately requires backend-owned `plugin-pack`. `.kandev-tools-ref`
+pins its source; it is not the plugin's SDK dependency. The default tooling
+location is ignored `.build/kandev-tools`. Prepare it only for packaging:
+
+```sh
+git clone --filter=blob:none --no-checkout \
+  https://github.com/kdlbs/kandev.git .build/kandev-tools
+git -C .build/kandev-tools sparse-checkout set apps/backend pluginsdk
+TOOLS_REF="$(cat .kandev-tools-ref)"
+git -C .build/kandev-tools fetch origin "$TOOLS_REF"
+git -C .build/kandev-tools checkout --detach "$TOOLS_REF"
 make verify-package-host
 make verify-package
 ```
 
-For a disposable built-package check on a new Action host and the older Button
-fallback, follow [`test/host-smoke/README.md`](test/host-smoke/README.md).
+Both `apps/backend` and root `pluginsdk` are required by the tooling's module.
+`plugin-pack` runs inside that backend module so its dependencies remain
+separate from this plugin's `go.sum`. To use another checkout of the pinned
+revision, pass `KANDEV_TOOLS=/absolute/path/to/kandev` to the package targets.
+CI keeps this tooling checkout in package/release jobs; the test job installs
+only public dependencies. SDK compilation is checkout-free; packaging still
+needs that explicit tooling source.
+
+For a disposable built-package check, follow
+[`test/host-smoke/README.md`](test/host-smoke/README.md). Older Button fallback
+coverage remains useful as a UI contract test, but this SDK build requires
+Kandev 0.99.0 or later.
 
 Install the tarball via **Settings → Plugins → Install plugin → Upload**.
 For filesystem sideloading, copy the archive directly into the running host's
@@ -520,7 +613,7 @@ the target platform's binary; `make package-host` on Linux cannot run on a Mac.
 The equivalent HTTP install, when the instance's authentication is disabled, is:
 
 ```sh
-curl -F package=@kandev-provider-usage-0.12.0.tar.gz \
+curl -F package=@kandev-provider-usage-0.25.0.tar.gz \
   http://localhost:8080/api/plugins/install
 ```
 
