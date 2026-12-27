@@ -920,8 +920,13 @@ test("unscoped fallback, empty, error and silent poll recovery", async () => {
   [...app.intervals.values()][0](); app.requests.at(-1).reject(new Error("offline")); await flush();
   assert.match(text(app.render()), /17%/);
   nodes(app.render(), n => n.type === "button" && text(n) === "Refresh")[0].props.onClick();
+  const busy = nodes(app.render(), n => n.type === "button" && text(n) === "Refreshing…")[0];
+  assert.equal(busy.props.disabled, true);
+  assert.equal(busy.props["aria-busy"], true);
+  assert.match(text(app.render()), /Refreshing usage/);
   app.requests.at(-1).reject(new Error("offline")); await flush();
-  assert.match(text(app.render()), /Couldn't load usage: offline/);
+  assert.match(text(app.render()), /Showing earlier usage: offline/);
+  assert.match(text(app.render()), /17% used/);
   [...app.intervals.values()][0](); app.requests.at(-1).resolve({ providers: [] }); await flush();
   assert.match(text(app.render()), /No provider usage yet/);
   app.unmount();
@@ -1293,6 +1298,26 @@ test("OpenCode switching clears old quota, ignores late reads and rechecks the s
   assert.equal(picker(tree).props.value, "b");
   assert.match(text(tree), /Quota unavailable/);
   assert.doesNotMatch(text(tree), /100%/);
+  app.unmount();
+});
+
+test("OpenCode shows a retry after the new account quota fails to load", async () => {
+  const app = mount("main-top-bar");
+  app.render();
+  app.requests[0].resolve(openCodeReport); await flush();
+  trigger(app.render()).props.onClick();
+  picker(app.render()).props.onChange({ target: { value: "b" } });
+  app.requests.at(-1).resolve({}); await flush();
+  assert.match(text(app.render()), /Checking quota/);
+
+  app.requests.at(-1).reject(new Error("offline")); await flush();
+  const tree = app.render();
+  assert.doesNotMatch(text(tree), /Checking quota|100%/);
+  assert.match(text(tree), /Quota unavailable/);
+  const retry = nodes(tree, n => n.type === "button" && text(n) === "Refresh")[0];
+  assert.equal(retry.props.disabled, false);
+  retry.props.onClick();
+  assert.equal(app.requests.at(-1).url, "webhooks/providers?refresh=1");
   app.unmount();
 });
 

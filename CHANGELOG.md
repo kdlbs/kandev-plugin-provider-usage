@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.0] - 2026-12-27
+
+### Changed
+
+- Bump CodexBar to 0.88.3 for Grok usage (#58) (5dcd942)
+
+
+## [0.24.0] - 2026-12-26
+
+### Changed
+
+- Show refresh progress in provider usage (#57) (723287c)
+
+
 ## [0.23.0] - 2026-12-19
 
 ### Changed
@@ -8,6 +22,10 @@
 
 
 ## [Unreleased]
+
+### Changed
+
+- Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
 
 ### Added
 
