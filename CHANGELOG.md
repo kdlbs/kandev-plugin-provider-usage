@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0] - 2026-12-27
+
+### Changed
+
+- Bump CodexBar to 0.88.3 for Grok usage (#58) (5dcd942)
+
+
 ## [0.24.0] - 2026-12-26
 
 ### Changed
