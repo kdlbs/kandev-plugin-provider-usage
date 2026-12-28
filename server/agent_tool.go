@@ -113,6 +113,13 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		reset time.Time
 	}
 	pools := map[int]*alternatives{}
+	if u.balance != nil {
+		// CodexBar's window percentage is a placeholder, not a share of a quota.
+		u.Windows = nil
+		if u.balance.Status != balanceAvailable {
+			state = "quota_exhausted"
+		}
+	}
 	for i, w := range u.Windows {
 		stale, fetched := stale, fetched
 		if !w.FetchedAt.IsZero() {

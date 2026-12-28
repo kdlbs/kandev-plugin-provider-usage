@@ -554,12 +554,15 @@ type AllProvidersReport struct {
 	cursorVerificationFailed bool
 	// Only exposed by the authenticated providers endpoint.
 	openCode *openCodeAccounts
+	// balanceAsBar keeps CodexBar's percentage where a balance comes with one.
+	balanceAsBar bool
 }
 
 func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	type providerWithBalance struct {
 		*ProviderUsage
-		CodexCreditsRemaining *float64 `json:"codex_credits_remaining,omitempty"`
+		CodexCreditsRemaining *float64         `json:"codex_credits_remaining,omitempty"`
+		Balance               *providerBalance `json:"balance,omitempty"`
 		// These can name the accounts behind the omp card.
 		Accounts         []string            `json:"accounts,omitempty"`
 		AccountProviders []string            `json:"account_providers,omitempty"`
@@ -568,8 +571,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
-	for i := range snapshot.Providers {
-		usage := &snapshot.Providers[i]
+	for i, usage := range snapshot.Providers {
 		windows := usage.Windows
 		resets := slices.Clone(usage.accountResets)
 		for i, credits := range resets {
@@ -584,7 +586,21 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 				w.LimitReached = &reached
 			}
 		}
-		providers[i] = providerWithBalance{ProviderUsage: usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: resets, Windows: windows}
+		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: resets, Windows: windows}
+		balance := usage.balance
+		// Win-CodexBar's Poe window stays at 0% when the balance is empty, so a
+		// bar would hide that.
+		barFits := balance != nil && len(usage.Windows) > 0 &&
+			(balance.Status == balanceAvailable || usage.Windows[0].UtilizationPct >= 100)
+		if balance != nil && (!snapshot.balanceAsBar || !barFits) {
+			// The amount replaces the window and plan CodexBar carries it in.
+			providers[i].Balance = balance
+			providers[i].Windows = []UtilizationWindow{}
+			switch usage.Provider {
+			case "deepinfra", "deepseek", "moonshot", "poe":
+				usage.Plan = ""
+			}
+		}
 	}
 	report := struct {
 		*AllProvidersReport
@@ -709,6 +725,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},
 		Unavailable:        []ProviderError{},
+		balanceAsBar:       cfg[configKeyBalance] == balanceModeBar,
 	}
 	defer func() {
 		addOmp(report)
@@ -747,6 +764,10 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 
 	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
 	for _, e := range entries {
+		if u := e.exhaustedUsage(p.now()); u != nil {
+			report.Providers = append(report.Providers, *u)
+			continue
+		}
 		if e.Error != nil {
 			report.Unavailable = append(report.Unavailable, ProviderError{Provider: e.Provider, Kind: classifyProviderError(e.Error.Kind, e.Error.Message), Message: e.Error.Message})
 			continue

@@ -106,15 +106,15 @@ func TestDownloaderEnsure_DownloadsVerifiesCaches(t *testing.T) {
 
 func TestLinuxAssetsUseStaticMuslBuilds(t *testing.T) {
 	require.Equal(t, "linux-musl-x86_64", codexbarAssets["linux-amd64"].suffix)
-	require.Equal(t, "00e453ece6ee2efda9aecbd8a1c47f0eea6391ae1c8a922f019b9e466f809e53", codexbarAssets["linux-amd64"].sha256)
+	require.Equal(t, "17e9edc52fe3d54fd256b6af1d70ec8b85bd375e6101d5b150179d1dc9b8f371", codexbarAssets["linux-amd64"].sha256)
 	require.Equal(t, "linux-musl-aarch64", codexbarAssets["linux-arm64"].suffix)
-	require.Equal(t, "959ccce724a8945658e9a8ddbba1b9bf4abc42eeaea671a4bd0cc09270527178", codexbarAssets["linux-arm64"].sha256)
+	require.Equal(t, "c61d83c82b27e1437b46efd8d7458d5e722cad618af5bbe190e9817a44539839", codexbarAssets["linux-arm64"].sha256)
 }
 
 func TestPinnedUpstreamAssetsMatchOfficialSidecars(t *testing.T) {
-	// Fixture recorded from the official v0.83.0 release sidecars after
+	// Fixture recorded from the official v0.88.3 release sidecars after
 	// downloading and hashing every managed macOS/Linux archive.
-	raw, err := os.ReadFile("testdata/codexbar-v0.83.0-assets.json")
+	raw, err := os.ReadFile("testdata/codexbar-v0.88.3-assets.json")
 	require.NoError(t, err)
 	var fixture struct {
 		Assets []struct{ Platform, Filename, SHA256 string }
@@ -124,8 +124,8 @@ func TestPinnedUpstreamAssetsMatchOfficialSidecars(t *testing.T) {
 	for _, expected := range fixture.Assets {
 		asset := codexbarAssets[expected.Platform]
 		require.Equal(t, expected.SHA256, asset.sha256)
-		require.Equal(t, "0.83.0", asset.version)
-		require.Equal(t, "https://github.com/steipete/CodexBar/releases/download/v0.83.0/"+expected.Filename, asset.url)
+		require.Equal(t, "0.88.3", asset.version)
+		require.Equal(t, "https://github.com/steipete/CodexBar/releases/download/v0.88.3/"+expected.Filename, asset.url)
 	}
 }
 
@@ -269,8 +269,9 @@ func TestWindowsAssetPointsAtThePort(t *testing.T) {
 	require.Equal(t,
 		"https://github.com/nesszer/Win-CodexBar/releases/download/v"+winPinnedVersion+
 			"/CodexBarCLI-v"+winPinnedVersion+"-windows-x64.zip", a.url)
-	require.NotEqual(t, pinnedVersion, winPinnedVersion,
-		"the port does not track upstream's version numbers")
+	require.Contains(t, a.url, "nesszer/Win-CodexBar",
+		"Windows builds still come from the port repository")
+	require.NotContains(t, codexbarAssets["linux-amd64"].url, "nesszer/Win-CodexBar")
 
 	// Upstream platforms keep the tarball contract.
 	for _, p := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {

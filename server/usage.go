@@ -116,6 +116,7 @@ type ProviderUsage struct {
 	CopilotCredits *CopilotCredits `json:"copilot_credits,omitempty"`
 	// Published only by the authenticated providers webhook.
 	codexCreditBalance *float64
+	balance            *providerBalance
 	// Private account identity for verifying Cursor details and matching cached Antigravity usage.
 	accountID    string
 	accountEmail string
@@ -336,6 +337,7 @@ func (e cbEntry) toProviderUsage(now time.Time) *ProviderUsage {
 		Plan:      e.Usage.planName(),
 		Windows:   e.Usage.windows(e.Provider),
 		FetchedAt: parseTimeOr(e.Usage.UpdatedAt, now),
+		balance:   e.balance(),
 	}
 	if e.Provider == "codex" {
 		pu.ResetCredits = e.Usage.resetCredits()

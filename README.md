@@ -55,10 +55,21 @@ a projected month-end total:
 ### MCP agent tool
 
 The plugin exposes the read-only MCP tool
-`kandev_kandev_provider_usage_get_provider_usage` on Kanban and Office task
-surfaces. It returns the existing instance-wide, non-user-scoped background
-snapshot; Kandev supplies the invocation workspace identity and callers cannot
-select a workspace, account, session, or credential.
+`kandev_kandev_provider_usage_get_provider_usage` on Kanban, Office, approved
+automation, bound phase-2 coordinator, and external MCP surfaces. The declaration
+uses `invocation_scope: instance`, so the tool works without a task identity.
+The tool returns the shared background snapshot for the Kandev instance.
+Usage is not scoped to individual users. Kandev supplies the workspace identity
+when the invocation has a workspace. Callers cannot select a workspace, account,
+session, or credential.
+
+External MCP calls carry no task, session, or workspace identity, so their
+`scope.invocation_workspace_id` is the empty string. Automation calls need the
+existing saved approval for this tool. Coordinator calls need the conversation's
+exact version-2 plugin binding. Configuration surfaces never receive the tool.
+
+The declaration requires Kandev 0.99.0 or later. The manifest sets
+`min_kandev_version: "0.99.0"` to prevent installation on older hosts.
 
 Calls never run codexbar or contact provider APIs. They return cached telemetry
 with generation time, age, and a stale flag (at twice the configured polling
@@ -68,8 +79,12 @@ telemetry, unavailable providers, missing configuration, unsupported providers,
 and unknown errors. The structured result contains only normalized metadata and
 never raw provider errors, account identifiers, or credentials.
 
-Coordinators should poll no more frequently than the configured interval. Use
-the UI Refresh action when a fresh provider read is needed.
+Providers with a recognized account balance have no usage windows in the result.
+Their availability is `available`, or `quota_exhausted` when the balance is empty
+or cannot be used. The amount itself is not included.
+
+For coordinators and external clients, use a polling interval at least as long
+as the configured interval. For a fresh provider read, use the UI Refresh action.
 
 - **Provider settings**: one section per detected provider, with connection
   status, plan/team and usage summaries, quota resets, source and freshness.
@@ -118,6 +133,23 @@ the UI Refresh action when a fresh provider read is needed.
 - **Codex credits remaining** shows the purchased balance in the provider
   popover when CodexBar reports an amount. A confirmed zero stays visible.
   Win-CodexBar's legacy credit output can confirm positive balances only.
+- **Account balances**: providers billed from a prepaid balance show the amount
+  left, such as `$6.14`, instead of a percentage bar. The panel and provider
+  settings also list the breakdown CodexBar reports, such as paid and granted
+  credit. An empty or unusable balance is marked in red. Set **Account
+  balances** to **Usage bar** to keep CodexBar's percentage bar. The amount is
+  still shown when CodexBar reports no percentage, or 0% for an empty balance.
+  Supported in money: DeepSeek, Moonshot, DeepInfra, Atlas Cloud, fal, FLORA,
+  Linkup, LithosAI, Parallel, Sail Research, SiliconFlow, Vercel AI Gateway and
+  X API. Supported in points or credits: Poe, Charm Hyper, Sofya, TinyApi, Lumo,
+  Tripo, Meshy and Higgsfield. SiliconFlow, Lumo, Tripo, Meshy and Higgsfield
+  need a newer CodexBar than 0.83.0; the managed download includes them.
+  A balance in a format the plugin does not recognize keeps CodexBar's display.
+  So do providers that CodexBar does not treat as balance-only, such as
+  OpenRouter, Venice and OpenCode Zen.
+  The supported providers are not polled by default. Add them to
+  `codexbar_providers`, together with every other provider you want, because
+  that list replaces automatic detection.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,
@@ -289,6 +321,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `omp_usage_command`         | Explicit omp path. Empty = `omp` on PATH. The plugin never downloads omp. |
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
+| `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's percentage bar where it reports one, such as for DeepSeek. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |
@@ -638,7 +671,7 @@ the target platform's binary; `make package-host` on Linux cannot run on a Mac.
 The equivalent HTTP install, when the instance's authentication is disabled, is:
 
 ```sh
-curl -F package=@kandev-provider-usage-0.23.0.tar.gz \
+curl -F package=@kandev-provider-usage-0.26.0.tar.gz \
   http://localhost:8080/api/plugins/install
 ```
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.26.0] - 2026-12-27
+
+### Changed
+
+- feat: expose provider usage across MCP contexts (#37) (50bf354)
+
+
+## [0.25.0] - 2026-12-27
+
+### Changed
+
+- Bump CodexBar to 0.88.3 for Grok usage (#58) (5dcd942)
+
+
+## [0.24.0] - 2026-12-26
+
+### Changed
+
+- Show refresh progress in provider usage (#57) (723287c)
+
+
 ## [0.23.0] - 2026-12-19
 
 ### Changed
@@ -9,11 +30,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
+
 ### Added
 
 - omp as a provider: its card lists the limits of every account signed in to the omp CLI. This provider is off by default.
 - Choose which providers to show from one dropdown in Shared settings.
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
+- Show account balances, such as DeepSeek's, as an amount instead of a usage bar. Set **Account balances** to **Usage bar** to keep the bar.
+
+### Changed
+
+- The agent tool reports a provider with an account balance as available or exhausted, without a usage percentage.
 
 ### Fixed
 
