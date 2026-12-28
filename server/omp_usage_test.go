@@ -888,15 +888,28 @@ func TestOmpExhaustionEndsWhenTheWindowResets(t *testing.T) {
 	}
 }
 
-// omp's rules for partial limits and passed resets do not apply to CodexBar.
-func TestCodexbarWindowsKeepTheirExhaustionRules(t *testing.T) {
+func TestCodexbarPartialWindowsDoNotExhaustTheProvider(t *testing.T) {
 	window := func(slot string, used int) string {
 		return fmt.Sprintf(`%q:{"resetsAt":"2026-12-24T15:00:00Z","usedPercent":%d,"windowMinutes":10080}`, slot, used)
 	}
+	// Win-CodexBar's spelling.
+	port := func(used int) string {
+		return fmt.Sprintf(`{"resets_at":"2026-12-24T15:00:00Z","used_percent":%d,"window_minutes":null}`, used)
+	}
 	for name, tc := range map[string]struct{ provider, windows, state string }{
-		"claude sonnet or opus": {"claude", window("primary", 10) + "," + window("tertiary", 100), "quota_exhausted"},
-		"claude weekly":         {"claude", window("primary", 10) + "," + window("secondary", 100), "quota_exhausted"},
-		"copilot chat":          {"copilot", window("secondary", 100), "quota_exhausted"},
+		"claude sonnet or opus":      {"claude", window("primary", 10) + "," + window("tertiary", 100), "available"},
+		"claude only sonnet or opus": {"claude", window("tertiary", 100), "available"},
+		"claude session":             {"claude", window("primary", 100) + "," + window("tertiary", 10), "quota_exhausted"},
+		"claude weekly":              {"claude", window("primary", 10) + "," + window("secondary", 100), "quota_exhausted"},
+		"copilot premium":            {"copilot", window("primary", 100), "quota_exhausted"},
+		"copilot completions":        {"copilot", window("primary", 10) + "," + window("tertiary", 100), "available"},
+		// CodexBar puts Copilot Free's completions in the primary slot. Agents need chat.
+		"copilot chat":              {"copilot", window("primary", 10) + "," + window("secondary", 100), "quota_exhausted"},
+		"copilot only chat":         {"copilot", window("secondary", 100), "quota_exhausted"},
+		"copilot port only chat":    {"copilot", `"primary":` + port(100), "quota_exhausted"},
+		"copilot port chat":         {"copilot", `"primary":` + port(10) + `,"secondary":` + port(100), "quota_exhausted"},
+		"copilot port completions":  {"copilot", `"primary":` + port(10) + `,"extra_rate_windows":[{"id":"completions","title":"Completions","window":` + port(100) + `}]`, "available"},
+		"other provider's tertiary": {"opencodego", window("primary", 10) + "," + window("tertiary", 100), "quota_exhausted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := ompDoc()
@@ -907,7 +920,7 @@ func TestCodexbarWindowsKeepTheirExhaustionRules(t *testing.T) {
 			record, _ := ompRecordOf(t, report, tc.provider)
 			require.Equal(t, tc.state, record["availability_state"])
 			for _, w := range ompCard(t, report, tc.provider).Windows {
-				require.False(t, w.Scoped, "the headline percentage is unchanged")
+				require.Equal(t, w.sourceExtraID != "", w.Scoped, "the headline percentage is unchanged")
 			}
 		})
 	}
