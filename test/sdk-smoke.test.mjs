@@ -12,7 +12,7 @@ const version = readFileSync(
 
 async function rejectInvalidHost(overrides, expectedMessage) {
   const responses = {
-    "/health": { version: "v0.99.0" },
+    "/health": { version: "v0.111.0" },
     "/api/plugins/kandev-provider-usage": { status: "active", version },
     "/api/plugins/kandev-provider-usage/webhooks/status": { installed: true },
     "/api/plugins/kandev-provider-usage/webhooks/providers": { providers: [] },

@@ -31,7 +31,7 @@ async function request(url, method = "GET", body, expected = 200) {
     return text;
   }
 }
-assert.equal((await request("/health")).version, "v0.99.0");
+assert.equal((await request("/health")).version, "v0.111.0");
 const installed = await request(path);
 assert.equal(installed.status, "active");
 const expectedVersion = fs
@@ -154,7 +154,7 @@ try {
     pathModule.join(output, "result.json"),
     JSON.stringify(
       {
-        host: "v0.99.0",
+        host: "v0.111.0",
         plugin: installed.version,
         browser: browser.version(),
         checks,

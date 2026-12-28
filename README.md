@@ -68,8 +68,8 @@ External MCP calls carry no task, session, or workspace identity, so their
 existing saved approval for this tool. Coordinator calls need the conversation's
 exact version-2 plugin binding. Configuration surfaces never receive the tool.
 
-The declaration requires Kandev 0.99.0 or later. The manifest sets
-`min_kandev_version: "0.99.0"` to prevent installation on older hosts.
+The declaration requires Kandev 0.111.0 or later. The manifest sets
+`min_kandev_version: "0.111.0"` to prevent installation on older hosts.
 
 Calls never run codexbar or contact provider APIs. They return cached telemetry
 with generation time, age, and a stale flag (at twice the configured polling
@@ -104,8 +104,8 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   several providers or all providers. Hover over the bar to open the usage panel.
 - **Follow the active session (opt-in)**: set `display_follow_session` to `on`
   and the top bar and status bar show the provider of the agent session you have
-  open. The provider comes from the agent's name, then the profile name, then
-  the model. A tab you pick stays until you switch sessions. When the session's
+  open. Built-in agents are matched by their agent ID. For other agents the
+  provider comes from the agent's name, then the profile name, then the model. A tab you pick stays until you switch sessions. When the session's
   provider is unknown or has no usage, your saved provider stays.
 - The Action migration covers the single selected-provider top-bar trigger.
   The optional status bar stays a read-only multi-provider strip with reset
@@ -610,9 +610,9 @@ It does not assume that the account summary or RPC accepts a team query paramete
 ## Develop
 
 Use Go 1.26.0 and Node 24. The Go dependency is the public
-`github.com/kdlbs/kandev/pluginsdk v0.1.0`, with no local replacement. The SDK
+`github.com/kdlbs/kandev/pluginsdk v0.11.0`, with no local replacement. The SDK
 has its own version, independent of this plugin and the host. Its published
-`sdk-release.json` declares minimum Kandev `0.99.0` and API versions `[1, 2]`;
+`sdk-release.json` declares minimum Kandev `0.111.0` and API versions `[1, 2]`;
 this plugin retains API v1 and declares that SDK-wide minimum host.
 
 The hand-written `ui/bundle.js` has no npm dependencies or build step. The Node
@@ -632,7 +632,7 @@ make check-format vet test build
 `make sdk-check` runs the installed-dependency compatibility checker:
 
 ```sh
-go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.1.0 \
+go run github.com/kdlbs/kandev/pluginsdk/cmd/kandev-sdk-check@v0.11.0 \
   --manifest manifest.yaml
 ```
 
@@ -670,7 +670,7 @@ needs that explicit tooling source.
 For a disposable built-package check, follow
 [`test/host-smoke/README.md`](test/host-smoke/README.md). Older Button fallback
 coverage remains useful as a UI contract test, but this SDK build requires
-Kandev 0.99.0 or later.
+Kandev 0.111.0 or later.
 
 Install the tarball via **Settings → Plugins → Install plugin → Upload**.
 For filesystem sideloading, copy the archive directly into the running host's

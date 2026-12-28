@@ -208,17 +208,17 @@ remains a draft pending an explicit merge instruction.
 
 ## Public SDK migration
 
-Builds using public SDK v0.1.0 declare minimum host 0.99.0, as required by the
+Builds using public SDK v0.11.0 declare minimum host 0.111.0, as required by the
 published SDK release record. The earlier host checks above apply to the
 previous local-SDK build, not to the migrated package. Run the migrated package
-on released Kandev 0.99.0 or later. See
+on released Kandev 0.111.0 or later. See
 [`docs/sdk-migration-validation.md`](../../docs/sdk-migration-validation.md)
 for the migration's commands, package evidence, and coverage limits.
 
 
 ### Automated public SDK smoke
 
-Install the built package into released Kandev 0.99.0 in a disposable profile,
+Install the built package into released Kandev 0.111.0 in a disposable profile,
 configure the fake CodexBar fixture above, and enable the plugin. With browser
 dependencies installed as described above, run:
 

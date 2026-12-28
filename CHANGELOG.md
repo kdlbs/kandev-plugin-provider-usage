@@ -40,6 +40,7 @@
 
 ### Changed
 
+- Require Kandev 0.111.0 or later, and match the provider of a built-in agent's session by its agent ID instead of its names.
 - Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
 
 ### Added

@@ -289,9 +289,30 @@ var providerMatches = []providerMatch{
 	{"amp", []string{"amp"}},
 }
 
-// providerForSession maps a kandev session to a codexbar provider id using the
-// agent profile name, display name, and model. Returns "" when nothing matches.
+// registryProviders maps Kandev's built-in agents to the provider whose account
+// they use. Unlike names, these IDs cannot be edited by a user.
+var registryProviders = map[string]string{
+	"amp-acp":          "amp",
+	"antigravity-acp":  "antigravity",
+	"auggie":           "augment",
+	"claude-acp":       "claude",
+	"codex-acp":        "codex",
+	"codex-app-server": "codex",
+	"copilot-acp":      "copilot",
+	"cursor-acp":       "cursor",
+	"devin-acp":        "devin",
+	"gemini":           "gemini",
+	"grok-acp":         "grok",
+	"opencode-acp":     "opencodego",
+}
+
+// providerForSession maps a kandev session to a codexbar provider id. The agent
+// ID decides for built-in agents. Other sessions are matched on the agent
+// profile name, display name, and model. Returns "" when nothing matches.
 func providerForSession(s pluginsdk.Session) string {
+	if provider := registryProviders[s.RegistryID()]; provider != "" {
+		return provider
+	}
 	// An agent can run another vendor's model. Its account supplies the quota,
 	// so resolve the agent before falling back to the model name.
 	for _, field := range []string{s.AgentDisplayName, s.AgentProfileName, s.Model} {
