@@ -294,3 +294,21 @@ func TestManifestConstrainsNestedWindowsAndReasons(t *testing.T) {
 	require.Contains(t, reason["required"], "retryable")
 	require.Equal(t, false, reason["additionalProperties"])
 }
+
+// With api_version 1, a webhook without `access` is public. Every webhook must
+// declare it, so an omitted value fails here instead of exposing the endpoint.
+func TestManifestWebhooksRequireSignIn(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "manifest.yaml"))
+	require.NoError(t, err)
+	var manifest struct {
+		Webhooks []struct {
+			Key    string `yaml:"key"`
+			Access string `yaml:"access"`
+		} `yaml:"webhooks"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &manifest))
+	require.NotEmpty(t, manifest.Webhooks)
+	for _, webhook := range manifest.Webhooks {
+		require.Equal(t, "authenticated", webhook.Access, "webhook %q", webhook.Key)
+	}
+}
