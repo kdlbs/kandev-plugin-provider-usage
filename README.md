@@ -103,6 +103,10 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   data is available. The button changes color at the warning threshold.
   Hosts with `host.ui.Action` use that control. Older hosts use
   `host.ui.Button`.
+- The usage panel widens to fit every provider tab, wrapping only when the
+  viewport is too narrow. Drag a provider tab to reorder it (or use
+  <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), and the browser remembers the order.
+  Quota windows are listed shortest first for every provider.
 - On a phone, open the listing menu. Tap the provider button to expand usage.
   Provider tabs and **Refresh** have touch targets of at least 44 px.
 - **Global status display (opt-in)**: `display_status_bar_mode` chooses `off`

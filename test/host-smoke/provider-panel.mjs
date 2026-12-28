@@ -90,25 +90,40 @@ try {
     if (phone) await trigger.tap(); else await trigger.focus();
     const tabs = page.getByRole("group", {name:"Usage providers",exact:true});
     await tabs.waitFor();
-    await expect(tabs).toHaveAttribute("data-overflow-start", "false");
-    await expect(tabs).toHaveAttribute("data-overflow-end", "true");
-    const before = await tabs.evaluate(node => ({height:node.clientHeight,color:getComputedStyle(node).scrollbarColor,mask:getComputedStyle(node).maskImage}));
-    assert.match(before.color, /rgba\(0, 0, 0, 0\)/, "idle scrollbar thumb is transparent");
-    assert.match(before.mask, /linear-gradient/, "overflow uses a gradient mask");
-    if (!phone) {
-      await tabs.hover();
-      assert.notEqual(await tabs.evaluate(node => getComputedStyle(node).scrollbarColor), before.color, "hover reveals the scrollbar");
-      assert.equal(await tabs.evaluate(node => node.clientHeight), before.height, "hover does not change row height");
-      const first = tabs.getByRole("button").first();
-      await first.focus();
-      await page.mouse.move(5,5);
-      assert.notEqual(await tabs.evaluate(node => getComputedStyle(node).scrollbarColor), before.color, "keyboard focus reveals the scrollbar");
+    const initialPanel = page.locator("[data-provider-usage-panel] article");
+    const panelBox = await initialPanel.boundingBox();
+    const tabLayout = await tabs.evaluate(node => ({width:node.clientWidth, contentWidth:node.scrollWidth, flexWrap:getComputedStyle(node).flexWrap}));
+    assert.equal(tabLayout.flexWrap, "wrap", "provider tabs wrap only when the viewport cannot hold them all");
+    assert.ok(tabLayout.contentWidth <= tabLayout.width + 1, "all provider tabs fit without horizontal scrolling");
+    if (!phone) assert.ok(panelBox.width > 272, "the panel expands to fit all provider tabs");
+    const tabBoxes = await tabs.getByRole("button").evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return {left:box.left, right:box.right, top:box.top};
+    }));
+    for (const box of tabBoxes) {
+      assert.ok(box.left >= panelBox.x - 1 && box.right <= panelBox.x + panelBox.width + 1, "every provider tab fits inside the panel");
     }
-    await tabs.evaluate(node => {node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2;});
-    await expect(tabs).toHaveAttribute("data-overflow-start", "true");
-    await expect(tabs).toHaveAttribute("data-overflow-end", "true");
-    await tabs.evaluate(node => {node.scrollLeft = node.scrollWidth;});
-    await expect(tabs).toHaveAttribute("data-overflow-end", "false");
+    if (!phone) {
+      assert.ok(tabBoxes.every(box => Math.abs(box.top - tabBoxes[0].top) < 1),
+        "desktop tabs stay on one row when the panel expands");
+    }
+    if (!phone) {
+      const claudeTab = tabs.getByRole("button", {name:"Claude", exact:true});
+      await claudeTab.dragTo(tabs.getByRole("button", {name:"Codex / OpenAI", exact:true}));
+      await expect(tabs.getByRole("button").first()).toHaveAttribute("data-provider", "claude");
+      await claudeTab.focus();
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Alt+ArrowRight");
+        assert.equal(
+          await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("data-provider")),
+          "claude",
+          "keyboard focus follows the moved provider tab",
+        );
+      }
+      const restored = await tabs.getByRole("button").evaluateAll(nodes => nodes.map(node => node.dataset.provider));
+      assert.deepEqual(restored, ["codex", "copilot", "cursor", "antigravity", "claude", "augment"],
+        "drag-and-drop and Alt+Arrow reorder provider tabs");
+    }
     const antigravityTab = tabs.getByRole("button", {name:"Antigravity",exact:true});
     if (phone) await antigravityTab.tap(); else await antigravityTab.click();
     await expect(trigger).toHaveText("52%");
@@ -116,6 +131,9 @@ try {
     assert.ok(await tabs.getByRole("button", {name:"Antigravity",exact:true}).locator("svg").count());
     assert.equal(await tabs.getByRole("button", {name:"Gemini",exact:true}).count(), 0);
     const gemini = page.locator('[data-antigravity-quota-group="Gemini"]');
+    const geminiFiveHour = await gemini.getByText("5-hour", {exact:true}).boundingBox();
+    const geminiWeekly = await gemini.getByText("Weekly", {exact:true}).boundingBox();
+    assert.ok(geminiFiveHour.y < geminiWeekly.y, "shorter Antigravity limits render first");
     const weekly = gemini.getByRole("meter", {name:"Gemini Weekly usage"});
     await expect(weekly).toHaveAttribute("aria-valuetext", "52% used");
     await expect(weekly).toHaveAttribute("aria-valuenow", "51.85");
@@ -132,6 +150,9 @@ try {
     const partnerSummary = partner.locator(":scope > summary");
     if (phone) await partnerSummary.tap(); else await partnerSummary.press("Enter");
     await expect(partner.getByText("0% used", {exact:true})).toHaveCount(2);
+    const partnerFiveHour = await partner.getByText("5-hour", {exact:true}).boundingBox();
+    const partnerWeekly = await partner.getByText("Weekly", {exact:true}).boundingBox();
+    assert.ok(partnerFiveHour.y < partnerWeekly.y, "shorter limits render first in every Antigravity group");
 
     data.tab_percentage = true;
     data.providers = providers.map(provider => provider.provider === "antigravity" ? {
@@ -187,14 +208,9 @@ try {
     await expect(tabs.getByRole("button", {name:"OpenCode",exact:true})).toHaveText("OpenCode");
     if (!phone) await tabs.hover();
     const fourTabs = await tabs.evaluate(node => ({
-      width:node.clientWidth, contentWidth:node.scrollWidth, scrollLeft:node.scrollLeft,
-      mask:getComputedStyle(node).maskImage,
+      width:node.clientWidth, contentWidth:node.scrollWidth,
     }));
-    assert.equal(fourTabs.contentWidth, fourTabs.width, "four provider tabs fit without scrolling");
-    assert.equal(fourTabs.scrollLeft, 0);
-    assert.equal(fourTabs.mask, "none", "four provider tabs have no edge fade");
-    await expect(tabs).toHaveAttribute("data-overflow-start", "false");
-    await expect(tabs).toHaveAttribute("data-overflow-end", "false");
+    assert.ok(fourTabs.contentWidth <= fourTabs.width + 1, "four provider tabs fit without scrolling");
     data.opencode_accounts = { active: "fixture-a", accounts: [
       { id: "fixture-a", label: "Personal" }, { id: "fixture-b", label: "Work" },
     ] };
@@ -303,7 +319,7 @@ try {
     }
     assert.deepEqual(errors, []);
     results.push({viewport:phone?"390×844 touch emulation":"1280×900 desktop",browser:browser.version(),status:"passed",
-      checks:["edge fades",...(phone?["touch activation","44px tab targets"]:["scrollbar hover/focus","no layout shift"]),
+      checks:["panel expands to fit provider tabs","shorter limits render first",...(phone?["touch activation","44px tab targets"]:["drag-and-drop and keyboard reorder","no layout shift"]),
         "toolbar percentages update with provider selection","four provider tabs fit without scrolling","percentage tab labels","OpenCode OAuth switch and quota refresh","Antigravity used quota and disclosures","Antigravity icon-only display, cached percentage and recovery","exact Copilot credits","allowance setting",
         "shared settings control geometry and interaction","Status drawer",
         "unknown allowance and observed zero","no horizontal page overflow"]});
