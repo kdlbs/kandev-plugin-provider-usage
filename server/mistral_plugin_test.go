@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kdlbs/kandev/pluginsdk"
 )
 
 // readyMistralResolver returns a resolver seam that resolves a ready env
@@ -237,4 +239,21 @@ func TestMistralProjection_ScopedAPIWindowStaysOutOfPeak(t *testing.T) {
 	require.Equal(t, true, api["scoped"])
 	warnings, _ := record["warnings"].([]any)
 	require.Contains(t, warnings, "A scoped usage window is exhausted.")
+}
+
+func TestMistralSessionResolvesOnlyWhenMistralIsRead(t *testing.T) {
+	sessions := []pluginsdk.Session{{ID: "s", TaskID: "t", AgentRegistryID: "mistral-vibe-acp"}}
+	for name, tc := range map[string]struct {
+		cfg  map[string]any
+		want string
+	}{
+		"not read":         {map[string]any{}, ""},
+		"Vibe login":       {map[string]any{"mistral_vibe_enabled": "on"}, "mistral"},
+		"CodexBar list":    {map[string]any{"codexbar_providers": "claude,mistral"}, "mistral"},
+		"CodexBar all":     {map[string]any{"codexbar_providers": "all"}, "mistral"},
+		"paused in a list": {map[string]any{"codexbar_providers": "mistral", "disabled_providers": "mistral"}, ""},
+	} {
+		p := newTestPlugin(t, tc.cfg, sessions, nil)
+		require.Equal(t, tc.want, p.resolveProvider(context.Background(), "t", "s"), name)
+	}
 }

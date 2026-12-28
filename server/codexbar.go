@@ -287,7 +287,6 @@ var providerMatches = []providerMatch{
 	{"opencodego", []string{"opencode", "opencodego"}},
 	{"augment", []string{"augment", "auggie"}},
 	{"amp", []string{"amp"}},
-	{"mistral", []string{"mistral", "vibe"}},
 }
 
 // registryProviders maps Kandev's built-in agents to the provider whose account
@@ -304,19 +303,22 @@ var registryProviders = map[string]string{
 	"devin-acp":        "devin",
 	"gemini":           "gemini",
 	"grok-acp":         "grok",
+	"mistral-vibe-acp": "mistral",
 	"opencode-acp":     "opencodego",
 }
 
 // providerForSession maps a kandev session to a codexbar provider id. The agent
 // ID decides for built-in agents. Other sessions are matched on the agent
-// profile name, display name, and model. Returns "" when nothing matches.
+// display name, profile name, and model; Mistral on the display name only,
+// because "vibe" is an ordinary word in profile names. Returns "" when nothing
+// matches.
 func providerForSession(s pluginsdk.Session) string {
 	if provider := registryProviders[s.RegistryID()]; provider != "" {
 		return provider
 	}
 	// An agent can run another vendor's model. Its account supplies the quota,
 	// so resolve the agent before falling back to the model name.
-	for _, field := range []string{s.AgentDisplayName, s.AgentProfileName, s.Model} {
+	for i, field := range []string{s.AgentDisplayName, s.AgentProfileName, s.Model} {
 		hay := strings.ToLower(field)
 		words := strings.FieldsFunc(hay, func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
@@ -328,6 +330,9 @@ func providerForSession(s pluginsdk.Session) string {
 					return m.provider
 				}
 			}
+		}
+		if i == 0 && (strings.Contains(hay, "mistral") || strings.Contains(hay, "vibe")) {
+			return "mistral"
 		}
 	}
 	return ""

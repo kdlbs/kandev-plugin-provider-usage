@@ -1014,6 +1014,12 @@ func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) 
 	report.Providers = append(report.Providers, *usage)
 }
 
+// codexbarReadsMistral reports whether the operator's CodexBar list has Mistral.
+func (p *plugin) codexbarReadsMistral(ctx context.Context) bool {
+	return !providerDisabled(p.config(ctx), "mistral") &&
+		slices.ContainsFunc(p.configuredProviders(ctx), func(id string) bool { return id == "mistral" || id == providersAll })
+}
+
 func mistralVibeEnabled(cfg map[string]any) bool {
 	return cfg[configKeyMistralVibe] == "on" && !providerDisabled(cfg, "mistral")
 }
@@ -1373,9 +1379,9 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 				return providerOmp
 			}
 			provider := providerForSession(s)
-			// Mistral sessions resolve only for operators who turned the Vibe
-			// reading on, so nobody else's session starts a new CodexBar query.
-			if provider == "mistral" && !mistralVibeEnabled(cfg) {
+			// A Mistral session resolves only when Mistral is read anyway, so it
+			// never starts a CodexBar query nobody asked for.
+			if provider == "mistral" && !mistralVibeEnabled(cfg) && !p.codexbarReadsMistral(ctx) {
 				return ""
 			}
 			return provider
