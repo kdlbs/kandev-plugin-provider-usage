@@ -102,15 +102,11 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	// recovery is when each exhausted account's last blocking window resets,
 	// or zero when one of them does not say.
 	recovery := map[int]time.Time{}
-	omp := u.Provider == providerOmp
 	block := func(account int, until time.Time) {
-		at, blocked := recovery[account]
-		replace := until.IsZero() || !at.IsZero() && until.After(at)
-		if !omp {
-			// Other providers report the first upcoming reset.
-			replace = until.After(now) && (!at.After(now) || until.Before(at))
+		if !until.After(now) {
+			until = time.Time{} // still full after its reset, so that time says nothing
 		}
-		if !blocked || replace {
+		if at, blocked := recovery[account]; !blocked || until.IsZero() || !at.IsZero() && until.After(at) {
 			recovery[account] = until
 		}
 	}
@@ -134,10 +130,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter || u.outdated
 		}
 		accounts[w.Account] = true
-		full, scoped := w.UtilizationPct >= 100, w.Scoped || w.partOnly
-		if omp {
-			full = w.exhausted(fetched, now)
-		}
+		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly
 		until := w.ResetAt
 		if overage := w.overageResetAt; !overage.IsZero() {
 			if !overage.After(now) {
@@ -172,7 +165,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
 			warnings = append(warnings, "Augment display budget reached; provider quota is unverified.")
 		}
-		if omp && w.UsageUnknown {
+		if w.UsageUnknown {
 			continue // the schema has no unknown percentage; the state covers it
 		}
 		percent := boundedPercent(w.UtilizationPct)
@@ -217,11 +210,14 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	if !fetched.IsZero() {
 		r["fetched_at"] = fetched.Format(time.RFC3339)
 	}
-	if !earliest.IsZero() {
-		r["reason"] = map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": false, "reset_at": earliest.UTC().Format(time.RFC3339)}
-	} else if u.balance != nil && state == "quota_exhausted" {
+	if state == "quota_exhausted" {
 		// A prepaid balance is topped up by the user, so no reset time applies.
-		r["reason"] = map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": true}
+		// Without a known reset time, the reason still tells agents why.
+		reason := map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": u.balance != nil}
+		if !earliest.IsZero() {
+			reason["reset_at"] = earliest.UTC().Format(time.RFC3339)
+		}
+		r["reason"] = reason
 	}
 	if len(warnings) > 0 {
 		r["warnings"] = warnings

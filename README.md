@@ -80,6 +80,13 @@ telemetry, unavailable providers, missing configuration, unsupported providers,
 and unknown errors. The structured result contains only normalized metadata and
 never raw provider errors, account identifiers, or credentials.
 
+A limit counts as reached until its reset time passes. A provider is
+`quota_exhausted` while a limit on the whole account is reached. Narrower limits,
+such as Claude's Sonnet or Opus limit, only add a warning. `reason.reset_at` is
+when the last of the reached account limits resets. It is left out when one of
+them has no known reset time. An outdated reading is `telemetry_stale`, whatever
+it says about limits.
+
 Providers with a recognized account balance have no usage windows in the result.
 Their availability is `available`, or `quota_exhausted` when the balance is empty
 or cannot be used. The amount itself is not included.
