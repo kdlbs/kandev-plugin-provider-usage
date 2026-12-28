@@ -24,7 +24,9 @@ const (
 	webhookKeyStatus    = "status"
 	webhookKeyProviders = "providers"
 	webhookKeySession   = "session"
-	webhookKeyOverview  = "overview"
+	// webhookKeySessionProvider only names the provider; it never reads usage.
+	webhookKeySessionProvider = "session-provider"
+	webhookKeyOverview        = "overview"
 
 	// probeTimeout bounds a `--version` check; perProviderTimeout bounds a single
 	// provider's usage run; reportTimeout bounds the whole providers report (all
@@ -46,6 +48,7 @@ const (
 	configKeyHighThreshold = "display_threshold_high"
 	configKeyPillProviders = "display_pill_providers"
 	configKeyStatusBarMode = "display_status_bar_mode"
+	configKeyFollowSession = "display_follow_session" // "off" (default) or "on"
 
 	configKeyAugmentToken    = "augment_api_token"
 	configKeyAugmentEmail    = "augment_email"
@@ -366,6 +369,9 @@ func (p *plugin) HandleWebhook(ctx context.Context, req *pluginsdk.WebhookReques
 		return jsonResponse(200, p.statusJSON(ctx, refresh)), nil
 	case webhookKeyProviders:
 		return jsonResponse(200, p.providersJSON(ctx, refresh)), nil
+	case webhookKeySessionProvider:
+		provider := p.resolveProvider(ctx, query.Get("task_id"), query.Get("active"))
+		return jsonResponse(200, marshalOr(map[string]string{"provider": provider}, `{"provider":""}`)), nil
 	case webhookKeySession:
 		return jsonResponse(200, p.sessionJSON(ctx, query.Get("task_id"), query.Get("active"), refresh)), nil
 	case webhookKeyOverview:
@@ -541,7 +547,9 @@ type AllProvidersReport struct {
 	HighThreshold     float64            `json:"high_threshold"`
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
-	StatusBarMode      string   `json:"status_bar_mode"`
+	StatusBarMode string `json:"status_bar_mode"`
+	// FollowSession asks the UI to show the focused session's provider.
+	FollowSession      bool     `json:"follow_session"`
 	StatusBarProviders []string `json:"status_bar_providers,omitempty"`
 	TabPercentage      bool     `json:"tab_percentage"`
 	// PollMinutes is the background refresh interval, echoed so the UI can show
@@ -720,6 +728,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		WarnThreshold:      warn,
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
+		FollowSession:      cfg[configKeyFollowSession] == "on",
 		StatusBarProviders: parseProviderList(statusProviders),
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},

@@ -44,6 +44,7 @@
 
 ### Added
 
+- Optionally show the provider of the agent session you have open. Off by default.
 - omp as a provider: its card lists the limits of every account signed in to the omp CLI. This provider is off by default.
 - Choose which providers to show from one dropdown in Shared settings.
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.

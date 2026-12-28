@@ -1545,3 +1545,44 @@ for (const count of [0, 1, 2]) {
     app.unmount();
   });
 }
+
+const sessionRequests = app => app.requests.filter(r => r.url.startsWith("webhooks/session-provider"));
+
+async function mountSession(data, saved = "claude") {
+  const app = mount("chat-top-bar", { taskId: "t1", activeSessionId: "s1" }, saved);
+  app.render();
+  app.requests[0].resolve(data);
+  await flush();
+  app.render();
+  return app;
+}
+const label = tree => trigger(tree).props.label;
+
+test("the top bar ignores the session unless following is turned on", async () => {
+  const app = await mountSession(snapshot);
+  assert.equal(sessionRequests(app).length, 0);
+  assert.match(label(app.render()), /17%/);
+});
+
+test("following shows each session's provider until a tab is picked", async () => {
+  const app = await mountSession({ ...snapshot, follow_session: true });
+  assert.equal(sessionRequests(app)[0].url, "webhooks/session-provider?task_id=t1&active=s1");
+  sessionRequests(app)[0].resolve({ provider: "codex" });
+  await flush();
+  assert.match(label(app.render()), /61%/);
+  assert.equal(app.saved, "claude", "following does not overwrite the saved tab");
+
+  app.render({ taskId: "t2", activeSessionId: "s2" });
+  sessionRequests(app)[1].resolve({ provider: "claude" });
+  await flush();
+  assert.match(label(app.render()), /17%/);
+});
+
+test("following keeps the saved tab when the session has no usage card", async () => {
+  for (const provider of ["", "gemini"]) {
+    const app = await mountSession({ ...snapshot, follow_session: true }, "codex");
+    sessionRequests(app)[0].resolve({ provider });
+    await flush();
+    assert.match(label(app.render()), /61%/);
+  }
+});

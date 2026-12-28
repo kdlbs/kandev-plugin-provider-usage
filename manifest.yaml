@@ -116,6 +116,10 @@ webhooks:
     description: "Save a verified Cursor team selection and refresh its usage."
     method: "POST"
     access: authenticated
+  - key: "session-provider"
+    description: "Name the provider of one agent session, without reading usage (GET; ?task_id=&active=)."
+    method: "GET"
+    access: authenticated
   - key: "update"
     description: "Update the managed CodexBar CLI to the latest stable release, verify it and persist the selection (POST)."
     method: "POST"
@@ -266,6 +270,14 @@ config_schema:
         How to show providers billed from a prepaid balance, such as DeepSeek.
         Amount shows the money or credits left. Bar keeps CodexBar's percentage
         where it reports one.
+    display_follow_session:
+      type: string
+      enum: ["off", "on"]
+      default: "off"
+      title: "Display · Follow the active session"
+      description: >-
+        Show the provider of the agent session you have open in the top bar and
+        status bar. A tab you pick stays until you switch sessions.
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]

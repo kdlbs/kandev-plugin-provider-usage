@@ -780,6 +780,54 @@ function useTopBarProviderPreference(React) {
   }];
 }
 
+// A tab picked by hand while following holds until the session changes. It is
+// shared by the top bar and the status bar.
+var sessionPin = null;
+var sessionPinListeners = new Set();
+
+function setSessionPin(pin) {
+  sessionPin = pin;
+  sessionPinListeners.forEach(function (listener) { listener(pin); });
+}
+
+// useShownProvider is the saved tab, or the focused session's provider when the
+// operator turned that on. Without a usage card for it, the saved tab stays.
+function useShownProvider(React, host, data, ctx) {
+  var preference = useTopBarProviderPreference(React);
+  var saved = preference[0];
+  var sessionId = data && data.follow_session ? ctx.activeSessionId || "" : "";
+  var taskId = ctx.activeTaskId || ctx.taskId || "";
+  var resolvedHook = React.useState(null);
+  var resolved = resolvedHook[0], setResolved = resolvedHook[1];
+  var pinHook = React.useState(sessionPin);
+  var setPin = pinHook[1];
+  React.useEffect(function () {
+    sessionPinListeners.add(setPin);
+    return function () { sessionPinListeners.delete(setPin); };
+  }, []);
+  React.useEffect(function () {
+    if (!sessionId) return undefined;
+    var current = true;
+    if (sessionPin && sessionPin.session !== sessionId) setSessionPin(null);
+    host.api.fetch("webhooks/session-provider?task_id=" + encodeURIComponent(taskId) + "&active=" + encodeURIComponent(sessionId))
+      .then(function (response) { return response.ok === false ? null : response.json(); })
+      .then(function (body) { if (current) setResolved({ session: sessionId, provider: body && body.provider || "" }); })
+      .catch(function () {}); // the saved tab stays
+    return function () { current = false; };
+  }, [sessionId, taskId]);
+
+  var shown = saved;
+  if (sessionId) {
+    var followed = resolved && resolved.session === sessionId ? resolved.provider : "";
+    if (sessionPin && sessionPin.session === sessionId) shown = sessionPin.provider;
+    else if (providerByName(data.providers, followed)) shown = followed;
+  }
+  return [shown, function (provider) {
+    preference[1](provider);
+    if (sessionId) setSessionPin({ session: sessionId, provider: provider });
+  }];
+}
+
 // Long-lived credits need calendar dates, not day-and-hour ticking counters.
 // Keep the exact local timestamp available in the expanded inventory as well.
 function resetCreditExpiry(at, now) {
@@ -1298,9 +1346,9 @@ function makeTopBarStatus(host) {
     var snapshot = useUsageSnapshot(host, false);
     var state = snapshot[0];
     var load = snapshot[1];
-    var preference = useTopBarProviderPreference(React);
-    var selectedProvider = preference[0];
-    var selectProvider = preference[1];
+    var shown = useShownProvider(React, host, state.data, ctx);
+    var selectedProvider = shown[0];
+    var selectProvider = shown[1];
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
@@ -1655,9 +1703,9 @@ function makeAppStatusBarUsage(host) {
     var snapshot = useUsageSnapshot(host, true);
     var state = snapshot[0];
     var load = snapshot[1];
-    var preference = useTopBarProviderPreference(React);
-    var selectedProvider = preference[0];
-    var selectProvider = preference[1];
+    var shown = useShownProvider(React, host, state.data, ctx);
+    var selectedProvider = shown[0];
+    var selectProvider = shown[1];
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
@@ -2114,6 +2162,7 @@ var SETTINGS_FIELDS = {
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
   display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
+  display_follow_session: { label: "Follow the active session", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Shows the provider of the agent session you have open, when it can be told from the agent." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -2782,7 +2831,7 @@ function makeSettingsStatus(host) {
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
           h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
-            field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_balance"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+            field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_balance"), field("display_follow_session"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command"),
