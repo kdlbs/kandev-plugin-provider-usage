@@ -229,6 +229,14 @@ config_schema:
       type: string
       title: "omp · CLI path"
       description: "Leave empty to use the omp command on PATH."
+    mistral_vibe_enabled:
+      type: string
+      enum: ["off", "on"]
+      default: "off"
+      title: "Mistral · Use Vibe login"
+      description: >-
+        Read the Vibe Code plan and API budget with the login stored by the Vibe
+        CLI. CodexBar's own Mistral provider works without this.
     opencodego_login:
       type: string
       enum: ["auto", "v2_oauth", "auth_json"]
