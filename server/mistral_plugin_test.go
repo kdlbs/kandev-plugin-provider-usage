@@ -21,10 +21,6 @@ func stateMistralResolver(state mistralCredState) func() mistralCredential {
 	return func() mistralCredential { return mistralCredential{state: state} }
 }
 
-func stateMistralResolverVibeDetected(state mistralCredState, detected bool) func() mistralCredential {
-	return func() mistralCredential { return mistralCredential{state: state, vibeDetected: detected} }
-}
-
 func mistralBillingGetter(status int) jsonGetter {
 	return fakeGetter(nil, map[string]postResp{
 		"/v1/billing/subscription": {200, mistralSubscriptionSample},
@@ -52,9 +48,10 @@ func findUnavailable(report *AllProvidersReport, id string) *ProviderError {
 
 func TestHandleWebhook_ProvidersIncludesMistral(t *testing.T) {
 	cfg := codexbarConfig(map[string]any{
-		"codexbar_providers": "codex",
-		"augment_api_token":  "tok",
-		"augment_email":      "a@b.com",
+		"codexbar_providers":   "codex",
+		"mistral_vibe_enabled": "on",
+		"augment_api_token":    "tok",
+		"augment_email":        "a@b.com",
 	})
 	p := newTestPlugin(t, cfg, nil, perProviderRunner(nil))
 	p.now = midMonth
@@ -86,7 +83,7 @@ func TestHandleWebhook_ProvidersIncludesMistral(t *testing.T) {
 func TestHandleWebhook_DegradedPathIncludesMistral(t *testing.T) {
 	// No codexbar_command and no PATH lookup: the resolve fails cleanly and
 	// the report is degraded, but independent API readings must still appear.
-	p := newTestPlugin(t, map[string]any{}, nil, func(context.Context, string, ...string) ([]byte, error) {
+	p := newTestPlugin(t, map[string]any{"mistral_vibe_enabled": "on"}, nil, func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("no codexbar in tests")
 	})
 	p.now = midMonth
@@ -104,20 +101,21 @@ func TestHandleWebhook_DegradedPathIncludesMistral(t *testing.T) {
 	require.Len(t, m.Windows, 2)
 }
 
-func TestProviderList_ExcludesMistral(t *testing.T) {
-	p := newTestPlugin(t, codexbarConfig(map[string]any{
-		"codexbar_providers": "mistral,codex,augment",
-	}), nil, perProviderRunner(nil))
-	providers := p.providerList(context.Background())
-	require.Equal(t, []string{"codex"}, providers,
-		"mistral and augment are independent-API providers, never codexbar targets")
+func TestProviderList_LeavesMistralToCodexbar(t *testing.T) {
+	for _, vibe := range []string{"off", "on"} {
+		p := newTestPlugin(t, codexbarConfig(map[string]any{
+			"codexbar_providers": "mistral,codex,augment", "mistral_vibe_enabled": vibe,
+		}), nil, perProviderRunner(nil))
+		require.Equal(t, []string{"mistral", "codex"}, p.providerList(context.Background()))
+	}
 }
 
 func TestHandleWebhook_MistralFailureDoesNotBlockOthers(t *testing.T) {
 	cfg := codexbarConfig(map[string]any{
-		"codexbar_providers": "codex",
-		"augment_api_token":  "tok",
-		"augment_email":      "a@b.com",
+		"codexbar_providers":   "codex",
+		"mistral_vibe_enabled": "on",
+		"augment_api_token":    "tok",
+		"augment_email":        "a@b.com",
 	})
 	p := newTestPlugin(t, cfg, nil, perProviderRunner(nil))
 	p.now = midMonth
@@ -141,35 +139,58 @@ func TestHandleWebhook_MistralFailureDoesNotBlockOthers(t *testing.T) {
 	require.Nil(t, findProvider(&report, "mistral"), "a failed read is never a measured zero")
 }
 
-// --- login states ---------------------------------------------------------------
+// --- opt-in and login states ----------------------------------------------------
 
-func TestHandleWebhook_MistralNoLoginSilentUnlessEnabled(t *testing.T) {
-	// No Vibe login anywhere and the operator never mentioned mistral: the
-	// reading stays silent rather than nagging every plugin user.
-	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
-	p.mistralResolve = stateMistralResolver(mistralCredSetup)
-
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
+func TestMistralVibeOffNeverReadsTheLogin(t *testing.T) {
+	// Naming mistral for CodexBar is not an opt-in to the Vibe login.
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "mistral,codex"}), nil, perProviderRunner(nil))
+	p.mistralResolve = func() mistralCredential {
+		t.Error("the Vibe login must not be read while the setting is off")
+		return mistralCredential{}
+	}
 	var report AllProvidersReport
-	require.NoError(t, json.Unmarshal(resp.Body, &report))
-	require.Nil(t, findProvider(&report, "mistral"))
-	require.Nil(t, findUnavailable(&report, "mistral"))
+	require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
+}
 
-	// Operator explicitly enabled mistral: the setup state becomes visible.
-	p2 := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "mistral,codex"}), nil, perProviderRunner(nil))
-	p2.mistralResolve = stateMistralResolver(mistralCredSetup)
-	resp2, err := p2.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
-	var report2 AllProvidersReport
-	require.NoError(t, json.Unmarshal(resp2.Body, &report2))
-	un := findUnavailable(&report2, "mistral")
-	require.NotNil(t, un, "explicitly enabled mistral shows its setup state")
-	require.Equal(t, "not_configured", un.Kind)
+func TestHandleWebhook_MistralVibeOnShowsLoginStates(t *testing.T) {
+	for state, kind := range map[mistralCredState]string{mistralCredSetup: "not_configured", mistralCredUnavailable: "provider_unavailable"} {
+		p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex", "mistral_vibe_enabled": "on"}), nil, perProviderRunner(nil))
+		p.mistralResolve = stateMistralResolver(state)
+		var report AllProvidersReport
+		require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
+		un := findUnavailable(&report, "mistral")
+		require.NotNil(t, un, state)
+		require.Equal(t, kind, un.Kind)
+	}
+}
+
+func TestMergeMistralKeepsOneEntry(t *testing.T) {
+	codexbar := ProviderUsage{Provider: "mistral", Source: "web"}
+	vibe := ProviderUsage{Provider: "mistral", Source: "billing"}
+	failure := ProviderError{Provider: "mistral", Kind: "not_configured"}
+	for _, tt := range []struct {
+		name                string
+		report, vibe        AllProvidersReport
+		source              string
+		failures, providers int
+	}{
+		{"both read", AllProvidersReport{Providers: []ProviderUsage{codexbar}}, AllProvidersReport{Providers: []ProviderUsage{vibe}}, "billing", 0, 1},
+		{"only Vibe reads", AllProvidersReport{Unavailable: []ProviderError{failure}}, AllProvidersReport{Providers: []ProviderUsage{vibe}}, "billing", 0, 1},
+		{"only CodexBar reads", AllProvidersReport{Providers: []ProviderUsage{codexbar}}, AllProvidersReport{Unavailable: []ProviderError{failure}}, "web", 0, 1},
+		{"neither reads", AllProvidersReport{Unavailable: []ProviderError{failure}}, AllProvidersReport{Unavailable: []ProviderError{failure}}, "", 1, 0},
+		{"Vibe off", AllProvidersReport{Providers: []ProviderUsage{codexbar}}, AllProvidersReport{}, "web", 0, 1},
+	} {
+		mergeMistral(&tt.report, tt.vibe)
+		require.Len(t, tt.report.Providers, tt.providers, tt.name)
+		require.Len(t, tt.report.Unavailable, tt.failures, tt.name)
+		if tt.providers > 0 {
+			require.Equal(t, tt.source, tt.report.Providers[0].Source, tt.name)
+		}
+	}
 }
 
 func TestHandleWebhook_MistralExpiredLoginShowsReauth(t *testing.T) {
-	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
+	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex", "mistral_vibe_enabled": "on"}), nil, perProviderRunner(nil))
 	p.mistralResolve = stateMistralResolver(mistralCredReauth)
 
 	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
@@ -216,47 +237,4 @@ func TestMistralProjection_ScopedAPIWindowStaysOutOfPeak(t *testing.T) {
 	require.Equal(t, true, api["scoped"])
 	warnings, _ := record["warnings"].([]any)
 	require.Contains(t, warnings, "A scoped usage window is exhausted.")
-}
-
-func TestHandleWebhook_MistralUnavailableSilentWithoutOptInOrVibe(t *testing.T) {
-	// Keyring store unconsultable, operator never enabled mistral, and no
-	// Vibe presence on the host: the reading stays silent instead of nagging
-	// every plugin user.
-	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
-	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, false)
-
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
-	var report AllProvidersReport
-	require.NoError(t, json.Unmarshal(resp.Body, &report))
-	require.Nil(t, findProvider(&report, "mistral"))
-	require.Nil(t, findUnavailable(&report, "mistral"))
-}
-
-func TestHandleWebhook_MistralUnavailableShownWhenVibeDetected(t *testing.T) {
-	// The host visibly runs Vibe, so a credential store failure is
-	// actionable and stays visible without an explicit opt-in.
-	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "codex"}), nil, perProviderRunner(nil))
-	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, true)
-
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
-	var report AllProvidersReport
-	require.NoError(t, json.Unmarshal(resp.Body, &report))
-	un := findUnavailable(&report, "mistral")
-	require.NotNil(t, un, "a Vibe host shows its credential store failure")
-	require.Equal(t, "provider_unavailable", un.Kind)
-}
-
-func TestHandleWebhook_MistralUnavailableShownWhenEnabled(t *testing.T) {
-	p := newTestPlugin(t, codexbarConfig(map[string]any{"codexbar_providers": "mistral,codex"}), nil, perProviderRunner(nil))
-	p.mistralResolve = stateMistralResolverVibeDetected(mistralCredUnavailable, false)
-
-	resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
-	require.NoError(t, err)
-	var report AllProvidersReport
-	require.NoError(t, json.Unmarshal(resp.Body, &report))
-	un := findUnavailable(&report, "mistral")
-	require.NotNil(t, un, "an explicitly enabled mistral shows its unavailable state")
-	require.Equal(t, "provider_unavailable", un.Kind)
 }

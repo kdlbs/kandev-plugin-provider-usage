@@ -78,21 +78,16 @@ type mistralCredential struct {
 	kind  mistralCredKind
 	state mistralCredState
 	token string
-	// vibeDetected reports whether a Vibe presence is visible on this host
-	// (VIBE_HOME set or the Vibe home directory present). Unavailable states
-	// surface only to operators who opted in or actually use Vibe.
-	vibeDetected bool
 }
 
 // mistralResolver resolves the existing Vibe login read-only. Every source is
 // a seam so tests can script them without touching the real environment.
 type mistralResolver struct {
-	getenv    func(string) string
-	keyring   func(service, account string) (string, error)
-	readFile  func(path string) ([]byte, error)
-	homeDir   func() (string, error)
-	dirExists func(path string) bool
-	now       func() time.Time
+	getenv   func(string) string
+	keyring  func(service, account string) (string, error)
+	readFile func(path string) ([]byte, error)
+	homeDir  func() (string, error)
+	now      func() time.Time
 }
 
 // resolve walks Vibe's precedence and returns the first usable credential.
@@ -124,24 +119,9 @@ func (r *mistralResolver) resolve() mistralCredential {
 	}
 
 	if keyringErr != nil {
-		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+		return mistralCredential{state: mistralCredUnavailable}
 	}
-	return mistralCredential{state: mistralCredSetup, vibeDetected: r.vibeDetected()}
-}
-
-// vibeDetected reports whether a Vibe presence is visible on this host:
-// VIBE_HOME set in the environment or the Vibe home directory present. A
-// keyring failure says nothing about users who never had Vibe, so callers use
-// this to keep unavailable states silent for them.
-func (r *mistralResolver) vibeDetected() bool {
-	if strings.TrimSpace(r.getenv("VIBE_HOME")) != "" {
-		return true
-	}
-	dir, ok := r.vibeHomeDir()
-	if !ok || r.dirExists == nil {
-		return false
-	}
-	return r.dirExists(dir)
+	return mistralCredential{state: mistralCredSetup}
 }
 
 // vibeHomeDir resolves $VIBE_HOME, defaulting to ~/.vibe.
@@ -314,7 +294,7 @@ func (r *mistralResolver) resolveOIDC() mistralCredential {
 	case "keyring":
 		entry, err := r.readOIDCKeyringEntry()
 		if err != nil {
-			return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+			return mistralCredential{state: mistralCredUnavailable}
 		}
 		if entry == nil {
 			return mistralCredential{state: mistralCredSetup}
@@ -324,17 +304,17 @@ func (r *mistralResolver) resolveOIDC() mistralCredential {
 		return r.resolveOIDCFile()
 	case "memory":
 		// A memory store persists nothing another process can consult.
-		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+		return mistralCredential{state: mistralCredUnavailable}
 	case "":
 	default:
 		// Vibe raises on an invalid VIBE_TOKEN_STORE; fail closed the same way.
-		return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+		return mistralCredential{state: mistralCredUnavailable}
 	}
 	entry, keyringErr := r.readOIDCKeyringEntry()
 	if entry == nil {
 		cred := r.resolveOIDCFile()
 		if cred.state == mistralCredSetup && keyringErr != nil {
-			return mistralCredential{state: mistralCredUnavailable, vibeDetected: r.vibeDetected()}
+			return mistralCredential{state: mistralCredUnavailable}
 		}
 		return cred
 	}
@@ -581,19 +561,26 @@ func defaultMistralResolver() *mistralResolver {
 		keyring:  secretToolLookup,
 		readFile: os.ReadFile,
 		homeDir:  os.UserHomeDir,
-		dirExists: func(path string) bool {
-			info, err := os.Stat(path)
-			return err == nil && info.IsDir()
-		},
-		now: time.Now,
+		now:      time.Now,
 	}
 }
 
+// secretToolTimeout bounds one keyring lookup: a locked keyring can wait for a
+// prompt that nobody sees, and the report would wait with it.
+const secretToolTimeout = 5 * time.Second
+
 // secretToolLookup reads one SecretService entry via secret-tool. A missing
-// binary or a failing lookup service maps to errMistralKeyringUnsupported; an
-// empty result maps to errMistralKeyringNotFound.
+// binary maps to errMistralKeyringUnsupported, a failing or hanging service to
+// errMistralKeyringUnconsultable, and an empty result to
+// errMistralKeyringNotFound.
 func secretToolLookup(service, account string) (string, error) {
-	out, err := exec.Command("secret-tool", secretToolLookupArgs(service, account)...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), secretToolTimeout)
+	defer cancel()
+	out, err := runProcessTree(ctx, time.Second, "secret-tool", secretToolLookupArgs(service, account)...)
+	if ctx.Err() != nil {
+		// A killed lookup says nothing on stderr, which would read as not found.
+		return "", errMistralKeyringUnconsultable
+	}
 	if err != nil {
 		return "", classifySecretToolError(err)
 	}

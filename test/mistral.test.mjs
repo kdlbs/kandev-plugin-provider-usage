@@ -24,6 +24,7 @@ function loadHelpers() {
       " settingsConnection: typeof settingsConnection === 'function' ? settingsConnection : null," +
       " cleanWindow: typeof cleanWindow === 'function' ? cleanWindow : null," +
       " providerWindows: typeof providerWindows === 'function' ? providerWindows : null," +
+      " settingsProviderEnabled, applySettingsChanges," +
       " };",
     sandbox,
   );
@@ -44,8 +45,8 @@ function textOf(node) {
 
 const helpers = loadHelpers();
 
-test("mistral provider label is Mistral Vibe", () => {
-  assert.equal(helpers.providerLabel("mistral"), "Mistral Vibe");
+test("the card keeps the Mistral name that CodexBar users already see", () => {
+  assert.equal(helpers.providerLabel("mistral"), "Mistral");
 });
 
 test("mistral has a brand monogram icon", () => {
@@ -75,7 +76,7 @@ test("expired Vibe login renders Sign-in needed with a vibe login hint", () => {
     { code: "not_configured", message: "Vibe login expired; re-login required (`vibe login`)" },
     true,
     false,
-    {},
+    { mistral_vibe_enabled: "on" },
   );
   assert.equal(connection.label, "Sign-in needed");
   assert.equal(connection.tone, "warning");
@@ -154,4 +155,17 @@ test("providerWindows renders Vibe Code and API as separate rows", () => {
   assert.match(all, /API/);
   assert.match(all, /37\.5%|38%/); // percentage rendered
   assert.match(all, /EUR/); // currency detail rendered
+});
+
+test("the Vibe login is opt-in and never edits CodexBar's provider list", () => {
+  const config = { codexbar_providers: "claude" };
+  assert.equal(helpers.settingsProviderEnabled(config, "mistral"), false);
+
+  const on = helpers.applySettingsChanges(config, { mistral_vibe_enabled: "on" });
+  assert.equal(helpers.settingsProviderEnabled(on, "mistral"), true);
+  const resumed = helpers.applySettingsChanges({ ...on, disabled_providers: "mistral" }, { "enabled:mistral": true });
+  assert.equal(resumed.codexbar_providers, "claude");
+
+  // Without the Vibe login, Show usage adds CodexBar's provider as before.
+  assert.equal(helpers.applySettingsChanges(config, { "enabled:mistral": true }).codexbar_providers, "claude,mistral");
 });

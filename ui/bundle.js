@@ -199,7 +199,7 @@ var PROVIDER_LABELS = {
   opencodego: "OpenCode",
   amp: "Amp",
   augment: "Augment",
-  mistral: "Mistral Vibe",
+  mistral: "Mistral",
 };
 
 function providerLabel(id) {
@@ -558,7 +558,7 @@ function providerWindows(h, p, warn, high, translation) {
   if (p.provider !== "cursor") {
     return windows.map(function (w, i) {
       var pace = p.provider === "codex" ? w.pace : i < 2 ? paceFor[i] : null;
-      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace), false, p.provider === "mistral"));
+      return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace), false, p.provider === "mistral" && p.source === "billing"));
     });
   }
   // Missing plan-specific metrics are distinct from a reported 0% usage.
@@ -2164,6 +2164,7 @@ var SETTINGS_FIELDS = {
   copilot_monthly_credits: { label: "Included AI credits", type: "number", min: 0, hint: "Optional monthly allowance from GitHub, for example 25000. Fills a missing CodexBar total for display only. Leave empty to show only credits used when no total is reported. Does not change your billing limit." },
   codexbar_poll_minutes: { label: "Refresh every (minutes)", type: "number", min: 1, default: 5 },
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
+  mistral_vibe_enabled: { label: "Mistral: use Vibe login", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Reads your Vibe Code plan with the login from `vibe login`. CodexBar's own Mistral provider works without this." },
   display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
   display_follow_session: { label: "Follow the active session", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Shows the provider of the agent session you have open, when it can be told from the agent." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
@@ -2180,6 +2181,7 @@ var PROVIDER_SETTING_FIELDS = {
   copilot: ["copilot_monthly_credits"],
   cursor: ["cursor_cookie_header", "cursor_desktop_keychain", "cursor_agent_keychain"],
   augment: ["augment_api_token", "augment_email", "augment_monthly_budget", "augment_resource"],
+  mistral: ["mistral_vibe_enabled"],
 };
 
 function settingsList(value) {
@@ -2191,7 +2193,7 @@ function settingsProviderEnabled(config, id) {
   if (id === "omp" && config.omp_usage_enabled !== "on") return false;
   var allowed = settingsList(config.codexbar_providers);
   return settingsList(config.disabled_providers).indexOf(id) < 0 &&
-    (id === "augment" || id === "omp" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
+    (id === "augment" || id === "omp" || (id === "mistral" && config.mistral_vibe_enabled === "on") || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
 }
 
 function settingsValue(config, key) {
@@ -2226,7 +2228,8 @@ function applySettingsChanges(config, changed) {
         return;
       }
       var allowed = settingsList(next.codexbar_providers);
-      if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
+      var ownSource = id === "augment" || (id === "mistral" && next.mistral_vibe_enabled === "on");
+      if (value && !ownSource && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
         next.codexbar_providers = allowed.concat(id).join(",");
       }
       return;
@@ -2393,7 +2396,7 @@ function settingsConnection(provider, usage, failure, enabled, pending, config) 
       label: signIn ? "Sign-in needed" : "Unavailable", tone: "warning",
       summary: signIn ? "Check your " + name + " sign-in" : "Usage could not be read",
       hint: id === "augment" ? "Check the Analytics token and account email below, then refresh usage." :
-        id === "mistral" ? "Sign in with `vibe login` on the machine running Kandev — this plugin reuses that login read-only. Then refresh usage." :
+        id === "mistral" && config && config.mistral_vibe_enabled === "on" ? "Sign in with `vibe login` on the machine running Kandev — this plugin reuses that login read-only. Then refresh usage." :
         id === "cursor" ? "Check Connection details below. For encrypted Desktop sessions on macOS, use Desktop Safe Storage or Session cookie. Agent CLI Keychain applies only to agent login. Then reload teams and refresh usage." :
         signIn ? "Check your " + name + " sign-in on the machine running Kandev, then refresh usage. CodexBar diagnostics and updates are in Shared settings → Advanced." :
         "Refresh usage to retry. Check Connection details for service, network, or source errors. CodexBar diagnostics and updates are in Shared settings → Advanced.",
@@ -2835,7 +2838,9 @@ function makeSettingsStatus(host) {
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
           h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
-            field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_balance"), field("display_follow_session"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
+            field("codexbar_poll_minutes"),
+            providers.some(function (provider) { return provider.provider === "mistral"; }) ? null : field("mistral_vibe_enabled"),
+            field("display_tab_percentage"), field("display_balance"), field("display_follow_session"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
             h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command"),

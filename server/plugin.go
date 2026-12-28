@@ -50,6 +50,9 @@ const (
 	configKeyStatusBarMode = "display_status_bar_mode"
 	configKeyFollowSession = "display_follow_session" // "off" (default) or "on"
 
+	// configKeyMistralVibe opts into reading Mistral with the Vibe CLI's login.
+	configKeyMistralVibe = "mistral_vibe_enabled" // "off" (default) or "on"
+
 	configKeyAugmentToken    = "augment_api_token"
 	configKeyAugmentEmail    = "augment_email"
 	configKeyAugmentResource = "augment_resource"
@@ -773,7 +776,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 			cursorUnavailable(report, err)
 		}
 		p.appendAugment(ctx, report)
-		p.appendMistral(ctx, report)
+		var vibe AllProvidersReport
+		p.appendMistral(ctx, &vibe)
+		mergeMistral(report, vibe)
 		return report
 	}
 
@@ -806,8 +811,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	extras.Wait()
 	report.Providers = append(report.Providers, augment.Providers...)
 	report.Unavailable = append(report.Unavailable, augment.Unavailable...)
-	report.Providers = append(report.Providers, mistral.Providers...)
-	report.Unavailable = append(report.Unavailable, mistral.Unavailable...)
+	mergeMistral(report, mistral)
 	return report
 }
 
@@ -965,27 +969,15 @@ func (p *plugin) appendAugment(ctx context.Context, report *AllProvidersReport) 
 	report.Providers = append(report.Providers, *usage)
 }
 
-// appendMistral adds the Mistral Vibe Code subscription reading when a Vibe
-// login exists. Like Augment, Mistral is fetched over its own billing API
-// (codexbar has no Mistral provider), so it lives outside the codexbar
-// provider set. A missing login stays silent unless the operator explicitly
-// enabled mistral; an expired login is always an explicit state. A credential
-// store failure stays silent for operators who never opted in and show no
-// Vibe presence — it says nothing about users who never had Vibe. Failures
-// never block other providers and never produce a measured zero.
+// appendMistral reads Mistral with the Vibe CLI's login, only when the operator
+// turned that on. Like Augment, it calls the billing API itself. Failures never
+// block other providers and never produce a measured zero.
 func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) {
-	cfg := p.config(ctx)
-	if providerDisabled(cfg, "mistral") {
+	if !mistralVibeEnabled(p.config(ctx)) {
 		return
 	}
 	cred := p.mistralResolve()
 	if cred.state != mistralCredReady {
-		if cred.state == mistralCredSetup && !p.mistralExplicitlyEnabled(ctx) {
-			return
-		}
-		if cred.state == mistralCredUnavailable && !p.mistralExplicitlyEnabled(ctx) && !cred.vibeDetected {
-			return
-		}
 		kind := "not_configured"
 		message := "no Vibe login found; sign in with `vibe login`"
 		switch cred.state {
@@ -1022,15 +1014,25 @@ func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) 
 	report.Providers = append(report.Providers, *usage)
 }
 
-// mistralExplicitlyEnabled reports whether the operator named mistral in the
-// provider allowlist, which opts into visible setup states.
-func (p *plugin) mistralExplicitlyEnabled(ctx context.Context) bool {
-	for _, id := range p.configuredProviders(ctx) {
-		if id == "mistral" {
-			return true
-		}
+func mistralVibeEnabled(cfg map[string]any) bool {
+	return cfg[configKeyMistralVibe] == "on" && !providerDisabled(cfg, "mistral")
+}
+
+// mergeMistral keeps one Mistral entry when CodexBar reads it too. The Vibe
+// reading wins. Without one, CodexBar's reading stays, and failing that the
+// Vibe failure explains why there is none.
+func mergeMistral(report *AllProvidersReport, vibe AllProvidersReport) {
+	if len(vibe.Providers) == 0 && len(vibe.Unavailable) == 0 {
+		return
 	}
-	return false
+	isUsage := func(u ProviderUsage) bool { return u.Provider == "mistral" }
+	isFailure := func(e ProviderError) bool { return e.Provider == "mistral" }
+	report.Unavailable = slices.DeleteFunc(report.Unavailable, isFailure)
+	if len(vibe.Providers) == 0 && slices.ContainsFunc(report.Providers, isUsage) {
+		return
+	}
+	report.Providers = append(slices.DeleteFunc(report.Providers, isUsage), vibe.Providers...)
+	report.Unavailable = append(report.Unavailable, vibe.Unavailable...)
 }
 
 // augmentDefaultBudget is the assumed monthly cap when none is configured. Only
@@ -1079,11 +1081,10 @@ func (p *plugin) providerList(ctx context.Context) []string {
 			}
 		}
 	}
-	// Augment and Mistral are fetched via their own APIs (appendAugment,
-	// appendMistral), not codexbar.
+	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
 	providers := []string{}
-	for _, id := range withoutIndependentAPIs(configured) {
+	for _, id := range withoutOwnSources(configured) {
 		if !providerDisabled(cfg, id) {
 			providers = append(providers, id)
 		}
@@ -1091,16 +1092,14 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	return providers
 }
 
-// withoutIndependentAPIs drops the providers that codexbar does not read from a
-// codexbar provider list: augment/auggie, omp and mistral.
-func withoutIndependentAPIs(providers []string) []string {
+// withoutOwnSources drops the providers that codexbar does not read from a
+// codexbar provider list: augment/auggie and omp.
+func withoutOwnSources(providers []string) []string {
 	out := providers[:0:0]
 	for _, p := range providers {
-		switch p {
-		case "augment", "auggie", "mistral", providerOmp:
-			continue
+		if p != "augment" && p != "auggie" && p != providerOmp {
+			out = append(out, p)
 		}
-		out = append(out, p)
 	}
 	return out
 }
@@ -1369,10 +1368,17 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 	}
 	for _, s := range sessions {
 		if s.ID == activeSessionID {
-			if ompEnabled(p.config(ctx)) && isOmpSession(s) {
+			cfg := p.config(ctx)
+			if ompEnabled(cfg) && isOmpSession(s) {
 				return providerOmp
 			}
-			return providerForSession(s)
+			provider := providerForSession(s)
+			// Mistral sessions resolve only for operators who turned the Vibe
+			// reading on, so nobody else's session starts a new CodexBar query.
+			if provider == "mistral" && !mistralVibeEnabled(cfg) {
+				return ""
+			}
+			return provider
 		}
 	}
 	return ""

@@ -6,9 +6,8 @@ utilization** for your agent providers — how much of each rate-limit window
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
 Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …),
-plus Augment's own Analytics API, the Mistral billing API (Vibe Code plan
-and scoped API budget windows, resolved read-only from the existing Vibe
-login) and, when enabled, the omp CLI's `omp usage`.
+plus Augment's own Analytics API and, when you turn them on, the Mistral billing
+API with your existing Vibe login and the omp CLI's `omp usage`.
 
 ## Screenshots
 
@@ -198,16 +197,14 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
-- **Mistral Vibe** is fetched directly from the Mistral billing API, read-only,
-  reusing the existing Vibe login (environment, keyring, `$VIBE_HOME/.env`, or
-  OIDC tokens — never written or refreshed by the plugin). Shows the Vibe Code
-  plan window and, when present, a separate scoped API budget window with used
-  of amount, reset time, and PAYG state. An expired login always shows an
-  explicit re-login state; a missing login is shown once the provider is
-  enabled in settings, and an unavailable credential store once the provider
-  is enabled or Vibe is detected on the host. Billing failures surface as
-  explicit unavailable states, never zero usage, and never block other
-  providers.
+- **Mistral** comes from CodexBar: add `mistral` to `codexbar_providers`, with
+  every other provider you want. If you sign in with the Vibe CLI, you can also
+  turn on **Mistral: use Vibe login** (`mistral_vibe_enabled`, off by default).
+  The plugin then reuses that login (environment, keyring, `$VIBE_HOME/.env`, or
+  OIDC tokens, never written or refreshed) and reads the Vibe Code plan window
+  and the separate API budget from Mistral's billing API. There is only ever one
+  Mistral card: the Vibe reading wins, and CodexBar's is shown when Vibe cannot
+  be read.
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can
