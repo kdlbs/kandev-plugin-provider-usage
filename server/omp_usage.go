@@ -651,9 +651,18 @@ func (p *plugin) startOmp(ctx context.Context, cfg map[string]any) func(*AllProv
 	}
 }
 
+// ompAgentID is the omp agent in Kandev's registry.
+const ompAgentID = "omp-acp"
+
 // isOmpSession reports a session run by the omp agent, whichever model it uses.
 // Like providerForSession, it goes by the agent before the profile's own name.
 func isOmpSession(s pluginsdk.Session) bool {
+	if s.RegistryID() == ompAgentID {
+		return true
+	}
+	if registryProviders[s.RegistryID()] != "" {
+		return false
+	}
 	for _, name := range []string{s.AgentDisplayName, s.AgentProfileName} {
 		if slices.Contains(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) }), providerOmp) {
 			return true

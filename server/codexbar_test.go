@@ -253,3 +253,22 @@ func TestDownloadHint_NamesThePlatformsOwnVersion(t *testing.T) {
 	require.Contains(t, hint, "nesszer/Win-CodexBar",
 		"Windows download hints should name the port release URL")
 }
+
+func TestAgentIDDecidesBeforeNames(t *testing.T) {
+	for name, tc := range map[string]struct {
+		session pluginsdk.Session
+		want    string
+		omp     bool
+	}{
+		"built-in agent over its names": {pluginsdk.Session{AgentRegistryID: "claude-acp", AgentProfileName: "gpt reviewer"}, "claude", false},
+		"agent running another model":   {pluginsdk.Session{AgentRegistryID: "opencode-acp", Model: "claude-sonnet"}, "opencodego", false},
+		"built-in agent over omp name":  {pluginsdk.Session{AgentRegistryID: "codex-acp", AgentProfileName: "omp"}, "codex", false},
+		"omp agent":                     {pluginsdk.Session{AgentRegistryID: "omp-acp", AgentDisplayName: "Claude"}, "claude", true},
+		"custom agent uses names":       {pluginsdk.Session{AgentRegistryID: "my-agent", Model: "claude-sonnet"}, "claude", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, providerForSession(tc.session))
+			require.Equal(t, tc.omp, isOmpSession(tc.session))
+		})
+	}
+}

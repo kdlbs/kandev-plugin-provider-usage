@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/kdlbs/kandev/pluginsdk v0.1.0
+	github.com/kdlbs/kandev/pluginsdk v0.11.0
 	github.com/stretchr/testify v1.11.1
 	golang.org/x/sys v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
