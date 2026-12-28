@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.29.0] - 2026-12-28
+
+### Changed
+
+- feat: check extra providers without replacing automatic detection (#64) (112a7ae)
+- fix!: require sign-in on every usage webhook (#63) (7fd76dd)
+- fix: tell agents when any provider's quota is really exhausted (#62) (5ac1771)
+
+
 ## [0.28.0] - 2026-12-28
 
 ### Changed
