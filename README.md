@@ -392,7 +392,7 @@ under **Shared settings → Advanced → omp CLI path** first. Each refresh then
 - An account without a percentage shows its balance or what it used, or that omp
   reported no limits for it.
 - The panels show omp's own names for accounts and limits. The MCP tool and the
-  webhooks that need no sign-in never do. They say "Account 1 · Claude weekly" or
+  `session` and `overview` webhooks never do. They say "Account 1 · Claude weekly" or
   "Account 2 · Claude limit 3 · weekly", and leave out the provider's name when
   an omp extension added it.
 - As for other providers, the top bar shows the provider you saved, also in a chat
@@ -613,6 +613,8 @@ It does not assume that the account summary or RPC accepts a team query paramete
   webhooks, the UI bundle, the `api_read: ["sessions"]` capability (to resolve
   the current session's agent → provider server-side), persistent plugin state
   for the selected Cursor team, and the validation/secret-masking schema.
+  Every webhook sets `access: authenticated`: when Kandev authentication is on,
+  callers must be signed in. Scripts can use a Kandev personal access token.
 - `server/` — Go backend half (`pluginsdk.Plugin`), spawned by kandev over the
   gRPC plugin contract. Runs a background poller that shells out to codexbar
   and supplements it with Cursor's dashboard and Augment's Analytics API.
