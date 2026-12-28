@@ -771,7 +771,8 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		return report
 	}
 
-	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
+	providers := p.providerList(ctx)
+	entries := p.queryProviders(ctx, cmd, providers, report)
 	for _, e := range entries {
 		if u := e.exhaustedUsage(p.now()); u != nil {
 			report.Providers = append(report.Providers, *u)
@@ -786,6 +787,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 			report.Providers = append(report.Providers, *u)
 		}
 	}
+	if providers == nil {
+		addMissingExtras(cfg, report)
+	}
 	p.addCopilotSetup(ctx, cmd, report)
 	p.addDevinSetup(report)
 	// The two independent APIs share the report deadline, not each other's
@@ -799,6 +803,33 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	report.Providers = append(report.Providers, augment.Providers...)
 	report.Unavailable = append(report.Unavailable, augment.Unavailable...)
 	return report
+}
+
+// addMissingExtras gives a reason for every extra provider that a full sweep
+// left out, such as a mistyped name: the sweep never asks for it by name.
+func addMissingExtras(cfg map[string]any, report *AllProvidersReport) {
+	reported := map[string]bool{}
+	for _, usage := range report.Providers {
+		reported[usage.Provider] = true
+	}
+	for _, failure := range report.Unavailable {
+		reported[failure.Provider] = true
+	}
+	if reported[providersAll] {
+		return // the sweep itself failed
+	}
+	for _, id := range extraProviders(cfg) {
+		if !reported[id] {
+			reported[id] = true
+			report.Unavailable = append(report.Unavailable, ProviderError{Provider: id, Kind: "provider_unavailable", Message: "CodexBar reported no usage for this provider. Check its name."})
+		}
+	}
+}
+
+// extraProviders lists the extra providers that CodexBar is asked for by name.
+func extraProviders(cfg map[string]any) []string {
+	raw, _ := cfg[configKeyExtra].(string)
+	return slices.DeleteFunc(withoutOwnSources(parseProviderList(raw)), func(id string) bool { return id == providersAll })
 }
 
 func (p *plugin) cursorUsage(ctx context.Context, base *ProviderUsage) (*ProviderUsage, error) {
@@ -982,11 +1013,12 @@ func trimmedString(v any) string {
 // providerList resolves which providers the Settings page queries: the operator
 // allowlist, else the curated default set, plus the operator's extra providers.
 // The special value "all" opts into codexbar's full (slow) sweep, signalled by a
-// nil return.
+// nil return. The sweep already covers any extra provider.
 func (p *plugin) providerList(ctx context.Context) []string {
 	configured := p.configuredProviders(ctx)
 	extra := p.configuredList(ctx, configKeyExtra)
-	if len(configured) == 1 && configured[0] == providersAll || slices.Contains(extra, providersAll) {
+	if len(configured) == 1 && configured[0] == providersAll ||
+		len(extra) > 0 && slices.Contains(slices.Concat(configured, extra), providersAll) {
 		return nil
 	}
 	if len(configured) == 0 {
@@ -1004,7 +1036,7 @@ func (p *plugin) providerList(ctx context.Context) []string {
 		}
 	}
 	for _, id := range extra {
-		if !slices.Contains(configured, id) && !slices.Contains(configured, providersAll) {
+		if !slices.Contains(configured, id) {
 			configured = append(configured, id)
 		}
 	}

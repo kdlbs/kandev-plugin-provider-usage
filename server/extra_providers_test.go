@@ -24,7 +24,8 @@ func TestExtraProvidersAddToThePolledOnes(t *testing.T) {
 		{"with a list", "claude,codex", "deepseek", "", []string{"claude", "codex", "deepseek"}},
 		{"list of all", "all", "deepseek", "", []string{"all"}},
 		{"all as an extra", "claude", "deepseek,all", "", []string{"all"}},
-		{"all inside a list", "all,claude", "deepseek", "", []string{"all", "claude"}},
+		{"all inside a list", "all,claude", "deepseek", "", []string{"all"}},
+		{"all inside a list without extras", "all,claude", "", "", []string{"all", "claude"}},
 		{"duplicates and spacing", "claude, codex", " DeepSeek ,codex,, deepseek,opencode, opencodego ", "",
 			[]string{"claude", "codex", "deepseek", "opencodego"}},
 		{"duplicate of an automatic provider", "", "claude,deepseek", "", with("deepseek")},
@@ -49,6 +50,32 @@ func TestExtraProvidersAddToThePolledOnes(t *testing.T) {
 			}), nil, run)
 			p.pollOnce(context.Background(), 0)
 			require.ElementsMatch(t, tc.want, polled)
+		})
+	}
+}
+
+func TestFullSweepExplainsAnExtraItDidNotReport(t *testing.T) {
+	const sweep = `[{"provider":"claude","usage":{"primary":{"usedPercent":12}}},{"provider":"deepseek","error":{"message":"DeepSeek API key is missing"}}]`
+	for _, tc := range []struct {
+		name string
+		err  error
+		out  string
+		want map[string]string
+	}{
+		{"names left out", nil, sweep, map[string]string{
+			"deepseek": "DeepSeek API key is missing", "deepsek": "CodexBar reported no usage for this provider. Check its name."}},
+		{"failed sweep", errors.New("exit status 1"), "", map[string]string{"all": "running codexbar: exit status 1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPlugin(t, codexbarConfig(map[string]any{
+				configKeyProviders: "all", configKeyExtra: "claude,deepseek,deepsek,deepsek,openroutr,omp", configKeyDisabledProviders: "openroutr",
+			}), nil, usageRunner(nil, []byte(tc.out), tc.err))
+			failures := map[string]string{}
+			for _, failure := range p.pollOnce(context.Background(), 0).Unavailable {
+				require.NotContains(t, failures, failure.Provider)
+				failures[failure.Provider] = failure.Message
+			}
+			require.Equal(t, tc.want, failures)
 		})
 	}
 }
