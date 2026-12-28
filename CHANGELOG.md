@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.0] - 2026-12-28
+
+### Changed
+
+- feat: show prepaid balances of providers that can also report a quota (#59) (ccf844c)
+- feat: show account balances as amounts (#56) (d386fbd)
+
+
 ## [0.26.0] - 2026-12-27
 
 ### Changed
