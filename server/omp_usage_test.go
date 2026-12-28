@@ -888,14 +888,15 @@ func TestOmpExhaustionEndsWhenTheWindowResets(t *testing.T) {
 	}
 }
 
-func TestCodexbarPartialWindowsDoNotExhaustTheProvider(t *testing.T) {
+// omp's rules for partial limits and passed resets do not apply to CodexBar.
+func TestCodexbarWindowsKeepTheirExhaustionRules(t *testing.T) {
 	window := func(slot string, used int) string {
 		return fmt.Sprintf(`%q:{"resetsAt":"2026-12-24T15:00:00Z","usedPercent":%d,"windowMinutes":10080}`, slot, used)
 	}
 	for name, tc := range map[string]struct{ provider, windows, state string }{
-		"claude sonnet or opus": {"claude", window("primary", 10) + "," + window("tertiary", 100), "available"},
+		"claude sonnet or opus": {"claude", window("primary", 10) + "," + window("tertiary", 100), "quota_exhausted"},
 		"claude weekly":         {"claude", window("primary", 10) + "," + window("secondary", 100), "quota_exhausted"},
-		"copilot chat":          {"copilot", window("secondary", 100), "available"},
+		"copilot chat":          {"copilot", window("secondary", 100), "quota_exhausted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := ompDoc()

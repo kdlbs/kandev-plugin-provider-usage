@@ -102,8 +102,15 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	// recovery is when each exhausted account's last blocking window resets,
 	// or zero when one of them does not say.
 	recovery := map[int]time.Time{}
+	omp := u.Provider == providerOmp
 	block := func(account int, until time.Time) {
-		if at, blocked := recovery[account]; !blocked || until.IsZero() || !at.IsZero() && until.After(at) {
+		at, blocked := recovery[account]
+		replace := until.IsZero() || !at.IsZero() && until.After(at)
+		if !omp {
+			// Other providers report the first upcoming reset.
+			replace = until.After(now) && (!at.After(now) || until.Before(at))
+		}
+		if !blocked || replace {
 			recovery[account] = until
 		}
 	}
@@ -127,7 +134,10 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 			stale = int64(now.Sub(fetched).Seconds()) >= staleAfter || u.outdated
 		}
 		accounts[w.Account] = true
-		full, scoped := w.exhausted(fetched, now), w.Scoped || w.partOnly
+		full, scoped := w.UtilizationPct >= 100, w.Scoped || w.partOnly
+		if omp {
+			full = w.exhausted(fetched, now)
+		}
 		until := w.ResetAt
 		if overage := w.overageResetAt; !overage.IsZero() {
 			if !overage.After(now) {
@@ -162,7 +172,7 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 		if !stale && w.UtilizationPct >= 100 && u.Provider == "augment" {
 			warnings = append(warnings, "Augment display budget reached; provider quota is unverified.")
 		}
-		if w.UsageUnknown {
+		if omp && w.UsageUnknown {
 			continue // the schema has no unknown percentage; the state covers it
 		}
 		percent := boundedPercent(w.UtilizationPct)

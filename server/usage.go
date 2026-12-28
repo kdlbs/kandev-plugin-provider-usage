@@ -47,7 +47,7 @@ type UtilizationWindow struct {
 	// the UI goes by the percentage. Only the authenticated providers webhook
 	// sets it.
 	LimitReached *bool `json:"limit_reached,omitempty"`
-	// partOnly marks a window that does not stop the whole account, such as one
+	// partOnly marks an omp window that does not stop the whole account, such as one
 	// model's. Unlike Scoped it still counts in the UI's headline percentage.
 	partOnly bool
 	// overageResetAt is when spent paid usage renews, which can unblock the
@@ -498,9 +498,6 @@ func (u *cbUsage) windows(provider string) []UtilizationWindow {
 			window.Scoped = i > 0
 		case "copilot":
 			window.Label = []string{"Premium interactions", "Chat", "Completions"}[i]
-			window.partOnly = i > 0
-		case "claude":
-			window.partOnly = i == 2 // Sonnet or Opus
 		}
 		out = append(out, window)
 	}
