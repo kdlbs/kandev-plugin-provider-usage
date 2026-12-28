@@ -111,7 +111,15 @@ try {
       const claudeTab = tabs.getByRole("button", {name:"Claude", exact:true});
       await claudeTab.dragTo(tabs.getByRole("button", {name:"Codex / OpenAI", exact:true}));
       await expect(tabs.getByRole("button").first()).toHaveAttribute("data-provider", "claude");
-      for (let i = 0; i < 4; i++) await tabs.getByRole("button", {name:"Claude", exact:true}).press("Alt+ArrowRight");
+      await claudeTab.focus();
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("Alt+ArrowRight");
+        assert.equal(
+          await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("data-provider")),
+          "claude",
+          "keyboard focus follows the moved provider tab",
+        );
+      }
       const restored = await tabs.getByRole("button").evaluateAll(nodes => nodes.map(node => node.dataset.provider));
       assert.deepEqual(restored, ["codex", "copilot", "cursor", "antigravity", "claude", "augment"],
         "drag-and-drop and Alt+Arrow reorder provider tabs");

@@ -828,8 +828,15 @@ test("provider tabs drag and keyboard-reorder providers with visible feedback", 
   assert.ok(attributes.some(([name, value]) => name === "data-dragging" && value === null));
   buttons[1].props.onKeyDown({ altKey: true, key: "ArrowRight", preventDefault() {}, stopPropagation() {} });
   assert.deepEqual(moved.at(-1), ["codex", "grok"]);
-  buttons[0].props.onKeyDown({ altKey: true, key: "ArrowLeft", preventDefault() {} });
+  let prevented = 0, stopped = 0;
+  buttons[0].props.onKeyDown({ altKey: true, key: "ArrowLeft", preventDefault() { prevented++; }, stopPropagation() { stopped++; } });
   assert.equal(moved.length, 2, "no move past the first provider");
+  assert.equal(prevented, 1, "Alt+Left at the first tab must still cancel browser back");
+  assert.equal(stopped, 1);
+  buttons[2].props.onKeyDown({ altKey: true, key: "ArrowRight", preventDefault() { prevented++; }, stopPropagation() { stopped++; } });
+  assert.equal(moved.length, 2, "no move past the last provider");
+  assert.equal(prevented, 2, "Alt+Right at the last tab must still cancel browser forward");
+  assert.equal(stopped, 2);
 });
 
 test("renders the real opencode brand mark, not the monogram fallback", () => {

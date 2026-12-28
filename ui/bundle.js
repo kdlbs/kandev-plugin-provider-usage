@@ -1315,6 +1315,25 @@ function endTabDrag() {
   finishTabDrag();
 }
 
+function refocusProviderTab(providerId, tabStripRef) {
+  if (typeof document === "undefined") return;
+  var focus = function () {
+    var strip = tabStripRef && tabStripRef.current;
+    var buttons = strip && strip.querySelectorAll
+      ? strip.querySelectorAll("[data-provider]")
+      : document.querySelectorAll(".provider-usage-tabs [data-provider]");
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute && buttons[i].getAttribute("data-provider") === providerId && buttons[i].focus) {
+        buttons[i].focus();
+        return;
+      }
+    }
+  };
+  // Let React finish moving the keyed button before restoring its focus.
+  if (typeof Promise === "function") Promise.resolve().then(focus);
+  else setTimeout(focus, 0);
+}
+
 function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, translation, onReorder, tabStripRef) {
   var h = host.jsx;
   var active = providers.findIndex(function (provider) { return provider.provider === selectedProvider; });
@@ -1373,11 +1392,12 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
         props.onDragEnd = endTabDrag;
         props.onKeyDown = function (event) {
           if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-          var neighbor = providers[i + (event.key === "ArrowLeft" ? -1 : 1)];
-          if (!neighbor) return;
           if (event.preventDefault) event.preventDefault();
           if (event.stopPropagation) event.stopPropagation();
+          var neighbor = providers[i + (event.key === "ArrowLeft" ? -1 : 1)];
+          if (!neighbor) return;
           onReorder(p.provider, neighbor.provider);
+          refocusProviderTab(p.provider, tabStripRef);
         };
       }
       return h(
