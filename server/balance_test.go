@@ -184,6 +184,85 @@ func TestLithosAIOnHoldIsUnusable(t *testing.T) {
 	}
 }
 
+func TestPrepaidReadingsOfMixedProviders(t *testing.T) {
+	details := func(rows string) string { return `{"details":[{"title":"Account","rows":[` + rows + `]}]}` }
+	row := func(label, value string) string { return `{"label":"` + label + `","value":"` + value + `"}` }
+	window := func(pct, text string) string {
+		return `{"primary":{"usedPercent":` + pct + `,"resetDescription":"` + text + `"}}`
+	}
+	cost := func(fields string) string { return `{"providerCost":{"currencyCode":"USD",` + fields + `}}` }
+	const venice = "Balance unavailable for API calls"
+	openRouter := row("Remaining", "$8.00") + "," + row("Used", "$2.00")
+	for _, tt := range []struct {
+		name, provider, usage string
+		want                  *providerBalance
+	}{
+		{"OpenRouter without a key limit", "openrouter", details(openRouter + "," + row("API key limit", "No limit configured")),
+			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Used", "$2.00"}, {"API key limit", "No limit configured"}}}},
+		{"OpenRouter with a key limit it cannot read", "openrouter", details(openRouter + "," + row("API key limit", "Unavailable right now")), nil},
+		{"OpenRouter key limit", "openrouter", `{"primary":{"usedPercent":40},"details":[{"rows":[` + openRouter + `]}]}`, nil},
+		{"OpenRouter on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"extra_rate_windows":[{"id":"daily-spend","title":"Daily spend","window":{"used_percent":0,"reset_description":"$1.00 today"}}]}`,
+			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Daily spend", "$1.00 today"}}}},
+		{"OpenRouter key limit on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"secondary":{"used_percent":60}}`, nil},
+
+		{"Venice USD", "venice", window("0", "$6.14 USD remaining"), &providerBalance{Amount: "$6.14", Status: "available"}},
+		{"Venice DIEM", "venice", window("0", "DIEM 2.50 remaining"), &providerBalance{Amount: "DIEM 2.50", Status: "available"}},
+		{"Venice below a cent", "venice", window("0", "DIEM 0.00 remaining"), &providerBalance{Amount: "<DIEM 0.01", Status: "available"}},
+		{"Venice allocation is a quota", "venice", window("75", "DIEM 2.50 / 10.00 epoch allocation"), nil},
+		{"Venice unused allocation is a quota", "venice", window("0", "DIEM 10.00 / 10.00 epoch allocation"), nil},
+		{"Venice spent allocation is a quota", "venice", window("100", "DIEM 0.00 / 10.00 epoch allocation"), nil},
+		{"Venice blocked with money left", "venice", window("100", "$1.25"), &providerBalance{Amount: "$1.25", Status: "unusable", Note: venice}},
+		{"Venice blocked with DIEM left", "venice", window("100", "DIEM 1.25"), &providerBalance{Amount: "DIEM 1.25", Status: "unusable", Note: venice}},
+		{"Venice debt", "venice", window("100", "-$1.25"), &providerBalance{Amount: "-$1.25", Status: "empty"}},
+		{"Venice blocked", "venice", window("100", venice), &providerBalance{Status: "unusable", Note: venice}},
+		{"Venice empty", "venice", window("100", "No Venice API balance available"), &providerBalance{Status: "empty", Note: "No Venice API balance available"}},
+
+		{"Zen", "opencodego", cost(`"used":1234567.891,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "$1,234,567.89", Status: "available"}},
+		{"Zen empty", "opencodego", cost(`"used":0,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "$0.00", Status: "empty"}},
+		{"Zen debt", "opencodego", cost(`"used":-0.8,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "-$0.80", Status: "empty"}},
+		{"Zen below a cent", "opencodego", cost(`"used":0.001,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "<$0.01", Status: "available"}},
+		{"Zen beside a Go quota", "opencodego", `{"primary":{"usedPercent":32},"providerCost":{"used":3.4,"limit":0,"currencyCode":"USD","period":"Zen balance"}}`, nil},
+		{"OpenCode spend is not a balance", "opencodego", cost(`"used":3.4,"limit":0,"period":"This month"`), nil},
+		{"Neuralwatt", "neuralwatt", cost(`"used":8.5,"limit":0,"period":"Neuralwatt prepaid balance"`), &providerBalance{Amount: "$8.50", Status: "available"}},
+		{"Neuralwatt key allowance", "neuralwatt", `{"extraRateWindows":[{"id":"key-allowance","title":"Key Monthly","window":{"usedPercent":10}}],"providerCost":{"used":8.5,"limit":0,"currencyCode":"USD","period":"Neuralwatt prepaid balance"}}`, nil},
+		{"Soniox", "soniox", cost(`"used":3,"limit":0,"balance":7,"period":"This month"`),
+			&providerBalance{Amount: "$7.00", Status: "available", Rows: []balanceRow{{"Spent this month", "$3.00"}}}},
+		{"Soniox invoiced", "soniox", cost(`"used":3,"limit":0,"period":"This month"`), nil},
+
+		{"Morse debt", "morse", details(row("Balance", "-$2.00")), &providerBalance{Amount: "-$2.00", Status: "empty"}},
+		{"Morse key limit of zero", "morse", details(row("Balance", "$5.00") + "," + row("Remaining", "$0.00") + "," + row("Limit", "$0.00")), nil},
+		{"MiMo", "mimo", details(row("Balance", "CN¥12.50 (Paid: CN¥8.25 / Granted: CN¥4.25)")),
+			&providerBalance{Amount: "CN¥12.50", Status: "available", Rows: []balanceRow{{"Paid", "CN¥8.25"}, {"Granted", "CN¥4.25"}}}},
+		{"MiMo without a breakdown", "mimo", details(row("Balance", "$0.00")), &providerBalance{Amount: "$0.00", Status: "empty"}},
+		{"abliteration", "abliteration", `{"primary":{"usedPercent":20,"resetDescription":"$2.00 / $10.00"},"details":[{"rows":[` + row("Balance", "$8.00") + `]}]}`, &providerBalance{Amount: "$8.00", Status: "available"}},
+		{"abliteration below a cent", "abliteration", `{"primary":{"usedPercent":99.99},"details":[{"rows":[` + row("Balance", "$0.00") + `]}]}`, &providerBalance{Amount: "<$0.01", Status: "available"}},
+		{"abliteration spent", "abliteration", `{"primary":{"usedPercent":100},"details":[{"rows":[` + row("Balance", "$0.00") + `]}]}`, &providerBalance{Amount: "$0.00", Status: "empty"}},
+
+		// These can go on being billed at zero, so zero is not exhaustion.
+		{"xAI", "xai", details(row("Prepaid balance", "$12.50")), &providerBalance{Amount: "$12.50", Status: "available"}},
+		{"xAI debt", "xai", details(row("Prepaid balance", "$-2.00")), &providerBalance{Amount: "-$2.00", Status: "available"}},
+		{"Replicate zero", "replicate", details(row("Spent this month", "$3.00") + "," + row("Credit balance", "$0.00")),
+			&providerBalance{Amount: "$0.00", Status: "available", Rows: []balanceRow{{"Spent this month", "$3.00"}}}},
+		{"Claude Platform zero", "claudeplatform", `{"providerCost":{"used":0,"balance":0,"limit":0,"currencyCode":"EUR","period":"Prepaid credits"}}`, &providerBalance{Amount: "EUR\u00a00.00", Status: "available"}},
+		{"Claude Platform grant", "claudeplatform", `{"primary":{"usedPercent":10},"providerCost":{"used":5,"balance":5,"limit":0,"currencyCode":"USD","period":"Prepaid credits"}}`, nil},
+		{"BigModel", "zai", details(row("Account balance", "¥-1.00")), &providerBalance{Amount: "-¥1.00", Status: "available"}},
+		{"BigModel with a plan whose quota is unknown", "zai", `{"loginMethod":"pro","details":[{"rows":[` + row("Account balance", "¥9.00") + `]}]}`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			usage := balanceFrom(t, tt.provider, tt.usage)
+			require.Equal(t, tt.want, usage.balance)
+			state := "available"
+			if tt.want != nil {
+				require.Empty(t, providerUsageRecord(*usage, time.Now(), time.Now(), 600)["windows"])
+				if tt.want.Status != "available" {
+					state = "quota_exhausted"
+				}
+				require.Equal(t, state, providerUsageRecord(*usage, time.Now(), time.Now(), 600)["availability_state"])
+			}
+		})
+	}
+}
+
 func TestQuotaProviderWalletIsNotABalance(t *testing.T) {
 	grok := balanceFrom(t, "grok", `{"providerCost":{"balance":0,"currencyCode":"USD","used":0,"limit":0}}`)
 	require.Nil(t, grok.balance)
@@ -236,6 +315,18 @@ func TestRoundedPoeAndDeepSeekBalancesDropTheRoundedPlan(t *testing.T) {
 	}
 }
 
+func TestAiAndReportsOnlyExhaustion(t *testing.T) {
+	entries, err := parseCodexbarUsage([]byte(`[{"provider":"aiand","error":"ai& reports the organization is out of credits. Top up at console.aiand.com."},` +
+		`{"provider":"aiand","error":"ai& rate limit exceeded. Usage will refresh on the next cycle."},` +
+		`{"provider":"aiand","usage":{"providerCost":{"used":3,"limit":0,"currencyCode":"USD","period":"Last 30 days"}}}]`))
+	require.NoError(t, err)
+	usage := entries[0].exhaustedUsage(time.Now())
+	require.NotNil(t, usage)
+	require.Equal(t, "quota_exhausted", providerUsageRecord(*usage, time.Now(), time.Now(), 600)["availability_state"])
+	require.Nil(t, entries[1].exhaustedUsage(time.Now()))
+	require.Nil(t, entries[2].toProviderUsage(time.Now()).balance, "spend is not a balance")
+}
+
 func TestSailResearchExhaustedErrorReplacesTheBalance(t *testing.T) {
 	raw := []byte(`[{"provider":"sailresearch","source":"api","usage":{"details":[{"rows":[{"label":"Credit balance","value":"$7.50"}]}]}}]`)
 	p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all"}), nil, nil)
@@ -254,7 +345,7 @@ func TestSailResearchExhaustedErrorReplacesTheBalance(t *testing.T) {
 	raw = []byte(`[{"provider":"sailresearch","source":"api","error":{"code":1,"kind":"provider","message":"Sail Research returned HTTP 503."}}]`)
 	require.Equal(t, "available", record()["availability_state"], "an ordinary failure retains the reading")
 
-	raw = []byte(`[{"provider":"sailresearch","source":"api","error":{"code":1,"kind":"provider","message":"` + sailResearchExhausted + `"}}]`)
+	raw = []byte(`[{"provider":"sailresearch","source":"api","error":{"code":1,"kind":"provider","message":"` + exhaustedErrors["sailresearch"] + `"}}]`)
 	exhausted := record()
 	require.Equal(t, "quota_exhausted", exhausted["availability_state"])
 	require.NotContains(t, exhausted, "warnings")

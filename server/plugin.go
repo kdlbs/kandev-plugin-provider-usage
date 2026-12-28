@@ -567,7 +567,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 			providers[i].Balance = balance
 			usage.Windows = []UtilizationWindow{}
 			switch usage.Provider {
-			case "deepinfra", "deepseek", "moonshot", "poe":
+			case "deepinfra", "deepseek", "moonshot", "openrouter", "poe", "venice":
 				usage.Plan = ""
 			}
 		}

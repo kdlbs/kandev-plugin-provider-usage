@@ -133,7 +133,7 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
 - **Codex credits remaining** shows the purchased balance in the provider
   popover when CodexBar reports an amount. A confirmed zero stays visible.
   Win-CodexBar's legacy credit output can confirm positive balances only.
-- **Account balances**: providers billed from a prepaid balance show the amount
+- **Account balances**: providers paid from a prepaid balance show the amount
   left, such as `$6.14`, instead of a percentage bar. The panel and provider
   settings also list the breakdown CodexBar reports, such as paid and granted
   credit. An empty or unusable balance is marked in red. Set **Account
@@ -144,9 +144,14 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   X API. Supported in points or credits: Poe, Charm Hyper, Sofya, TinyApi, Lumo,
   Tripo, Meshy and Higgsfield. SiliconFlow, Lumo, Tripo, Meshy and Higgsfield
   need a newer CodexBar than 0.83.0; the managed download includes them.
+  Some providers can report a balance or a quota. OpenRouter, Venice, OpenCode
+  Zen, Neuralwatt, Morse, Xiaomi MiMo, Soniox and abliteration.ai show the
+  balance unless they report a key limit, allowance, budget or plan quota, which
+  is shown instead. xAI, Replicate, Claude Platform and BigModel (z.ai in China)
+  do the same, but never show a zero balance as empty, because they can also bill
+  by invoice or plan. ai& reports only that its credits have run out. On Windows,
+  only OpenRouter, Venice and ai& from this group are supported.
   A balance in a format the plugin does not recognize keeps CodexBar's display.
-  So do providers that CodexBar does not treat as balance-only, such as
-  OpenRouter, Venice and OpenCode Zen.
   The supported providers are not polled by default. Add them to
   `codexbar_providers`, together with every other provider you want, because
   that list replaces automatic detection.
