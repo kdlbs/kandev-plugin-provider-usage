@@ -94,6 +94,13 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	warnings := []any{}
 	windows := make([]any, 0, len(u.Windows))
 	var earliest time.Time
+	if u.balance != nil {
+		// CodexBar's window percentage is a placeholder, not a share of a quota.
+		u.Windows = nil
+		if u.balance.Status != balanceAvailable {
+			state = "quota_exhausted"
+		}
+	}
 	for i, w := range u.Windows {
 		windowState := "available"
 		if stale {
