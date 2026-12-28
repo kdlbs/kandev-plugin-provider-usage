@@ -51,6 +51,7 @@
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
 - Show account balances, such as DeepSeek's, as an amount instead of a usage bar. Set **Account balances** to **Usage bar** to keep the bar.
 - Show the prepaid balance of more providers, such as OpenRouter, Venice and OpenCode Zen, when they report no quota or key limit.
+- Check more providers, such as DeepSeek, without replacing automatic detection. Enter them in **Shared settings → Advanced → Also check these providers**.
 
 ### Changed
 

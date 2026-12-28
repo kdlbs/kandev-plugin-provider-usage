@@ -2167,6 +2167,7 @@ var SETTINGS_FIELDS = {
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
   display_threshold_high: { label: "High usage at (%)", type: "number", min: 0, max: 100, default: 90 },
+  codexbar_extra_providers: { label: "Also check these providers", hint: "Names separated by commas, for example deepseek, openrouter. They are checked in addition to the usual providers. Set each one up in CodexBar first, for example with its API key." },
   codexbar_command: { label: "CLI path", hint: "Leave empty to find or download CodexBar automatically." },
   omp_usage_enabled: { label: "Show usage", default: "off" },
   omp_usage_command: { label: "omp CLI path", hint: "Leave empty to use the omp command on PATH." },
@@ -2186,9 +2187,16 @@ function settingsList(value) {
 function settingsProviderEnabled(config, id) {
   // omp is off until someone turns it on, and CodexBar's list does not apply to it.
   if (id === "omp" && config.omp_usage_enabled !== "on") return false;
-  var allowed = settingsList(config.codexbar_providers);
   return settingsList(config.disabled_providers).indexOf(id) < 0 &&
-    (id === "augment" || id === "omp" || !allowed.length || allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0);
+    (id === "augment" || id === "omp" || settingsProviderPolled(config, id));
+}
+
+// The extra providers add to the list, but do not turn an empty one into a list.
+function settingsProviderPolled(config, id) {
+  var allowed = settingsList(config.codexbar_providers);
+  if (!allowed.length) return true;
+  allowed = allowed.concat(settingsList(config.codexbar_extra_providers));
+  return allowed.indexOf("all") >= 0 || allowed.indexOf(id) >= 0;
 }
 
 function settingsValue(config, key) {
@@ -2211,9 +2219,11 @@ function changedSettings(config, draft) {
 // directly would erase other provider settings and stored credentials.
 function applySettingsChanges(config, changed) {
   var next = Object.assign({}, config);
-  Object.keys(changed).forEach(function (key) {
+  // Switches come last: turning one on depends on the saved provider lists.
+  var keys = Object.keys(changed), isSwitch = function (key) { return key.indexOf("enabled:") === 0; };
+  keys.filter(function (key) { return !isSwitch(key); }).concat(keys.filter(isSwitch)).forEach(function (key) {
     var value = changed[key];
-    if (key.indexOf("enabled:") === 0) {
+    if (isSwitch(key)) {
       var id = key.slice(8), disabled = settingsList(next.disabled_providers).filter(function (other) { return other !== id; });
       if (!value && id !== "omp") disabled.push(id);
       if (disabled.length) next.disabled_providers = disabled.join(",");
@@ -2222,9 +2232,8 @@ function applySettingsChanges(config, changed) {
         next.omp_usage_enabled = value ? "on" : "off";
         return;
       }
-      var allowed = settingsList(next.codexbar_providers);
-      if (value && id !== "augment" && allowed.length && allowed.indexOf("all") < 0 && allowed.indexOf(id) < 0) {
-        next.codexbar_providers = allowed.concat(id).join(",");
+      if (value && id !== "augment" && !settingsProviderPolled(next, id)) {
+        next.codexbar_providers = settingsList(next.codexbar_providers).concat(id).join(",");
       }
       return;
     }
@@ -2347,7 +2356,7 @@ function settingsPlan(plan) {
 }
 
 function settingsFoundVia(via) {
-  return { cli: "App installed on this machine", app: "Desktop app installed", configuration: "Local configuration found", usage: "Usage connection found" }[via] || "Provider detected";
+  return { cli: "App installed on this machine", app: "Desktop app installed", configuration: "Local configuration found", usage: "Usage connection found", settings: "Added in Shared settings" }[via] || "Provider detected";
 }
 
 function settingsSource(source) {
@@ -2834,7 +2843,7 @@ function makeSettingsStatus(host) {
             field("codexbar_poll_minutes"), field("display_tab_percentage"), field("display_balance"), field("display_follow_session"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),
           h("details", { style: { marginTop: "18px" } },
             h("summary", { style: { display: "flex", gap: "8px", fontSize: "13px", cursor: "pointer", listStyle: "none" } }, h("span", { className: "provider-settings-chevron", "aria-hidden": true }, "›"), "Advanced"),
-            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_command"),
+            h("div", { style: Object.assign({}, gridStyle, { marginTop: "16px" }) }, field("display_threshold_warn"), field("display_threshold_high"), field("codexbar_extra_providers"), field("codexbar_command"),
               // Its own section needs omp to be detected, which can take this path.
               providers.some(function (provider) { return provider.provider === "omp"; }) ? null : field("omp_usage_command")),
             h("div", { style: { marginTop: "20px" } }, settingsStatusBody(host, Object.assign({}, state, { loading: saveState.loading || updateState.loading }), function () { load(true); }, updateCodexbar, updateState))),

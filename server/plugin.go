@@ -43,6 +43,7 @@ const (
 
 	configKeyCommand       = "codexbar_command"
 	configKeyProviders     = "codexbar_providers"
+	configKeyExtra         = "codexbar_extra_providers"
 	configKeyPollMinutes   = "codexbar_poll_minutes"
 	configKeyWarnThreshold = "display_threshold_warn"
 	configKeyHighThreshold = "display_threshold_high"
@@ -979,11 +980,13 @@ func trimmedString(v any) string {
 }
 
 // providerList resolves which providers the Settings page queries: the operator
-// allowlist, else the curated default set. The special value "all" opts into
-// codexbar's full (slow) sweep, signalled by a nil return.
+// allowlist, else the curated default set, plus the operator's extra providers.
+// The special value "all" opts into codexbar's full (slow) sweep, signalled by a
+// nil return.
 func (p *plugin) providerList(ctx context.Context) []string {
 	configured := p.configuredProviders(ctx)
-	if len(configured) == 1 && configured[0] == providersAll {
+	extra := p.configuredList(ctx, configKeyExtra)
+	if len(configured) == 1 && configured[0] == providersAll || slices.Contains(extra, providersAll) {
 		return nil
 	}
 	if len(configured) == 0 {
@@ -998,6 +1001,11 @@ func (p *plugin) providerList(ctx context.Context) []string {
 					break
 				}
 			}
+		}
+	}
+	for _, id := range extra {
+		if !slices.Contains(configured, id) && !slices.Contains(configured, providersAll) {
+			configured = append(configured, id)
 		}
 	}
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
@@ -1056,6 +1064,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 		perr    *ProviderError
 	}
 	results := make([]result, len(providers))
+	extra := p.configuredList(ctx, configKeyExtra)
 	var wg sync.WaitGroup
 	for i, prov := range providers {
 		wg.Add(1)
@@ -1071,6 +1080,15 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 					Message:  providerErrMessage(err, cctx, ctx),
 				}}
 				return
+			}
+			// CodexBar reports a name it does not know under its own id, "cli".
+			// Show the reason where the operator entered the name.
+			if slices.Contains(extra, prov) {
+				for j := range es {
+					if es[j].Provider == "cli" && es[j].Error != nil {
+						es[j].Provider = prov
+					}
+				}
 			}
 			results[i] = result{entries: es}
 		}(i, prov)

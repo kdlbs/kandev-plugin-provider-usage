@@ -219,6 +219,12 @@ config_schema:
       description: >-
         Leave empty for automatic detection, or enter names separated by commas
         (for example, claude,codex,cursor). "all" checks every provider.
+    codexbar_extra_providers:
+      type: string
+      title: "Usage · Also check these providers"
+      description: >-
+        Names separated by commas, for example deepseek, openrouter. They are
+        checked in addition to the providers above or those detected automatically.
     omp_usage_enabled:
       type: string
       enum: ["off", "on"]

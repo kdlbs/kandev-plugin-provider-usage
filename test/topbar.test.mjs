@@ -673,6 +673,40 @@ test("provider switches preserve other exclusions and expand an existing poll al
   app.unmount();
 });
 
+test("extra providers are saved from Advanced and keep the meaning of the provider list", async () => {
+  const report = { ...snapshot, providers: [], detected_providers: ["claude", "deepseek", "openrouter"].map(provider => ({ provider, via: "cli" })) };
+  const extra = "codexbar_extra_providers";
+  for (const { config, edits, shown, saved } of [
+    { config: { unrelated: "keep" }, edits: { [extra]: "deepseek, openrouter" }, shown: "claude,deepseek,openrouter",
+      saved: { unrelated: "keep", [extra]: "deepseek, openrouter" } },
+    { config: { [extra]: "deepseek" }, edits: { [extra]: "" }, shown: "claude,deepseek,openrouter", saved: {} },
+    { config: { codexbar_providers: "claude", [extra]: " DeepSeek ,deepseek" }, edits: { deepseek: false }, shown: "claude,deepseek",
+      saved: { codexbar_providers: "claude", [extra]: " DeepSeek ,deepseek", disabled_providers: "deepseek" } },
+    { config: { codexbar_providers: "claude", [extra]: "deepseek", disabled_providers: "deepseek" }, edits: { deepseek: true }, shown: "claude",
+      saved: { codexbar_providers: "claude", [extra]: "deepseek" } },
+    { config: { codexbar_providers: "claude", [extra]: "deepseek" }, edits: { openrouter: true }, shown: "claude,deepseek",
+      saved: { codexbar_providers: "claude,openrouter", [extra]: "deepseek" } },
+    { config: { codexbar_providers: "claude", [extra]: "all" }, edits: { claude: false }, shown: "claude,deepseek,openrouter",
+      saved: { codexbar_providers: "claude", [extra]: "all", disabled_providers: "claude" } },
+    // The switch is edited first, but the new list decides whether it adds the provider.
+    { config: { codexbar_providers: "claude", disabled_providers: "deepseek" }, edits: { deepseek: true, [extra]: "deepseek" }, shown: "claude",
+      saved: { codexbar_providers: "claude", [extra]: "deepseek" } },
+  ]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, report, config);
+    const boxes = nodes(settingsInput(tree, "shown_providers"), n => n.type === "input");
+    assert.equal(boxes.filter(box => box.props.checked).map(box => box.props.value).join(), shown);
+    for (const [key, value] of Object.entries(edits)) {
+      if (key === extra) settingsInput(tree, key).props.onChange({ target: { value } });
+      else boxes.find(box => box.props.value === key).props.onChange({ target: { checked: value } });
+    }
+    saveSettings(app.render()).props.onClick();
+    app.requests.at(-1).resolve({ config }); await flush();
+    assert.deepEqual(JSON.parse(app.requests.at(-1).init.body).config, saved);
+    app.unmount();
+  }
+});
+
 test("settings leaves the schema fallback available when the custom editor cannot load", async () => {
   const app = mount("plugin-settings"); app.render();
   app.requests.find(r => r.url === "config").reject(new Error("No connection"));
