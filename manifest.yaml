@@ -123,9 +123,11 @@ webhooks:
   - key: "update"
     description: "Update the managed CodexBar CLI to the latest stable release, verify it and persist the selection (POST)."
     method: "POST"
+    access: authenticated
   - key: "status"
     description: "codexbar CLI install status: resolved command, source, version — or the failure stage, error and fix hint when it can't run (GET; ?refresh=1 re-probes)"
     method: "GET"
+    access: authenticated
   - key: "providers"
     description: "Subscription utilization for every configured provider as JSON (GET; ?refresh=1 bypasses the cache)"
     method: "GET"
@@ -133,9 +135,11 @@ webhooks:
   - key: "session"
     description: "Subscription utilization for the current session's provider (GET; ?task_id=&active=&refresh=1)"
     method: "GET"
+    access: authenticated
   - key: "overview"
     description: "Subscription usage for all providers with a legacy session hint. GET accepts task_id, active, and refresh."
     method: "GET"
+    access: authenticated
 
 ui:
   bundle: "/ui/bundle.js"
