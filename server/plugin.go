@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -194,7 +196,7 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 		p.mu.Lock()
 		revision, openCodeRevision := p.cursorSelectionRevision, p.openCodeRevision
 		p.mu.Unlock()
-		cfg := p.config(runCtx)
+		cfg, cfgErr := p.readConfig(runCtx)
 		mode, _ := cfg["display_tab_percentage"].(string)
 		var before *openCodeAccounts
 		if openCodeOAuth(cfg) {
@@ -222,6 +224,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 			if usage.Provider == "antigravity" {
 				usage.AntigravityLastReported = usage.antigravityLastReading(prior[usage.Provider], p.now())
 			}
+		}
+		if _, shown := prior[providerOmp]; shown && cfgErr != nil {
+			// Unread settings do not mean that omp was turned off.
+			report.Unavailable = append(report.Unavailable, ProviderError{Provider: providerOmp, Kind: "provider_unavailable", Message: "The plugin settings could not be read"})
 		}
 		// A failed provider probe must not evict a still-useful value from the
 		// previous poll. Retain it alongside the failure so agent-tool consumers
@@ -251,7 +257,8 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 				cfg := p.config(runCtx)
 				expanded := false
 				for id := range prior {
-					if seen[id] || providerDisabled(cfg, id) || (id == "cursor" && report.cursorVerificationFailed) {
+					// omp does not use CodexBar and reports its own failures.
+					if seen[id] || id == providerOmp || providerDisabled(cfg, id) || (id == "cursor" && report.cursorVerificationFailed) {
 						continue
 					}
 					// A removed Augment credential disables its independent API
@@ -281,6 +288,10 @@ func (p *plugin) pollOnce(ctx context.Context, maxAge time.Duration) *AllProvide
 					continue
 				}
 				if usage, ok := prior[unavailable.Provider]; ok && !present[unavailable.Provider] {
+					if usage.Provider == providerOmp {
+						// Another account can have signed in since this reading.
+						usage.outdated = true
+					}
 					report.Providers = append(report.Providers, usage)
 					present[unavailable.Provider] = true
 				}
@@ -552,11 +563,30 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		*ProviderUsage
 		CodexCreditsRemaining *float64         `json:"codex_credits_remaining,omitempty"`
 		Balance               *providerBalance `json:"balance,omitempty"`
+		// These can name the accounts behind the omp card.
+		Accounts         []string            `json:"accounts,omitempty"`
+		AccountProviders []string            `json:"account_providers,omitempty"`
+		Resets           []*ResetCredits     `json:"account_reset_credits,omitempty"`
+		Windows          []UtilizationWindow `json:"windows"`
 	}
 	snapshot := p.snapshotForRead(ctx, refresh)
 	providers := make([]providerWithBalance, len(snapshot.Providers))
 	for i, usage := range snapshot.Providers {
-		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance}
+		windows := usage.Windows
+		resets := slices.Clone(usage.accountResets)
+		for i, credits := range resets {
+			resets[i] = credits.remaining(p.now())
+		}
+		if usage.Provider == providerOmp {
+			windows = slices.Clone(windows)
+			for i := range windows {
+				w := &windows[i]
+				w.AccountLabel, w.Label, w.Detail = w.accountLabel, w.privateLabel, cmp.Or(w.accountDetail, w.Detail)
+				reached := w.exhausted(w.FetchedAt, p.now())
+				w.LimitReached = &reached
+			}
+		}
+		providers[i] = providerWithBalance{ProviderUsage: &usage, CodexCreditsRemaining: usage.codexCreditBalance, Accounts: usage.accountNames, AccountProviders: usage.accountProviders, Resets: resets, Windows: windows}
 		balance := usage.balance
 		// Win-CodexBar's Poe window stays at 0% when the balance is empty, so a
 		// bar would hide that.
@@ -565,7 +595,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 		if balance != nil && (!snapshot.balanceAsBar || !barFits) {
 			// The amount replaces the window and plan CodexBar carries it in.
 			providers[i].Balance = balance
-			usage.Windows = []UtilizationWindow{}
+			providers[i].Windows = []UtilizationWindow{}
 			if balance.repeatsPlan {
 				usage.Plan = ""
 			}
@@ -680,6 +710,8 @@ func showTabPercentages(mode string, providerCount int) bool {
 // itself can't run, it still tries providers with an independent integration
 // before returning the degraded report and setup guidance.
 func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllProvidersReport {
+	// Started first: resolving codexbar can spend the whole deadline on a download.
+	addOmp := p.startOmp(ctx, cfg)
 	statusProviders, _ := cfg[configKeyPillProviders].(string)
 	warn, high := p.configuredThresholds(ctx)
 	cmd := p.resolveCommand(ctx)
@@ -695,6 +727,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		balanceAsBar:       cfg[configKeyBalance] == balanceModeBar,
 	}
 	defer func() {
+		addOmp(report)
 		report.DetectedProviders = p.discoverProviders(cfg, report)
 		providers := report.Providers[:0]
 		for _, provider := range report.Providers {
@@ -961,7 +994,7 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
 	cfg := p.config(ctx)
 	providers := []string{}
-	for _, id := range withoutAugment(configured) {
+	for _, id := range withoutOwnSources(configured) {
 		if !providerDisabled(cfg, id) {
 			providers = append(providers, id)
 		}
@@ -969,11 +1002,12 @@ func (p *plugin) providerList(ctx context.Context) []string {
 	return providers
 }
 
-// withoutAugment drops augment/auggie from a codexbar provider list.
-func withoutAugment(providers []string) []string {
+// withoutOwnSources drops the providers that codexbar does not read from a
+// codexbar provider list: augment/auggie and omp.
+func withoutOwnSources(providers []string) []string {
 	out := providers[:0:0]
 	for _, p := range providers {
-		if p != "augment" && p != "auggie" {
+		if p != "augment" && p != "auggie" && p != providerOmp {
 			out = append(out, p)
 		}
 	}
@@ -1114,7 +1148,8 @@ func (p *plugin) sessionJSON(ctx context.Context, taskID, activeSessionID string
 
 	// Provider outside the polled set (e.g. a narrowed `providers` allowlist):
 	// fetch it once and cache it until the next poll or explicit refresh.
-	if !snap.Codexbar.Installed {
+	// Every poll already asks omp, which can have nothing to show.
+	if !snap.Codexbar.Installed || report.Provider == providerOmp {
 		return marshalOr(report, sessionEncodeErr)
 	}
 	report.Usage, report.Error = p.sessionUsageOnDemand(ctx, snap, report.Provider)
@@ -1243,6 +1278,9 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 	}
 	for _, s := range sessions {
 		if s.ID == activeSessionID {
+			if ompEnabled(p.config(ctx)) && isOmpSession(s) {
+				return providerOmp
+			}
 			return providerForSession(s)
 		}
 	}
@@ -1252,16 +1290,22 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 // --- config -------------------------------------------------------------------
 
 func (p *plugin) config(ctx context.Context) map[string]any {
+	cfg, _ := p.readConfig(ctx)
+	return cfg
+}
+
+// readConfig returns an empty config along with any error.
+func (p *plugin) readConfig(ctx context.Context) (map[string]any, error) {
 	host := p.Host()
 	if host == nil {
-		return map[string]any{}
+		return map[string]any{}, nil
 	}
 	cfg, err := host.GetConfig(ctx)
 	if err != nil {
 		log.Printf("reading plugin config: %v", err)
-		return map[string]any{}
+		return map[string]any{}, err
 	}
-	return cfg
+	return cfg, nil
 }
 
 func (p *plugin) configuredCommand(ctx context.Context) string {
