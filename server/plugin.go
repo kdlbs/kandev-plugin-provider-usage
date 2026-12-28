@@ -596,8 +596,7 @@ func (p *plugin) providersJSON(ctx context.Context, refresh bool) []byte {
 			// The amount replaces the window and plan CodexBar carries it in.
 			providers[i].Balance = balance
 			providers[i].Windows = []UtilizationWindow{}
-			switch usage.Provider {
-			case "deepinfra", "deepseek", "moonshot", "poe":
+			if balance.repeatsPlan {
 				usage.Plan = ""
 			}
 		}

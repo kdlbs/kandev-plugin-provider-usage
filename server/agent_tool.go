@@ -209,6 +209,9 @@ func providerUsageRecord(u ProviderUsage, fetched, now time.Time, staleAfter int
 	}
 	if !earliest.IsZero() {
 		r["reason"] = map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": false, "reset_at": earliest.UTC().Format(time.RFC3339)}
+	} else if u.balance != nil && state == "quota_exhausted" {
+		// A prepaid balance is topped up by the user, so no reset time applies.
+		r["reason"] = map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": true}
 	}
 	if len(warnings) > 0 {
 		r["warnings"] = warnings

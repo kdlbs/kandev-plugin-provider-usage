@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,12 +20,17 @@ const (
 )
 
 // providerBalance is an account balance in the wording CodexBar reports. The
-// amount keeps CodexBar's own formatting, so no currency is ever inferred.
+// amount keeps CodexBar's own formatting where it has one, and its currency is
+// never inferred.
 type providerBalance struct {
 	Amount string       `json:"amount,omitempty"` // absent when CodexBar withholds it
 	Status string       `json:"status"`
 	Note   string       `json:"note,omitempty"`
 	Rows   []balanceRow `json:"rows,omitempty"`
+
+	// repeatsPlan is set when CodexBar's plan text repeats the amount, so the
+	// display shows the amount in place of the plan.
+	repeatsPlan bool
 }
 
 type balanceRow struct {
@@ -39,15 +46,16 @@ const (
 )
 
 // Formats below were read from the CodexBar provider sources at v0.83.0 and
-// v0.88.3 (Lumo, Tripo, Meshy, Higgsfield and SiliconFlow are v0.88.3 only).
+// v0.88.3 (Lumo, Tripo, Meshy, Higgsfield, SiliconFlow and Morse are v0.88.3 only).
 
 // identityBalances report "Balance: <amount>" as their login method.
 var identityBalances = map[string]string{"moonshot": unitMoney, "poe": unitPoints}
 
-// detailBalances report the amount in a labelled row of usage.details. Only
-// providers CodexBar marks as balance-only belong here: elsewhere, such as Grok,
-// a wallet can accompany a quota that is merely unknown.
+// detailBalances report the amount in a labelled row of usage.details. A provider
+// belongs here when CodexBar marks it as balance-only, or when hasUnreadQuota can
+// tell a prepaid reading from a quota that is merely unknown, unlike Grok's wallet.
 var detailBalances = map[string]struct{ label, unit string }{
+	"abliteration": {"Balance", unitMoney},
 	"atlascloud":   {"Available balance", unitMoney},
 	"fal":          {"Credit balance", unitMoney},
 	"flora":        {"Available", unitMoney},
@@ -57,14 +65,39 @@ var detailBalances = map[string]struct{ label, unit string }{
 	"lithosai":     {"Balance", unitMoney},
 	"lumo":         {"Balance", unitCredits},
 	"meshy":        {"Balance", unitCredits},
+	"mimo":         {"Balance", unitMoney},
+	"morse":        {"Balance", unitMoney},
+	"openrouter":   {"Remaining", unitMoney},
 	"parallel":     {"Balance", unitMoney},
+	"replicate":    {"Credit balance", unitMoney},
 	"sailresearch": {"Credit balance", unitMoney},
 	"siliconflow":  {"Balance", unitMoney},
 	"sofya":        {"Available credits", unitCredits},
 	"tinyapi":      {"Available credits", unitCredits},
 	"tripo":        {"Balance", unitCredits},
 	"vercel":       {"Available balance", unitMoney},
+	"xai":          {"Prepaid balance", unitMoney},
 	"xapi":         {"Balance", unitMoney},
+	"zai":          {"Account balance", unitMoney},
+}
+
+// costBalances report the amount as a number in usage.providerCost, under this
+// period. Soniox's `used` is spend; the others repeat the balance there.
+var costBalances = map[string]string{
+	"claudeplatform": "Prepaid credits",
+	"neuralwatt":     "Neuralwatt prepaid balance",
+	"opencodego":     "Zen balance",
+	"soniox":         "This month",
+}
+
+// invoicedBalances can keep working at zero, because the account may also be
+// billed by invoice or plan. Their amount is shown but never read as exhaustion.
+var invoicedBalances = map[string]bool{"claudeplatform": true, "replicate": true, "xai": true, "zai": true}
+
+// exhaustedErrors are the provider errors that state an empty balance.
+var exhaustedErrors = map[string]string{
+	"aiand":        "ai& reports the organization is out of credits. Top up at console.aiand.com.",
+	"sailresearch": "Sail Research disabled this API key because credits are exhausted.",
 }
 
 var (
@@ -77,6 +110,11 @@ var (
 	deepSeekLoginPattern = regexp.MustCompile(`^(?:USD balance: \$|(?:CNY|RMB) balance: ¥)-?[0-9]+\.[0-9]{2}$`)
 	zeroPattern          = regexp.MustCompile(`0(?:\.0+)?`)
 
+	// MiMo's breakdown, and the two ways Venice words a usable or blocked balance.
+	paidGrantedPattern     = regexp.MustCompile(`^(\S+) \(Paid: (\S+) / Granted: (\S+)\)$`)
+	veniceRemainingPattern = regexp.MustCompile(`^(?:(\$[0-9]+\.[0-9]{2}) USD|(DIEM [0-9]+\.[0-9]{2})) remaining$`)
+	diemPattern            = regexp.MustCompile(`^DIEM (-?)([0-9]+\.[0-9]{2})$`)
+
 	deepInfraPattern = regexp.MustCompile(`^(?:(Suspended(?:: (?s:.+))?) · )?(\S+) (owed|available) · (\S+) spent this month$`)
 )
 
@@ -84,7 +122,8 @@ const (
 	deepSeekEmptySuffix = " — add credits at platform.deepseek.com"
 	deepSeekUnusable    = "Balance unavailable for API calls"
 
-	sailResearchExhausted = "Sail Research disabled this API key because credits are exhausted."
+	veniceUnusable = "Balance unavailable for API calls"
+	veniceEmpty    = "No Venice API balance available"
 )
 
 type cbDetailSection struct {
@@ -107,23 +146,34 @@ func (r cbDetailRow) balanceRow(prefix string) balanceRow {
 	return balanceRow{prefix + r.Label, value}
 }
 
-// exhaustedUsage turns the one provider error that states an empty balance into
-// a reading, so it replaces an earlier balance instead of retaining it.
+// exhaustedUsage turns a provider error that states an empty balance into a
+// reading, so it replaces an earlier one instead of retaining it.
 func (e cbEntry) exhaustedUsage(now time.Time) *ProviderUsage {
-	if e.Provider != "sailresearch" || e.Error == nil || e.Error.Message != sailResearchExhausted {
+	message := exhaustedErrors[e.Provider]
+	if message == "" || e.Error == nil || e.Error.Message != message {
 		return nil
 	}
 	return &ProviderUsage{Provider: e.Provider, Source: e.Source, Windows: []UtilizationWindow{}, FetchedAt: now,
-		balance: &providerBalance{Status: balanceEmpty, Note: sailResearchExhausted}}
+		balance: &providerBalance{Status: balanceEmpty, Note: message}}
 }
 
 // balance returns nil unless the provider's text matches a known format, which
 // leaves the entry displayed exactly as CodexBar reported it.
 func (e cbEntry) balance() *providerBalance {
+	balance := e.readBalance()
+	if balance != nil && balance.Status == balanceEmpty && invoicedBalances[e.Provider] {
+		balance.Status = balanceAvailable
+	}
+	return balance
+}
+
+func (e cbEntry) readBalance() *providerBalance {
 	u := e.Usage
 	switch e.Provider {
+	case "venice":
+		return markRepeatsPlan(u.veniceBalance())
 	case "deepseek":
-		return u.deepSeekBalance()
+		return markRepeatsPlan(u.deepSeekBalance())
 	case "deepinfra":
 		// Win-CodexBar's percentage is spend against this limit when one is set.
 		var cost struct {
@@ -132,7 +182,7 @@ func (e cbEntry) balance() *providerBalance {
 		if json.Unmarshal(e.Cost, &cost) == nil && cost.Limit > 0 {
 			return nil
 		}
-		return u.deepInfraBalance()
+		return markRepeatsPlan(u.deepInfraBalance())
 	}
 	if unit, ok := identityBalances[e.Provider]; ok {
 		text, found := strings.CutPrefix(u.planName(), "Balance: ")
@@ -152,15 +202,25 @@ func (e cbEntry) balance() *providerBalance {
 				balance.markBelow("1")
 			}
 		}
-		return balance
+		return markRepeatsPlan(balance)
+	}
+	if e.Provider == "openrouter" && u.Primary != nil {
+		return markRepeatsPlan(u.openRouterPortBalance())
+	}
+	// A provider can also report real quota windows, such as Vercel's budgets.
+	// abliteration.ai's only window is the used share of the same credits.
+	if (u.Primary != nil && e.Provider != "abliteration") || u.Secondary != nil || u.Tertiary != nil || len(u.Extra) > 0 {
+		return nil
+	}
+	if period, ok := costBalances[e.Provider]; ok {
+		return u.costBalance(e.Provider, period)
 	}
 	source, ok := detailBalances[e.Provider]
-	// A provider can also report real quota windows, such as Vercel's budgets.
-	if !ok || u.Primary != nil || u.Secondary != nil || u.Tertiary != nil || len(u.Extra) > 0 {
+	if !ok {
 		return nil
 	}
 	var sections []cbDetailSection
-	if json.Unmarshal(u.Details, &sections) != nil {
+	if json.Unmarshal(u.Details, &sections) != nil || hasUnreadQuota(e.Provider, u, sections) {
 		return nil
 	}
 	for _, section := range sections {
@@ -174,14 +234,28 @@ func (e cbEntry) balance() *providerBalance {
 					rows = append(rows, other.balanceRow(""))
 				}
 			}
-			balance := newBalance(row.Value, source.unit, row.SecondaryValue, rows)
+			value := row.Value
+			switch e.Provider {
+			case "mimo":
+				if m := paidGrantedPattern.FindStringSubmatch(value); m != nil {
+					value, rows = m[1], append([]balanceRow{{"Paid", m[2]}, {"Granted", m[3]}}, rows...)
+				}
+			case "xai", "zai":
+				// These put a minus sign after the symbol.
+				if unsigned, negative := strings.CutPrefix(strings.TrimLeft(value, "$¥"), "-"); negative {
+					value = "-" + value[:len(value)-len(unsigned)-1] + unsigned
+				}
+			}
+			balance := newBalance(value, source.unit, row.SecondaryValue, rows)
 			if balance == nil {
 				return nil
 			}
-			if balance.Status == balanceEmpty && row.UsageValue > 0 {
+			if balance.Status == balanceEmpty && (row.UsageValue > 0 || (u.Primary != nil && u.Primary.UsedPercent < 100)) {
 				balance.markBelow("0.01")
 			}
 			switch e.Provider {
+			case "openrouter":
+				balance.repeatsPlan = true
 			case "vercel":
 				balance.addTokenPass(sections)
 			case "lithosai":
@@ -193,6 +267,83 @@ func (e cbEntry) balance() *providerBalance {
 		}
 	}
 	return nil
+}
+
+// markRepeatsPlan flags a balance whose amount CodexBar also writes into the plan.
+// The display then shows the amount in place of that plan.
+func markRepeatsPlan(b *providerBalance) *providerBalance {
+	if b != nil {
+		b.repeatsPlan = true
+	}
+	return b
+}
+
+// hasUnreadQuota reports whether a reading without quota windows still points to
+// a key limit or plan, which the balance must not stand in for.
+func hasUnreadQuota(provider string, u *cbUsage, sections []cbDetailSection) bool {
+	has := func(label, value string) bool {
+		return slices.ContainsFunc(sections, func(section cbDetailSection) bool {
+			return slices.ContainsFunc(section.Rows, func(row cbDetailRow) bool {
+				return row.Label == label && (value == "" || row.Value == value)
+			})
+		})
+	}
+	switch provider {
+	case "openrouter":
+		return !has("API key limit", "No limit configured")
+	case "morse":
+		return has("Limit", "")
+	case "zai":
+		return u.planName() != ""
+	}
+	return false
+}
+
+// costBalance formats an amount CodexBar reports as a number.
+func (u *cbUsage) costBalance(provider, period string) *providerBalance {
+	var cost struct {
+		Used     *float64 `json:"used"`
+		Limit    float64  `json:"limit"`
+		Balance  *float64 `json:"balance"`
+		Currency string   `json:"currencyCode"`
+		Period   string   `json:"period"`
+	}
+	if json.Unmarshal(u.ProviderCost, &cost) != nil || cost.Period != period || cost.Limit != 0 || cost.Used == nil {
+		return nil
+	}
+	value := cost.Balance
+	var rows []balanceRow
+	if provider == "soniox" {
+		// No balance means the account is invoiced.
+		rows = []balanceRow{{"Spent this month", formatMoney(*cost.Used, cost.Currency)}}
+	} else if value == nil {
+		value = cost.Used
+	}
+	if value == nil {
+		return nil
+	}
+	balance := newBalance(formatMoney(*value, cost.Currency), unitMoney, "", rows)
+	if balance != nil && balance.Status == balanceEmpty && *value > 0 {
+		balance.markBelow("0.01")
+	}
+	return balance
+}
+
+// formatMoney matches CodexBar's en_US style: a dollar sign for USD, and the
+// currency code for anything else.
+func formatMoney(value float64, currency string) string {
+	digits := strconv.FormatFloat(math.Abs(value), 'f', 2, 64)
+	for i := len(digits) - len(".00") - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	symbol := "$"
+	if currency != "USD" {
+		symbol = currency + "\u00a0"
+	}
+	if value < 0 && strings.ContainsAny(digits, "123456789") {
+		symbol = "-" + symbol
+	}
+	return symbol + digits
 }
 
 // markBelow corrects a positive balance that CodexBar rounded down to zero.
@@ -287,6 +438,68 @@ func (u *cbUsage) deepSeekBalance() *providerBalance {
 		if extra.Window != nil && extra.Title != "" && extra.Window.ResetDescription != "" {
 			balance.Rows = append(balance.Rows, balanceRow{extra.Title, extra.Window.ResetDescription})
 		}
+	}
+	return balance
+}
+
+// veniceBalance leaves Venice's DIEM epoch allocation, a real quota, as a window.
+func (u *cbUsage) veniceBalance() *providerBalance {
+	w := u.Primary
+	if w == nil || u.Secondary != nil || u.Tertiary != nil || len(u.Extra) > 0 {
+		return nil
+	}
+	text := w.ResetDescription
+	if w.UsedPercent == 0 {
+		m := veniceRemainingPattern.FindStringSubmatch(text)
+		if m == nil {
+			return nil
+		}
+		balance := &providerBalance{Amount: m[1] + m[2], Status: balanceAvailable}
+		if !strings.ContainsAny(text, "123456789") {
+			balance.markBelow("0.01")
+		}
+		return balance
+	}
+	if w.UsedPercent < 100 {
+		return nil
+	}
+	switch text {
+	case veniceUnusable:
+		return &providerBalance{Status: balanceUnusable, Note: veniceUnusable}
+	case veniceEmpty:
+		return &providerBalance{Status: balanceEmpty, Note: veniceEmpty}
+	}
+	// Venice blocks API calls here, whatever is left.
+	balance := newBalance(text, unitMoney, "", nil)
+	if m := diemPattern.FindStringSubmatch(text); m != nil {
+		balance = &providerBalance{Amount: text, Status: balanceEmpty}
+		if m[1] == "" && strings.ContainsAny(m[2], "123456789") {
+			balance.Status = balanceAvailable
+		}
+	}
+	if balance != nil && balance.Status == balanceAvailable {
+		balance.Status, balance.Note = balanceUnusable, veniceUnusable
+	}
+	return balance
+}
+
+// openRouterPortBalance reads Win-CodexBar's OpenRouter, whose first window is
+// the used share of all credits ever bought. A second one is the key's own cap.
+func (u *cbUsage) openRouterPortBalance() *providerBalance {
+	text, found := strings.CutSuffix(u.Primary.ResetDescription, " remaining")
+	if !found || u.Secondary != nil || u.Tertiary != nil {
+		return nil
+	}
+	var rows []balanceRow
+	for _, extra := range u.Extra {
+		if extra.Window != nil && extra.Title != "" && extra.Window.ResetDescription != "" {
+			rows = append(rows, balanceRow{extra.Title, extra.Window.ResetDescription})
+		}
+	}
+	balance := newBalance(text, unitMoney, "", rows)
+	// The port rounds to cents. A share of 0% means no credit was ever bought.
+	if balance != nil && balance.Status == balanceEmpty && u.Primary.UsedPercent > 0 && u.Primary.UsedPercent < 100 {
+		balance.markBelow("0.01")
 	}
 	return balance
 }
