@@ -27,6 +27,10 @@ type providerBalance struct {
 	Status string       `json:"status"`
 	Note   string       `json:"note,omitempty"`
 	Rows   []balanceRow `json:"rows,omitempty"`
+
+	// repeatsPlan is set when CodexBar's plan text repeats the amount, so the
+	// display shows the amount in place of the plan.
+	repeatsPlan bool
 }
 
 type balanceRow struct {
@@ -167,9 +171,9 @@ func (e cbEntry) readBalance() *providerBalance {
 	u := e.Usage
 	switch e.Provider {
 	case "venice":
-		return u.veniceBalance()
+		return markRepeatsPlan(u.veniceBalance())
 	case "deepseek":
-		return u.deepSeekBalance()
+		return markRepeatsPlan(u.deepSeekBalance())
 	case "deepinfra":
 		// Win-CodexBar's percentage is spend against this limit when one is set.
 		var cost struct {
@@ -178,7 +182,7 @@ func (e cbEntry) readBalance() *providerBalance {
 		if json.Unmarshal(e.Cost, &cost) == nil && cost.Limit > 0 {
 			return nil
 		}
-		return u.deepInfraBalance()
+		return markRepeatsPlan(u.deepInfraBalance())
 	}
 	if unit, ok := identityBalances[e.Provider]; ok {
 		text, found := strings.CutPrefix(u.planName(), "Balance: ")
@@ -198,10 +202,10 @@ func (e cbEntry) readBalance() *providerBalance {
 				balance.markBelow("1")
 			}
 		}
-		return balance
+		return markRepeatsPlan(balance)
 	}
 	if e.Provider == "openrouter" && u.Primary != nil {
-		return u.openRouterPortBalance()
+		return markRepeatsPlan(u.openRouterPortBalance())
 	}
 	// A provider can also report real quota windows, such as Vercel's budgets.
 	// abliteration.ai's only window is the used share of the same credits.
@@ -250,6 +254,8 @@ func (e cbEntry) readBalance() *providerBalance {
 				balance.markBelow("0.01")
 			}
 			switch e.Provider {
+			case "openrouter":
+				balance.repeatsPlan = true
 			case "vercel":
 				balance.addTokenPass(sections)
 			case "lithosai":
@@ -261,6 +267,15 @@ func (e cbEntry) readBalance() *providerBalance {
 		}
 	}
 	return nil
+}
+
+// markRepeatsPlan flags a balance whose amount CodexBar also writes into the plan.
+// The display then shows the amount in place of that plan.
+func markRepeatsPlan(b *providerBalance) *providerBalance {
+	if b != nil {
+		b.repeatsPlan = true
+	}
+	return b
 }
 
 // hasUnreadQuota reports whether a reading without quota windows still points to

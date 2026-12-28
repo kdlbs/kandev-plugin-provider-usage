@@ -24,33 +24,33 @@ func TestWindowBalances(t *testing.T) {
 		want                 *providerBalance
 	}{
 		{"positive", "deepseek", "$6.14 (Paid: $5.00 / Granted: $1.14)", "0",
-			&providerBalance{Amount: "$6.14", Status: "available", Rows: []balanceRow{{"Paid", "$5.00"}, {"Granted", "$1.14"}}}},
+			&providerBalance{Amount: "$6.14", Status: "available", Rows: []balanceRow{{"Paid", "$5.00"}, {"Granted", "$1.14"}}, repeatsPlan: true}},
 		{"CNY", "deepseek", "¥42.25 (Paid: ¥40.00 / Granted: ¥2.25)", "0",
-			&providerBalance{Amount: "¥42.25", Status: "available", Rows: []balanceRow{{"Paid", "¥40.00"}, {"Granted", "¥2.25"}}}},
+			&providerBalance{Amount: "¥42.25", Status: "available", Rows: []balanceRow{{"Paid", "¥40.00"}, {"Granted", "¥2.25"}}, repeatsPlan: true}},
 		{"granted credit covers a debt", "deepseek", "$1.00 (Paid: $-1.00 / Granted: $2.00)", "0",
-			&providerBalance{Amount: "$1.00", Status: "available", Rows: []balanceRow{{"Paid", "$-1.00"}, {"Granted", "$2.00"}}}},
+			&providerBalance{Amount: "$1.00", Status: "available", Rows: []balanceRow{{"Paid", "$-1.00"}, {"Granted", "$2.00"}}, repeatsPlan: true}},
 		{"below a cent", "deepseek", "$0.00 (Paid: $0.00 / Granted: $0.00)", "0",
-			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Paid", "$0.00"}, {"Granted", "$0.00"}}}},
+			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Paid", "$0.00"}, {"Granted", "$0.00"}}, repeatsPlan: true}},
 		{"empty", "deepseek", "$0.00 — add credits at platform.deepseek.com", "100",
-			&providerBalance{Amount: "$0.00", Status: "empty", Note: "Add credits at platform.deepseek.com"}},
+			&providerBalance{Amount: "$0.00", Status: "empty", Note: "Add credits at platform.deepseek.com", repeatsPlan: true}},
 		{"unusable", "deepseek", "Balance unavailable for API calls", "100",
-			&providerBalance{Status: "unusable", Note: "Balance unavailable for API calls"}},
+			&providerBalance{Status: "unusable", Note: "Balance unavailable for API calls", repeatsPlan: true}},
 		{"unknown wording", "deepseek", "about $6 left", "0", nil},
 		{"no currency", "deepseek", "6.14 (Paid: 5.00 / Granted: 1.14)", "0", nil},
 		{"partly unreadable", "deepseek", "$6.14 (Paid: ? / Granted: $1.14)", "0", nil},
 		{"text contradicts the percentage", "deepseek", "$6.14 (Paid: $5.00 / Granted: $1.14)", "100", nil},
 		{"prepaid", "deepinfra", "$12.50 available · $3.20 spent this month", "0",
-			&providerBalance{Amount: "$12.50", Status: "available", Rows: []balanceRow{{"Spent this month", "$3.20"}}}},
+			&providerBalance{Amount: "$12.50", Status: "available", Rows: []balanceRow{{"Spent this month", "$3.20"}}, repeatsPlan: true}},
 		{"owed", "deepinfra", "$4.00 owed · $4.00 spent this month", "100",
-			&providerBalance{Amount: "$4.00 owed", Status: "empty", Rows: []balanceRow{{"Spent this month", "$4.00"}}}},
+			&providerBalance{Amount: "$4.00 owed", Status: "empty", Rows: []balanceRow{{"Spent this month", "$4.00"}}, repeatsPlan: true}},
 		{"below a cent", "deepinfra", "$0.00 available · $0.00 spent this month", "0",
-			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
+			&providerBalance{Amount: "<$0.01", Status: "available", Rows: []balanceRow{{"Spent this month", "$0.00"}}, repeatsPlan: true}},
 		{"nothing left", "deepinfra", "$0.00 available · $0.00 spent this month", "100",
-			&providerBalance{Amount: "$0.00", Status: "empty", Rows: []balanceRow{{"Spent this month", "$0.00"}}}},
+			&providerBalance{Amount: "$0.00", Status: "empty", Rows: []balanceRow{{"Spent this month", "$0.00"}}, repeatsPlan: true}},
 		{"suspended for two lines", "deepinfra", "Suspended: Card declined\nUpdate it · $5.00 available · $1.00 spent this month", "100",
-			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: Card declined\nUpdate it", Rows: []balanceRow{{"Spent this month", "$1.00"}}}},
+			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: Card declined\nUpdate it", Rows: []balanceRow{{"Spent this month", "$1.00"}}, repeatsPlan: true}},
 		{"suspended", "deepinfra", "Suspended: card · declined · $5.00 available · $1.00 spent this month", "100",
-			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: card · declined", Rows: []balanceRow{{"Spent this month", "$1.00"}}}},
+			&providerBalance{Amount: "$5.00", Status: "unusable", Note: "Suspended: card · declined", Rows: []balanceRow{{"Spent this month", "$1.00"}}, repeatsPlan: true}},
 		{"spending limit is a real quota", "deepinfra", "$12.50 available · $3.20 spent this month", "42", nil},
 		{"quota provider with money text", "claude", "$6.14 (Paid: $5.00 / Granted: $1.14)", "0", nil},
 	}
@@ -127,7 +127,7 @@ func TestDetailAndIdentityBalances(t *testing.T) {
 	usage := balanceFrom(t, "xapi", `{"details":[{"rows":[{"label":"Balance","value":"$8.00"},{"label":"Purchased credits","value":"$5.00"},{"label":"Free credits","value":"$3.00"}]}]}`)
 	require.Equal(t, []balanceRow{{"Purchased credits", "$5.00"}, {"Free credits", "$3.00"}}, usage.balance.Rows)
 	usage = balanceFrom(t, "moonshot", `{"loginMethod":"Balance: $2.00 · $1.00 in deficit"}`)
-	require.Equal(t, &providerBalance{Amount: "$2.00", Status: "available", Note: "$1.00 in deficit"}, usage.balance)
+	require.Equal(t, &providerBalance{Amount: "$2.00", Status: "available", Note: "$1.00 in deficit", repeatsPlan: true}, usage.balance)
 }
 
 func TestRoundedZeroBalances(t *testing.T) {
@@ -173,7 +173,7 @@ func TestWinDeepSeekUnusableBalanceKeepsItsAmount(t *testing.T) {
 		"USD balance: $1.00": "$1.00", "CNY balance: ¥1.00": "¥1.00", "USD balance: $-1.00": "$-1.00", "EUR balance: $1.00": "", "": "",
 	} {
 		usage := balanceFrom(t, "deepseek", `{"primary":{"used_percent":100,"reset_description":"Balance unavailable for API calls"},"login_method":"`+login+`"}`)
-		require.Equal(t, &providerBalance{Amount: amount, Status: "unusable", Note: "Balance unavailable for API calls"}, usage.balance, login)
+		require.Equal(t, &providerBalance{Amount: amount, Status: "unusable", Note: "Balance unavailable for API calls", repeatsPlan: true}, usage.balance, login)
 	}
 }
 
@@ -198,24 +198,24 @@ func TestPrepaidReadingsOfMixedProviders(t *testing.T) {
 		want                  *providerBalance
 	}{
 		{"OpenRouter without a key limit", "openrouter", details(openRouter + "," + row("API key limit", "No limit configured")),
-			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Used", "$2.00"}, {"API key limit", "No limit configured"}}}},
+			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Used", "$2.00"}, {"API key limit", "No limit configured"}}, repeatsPlan: true}},
 		{"OpenRouter with a key limit it cannot read", "openrouter", details(openRouter + "," + row("API key limit", "Unavailable right now")), nil},
 		{"OpenRouter key limit", "openrouter", `{"primary":{"usedPercent":40},"details":[{"rows":[` + openRouter + `]}]}`, nil},
 		{"OpenRouter on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"extra_rate_windows":[{"id":"daily-spend","title":"Daily spend","window":{"used_percent":0,"reset_description":"$1.00 today"}}]}`,
-			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Daily spend", "$1.00 today"}}}},
+			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Daily spend", "$1.00 today"}}, repeatsPlan: true}},
 		{"OpenRouter key limit on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"secondary":{"used_percent":60}}`, nil},
 
-		{"Venice USD", "venice", window("0", "$6.14 USD remaining"), &providerBalance{Amount: "$6.14", Status: "available"}},
-		{"Venice DIEM", "venice", window("0", "DIEM 2.50 remaining"), &providerBalance{Amount: "DIEM 2.50", Status: "available"}},
-		{"Venice below a cent", "venice", window("0", "DIEM 0.00 remaining"), &providerBalance{Amount: "<DIEM 0.01", Status: "available"}},
+		{"Venice USD", "venice", window("0", "$6.14 USD remaining"), &providerBalance{Amount: "$6.14", Status: "available", repeatsPlan: true}},
+		{"Venice DIEM", "venice", window("0", "DIEM 2.50 remaining"), &providerBalance{Amount: "DIEM 2.50", Status: "available", repeatsPlan: true}},
+		{"Venice below a cent", "venice", window("0", "DIEM 0.00 remaining"), &providerBalance{Amount: "<DIEM 0.01", Status: "available", repeatsPlan: true}},
 		{"Venice allocation is a quota", "venice", window("75", "DIEM 2.50 / 10.00 epoch allocation"), nil},
 		{"Venice unused allocation is a quota", "venice", window("0", "DIEM 10.00 / 10.00 epoch allocation"), nil},
 		{"Venice spent allocation is a quota", "venice", window("100", "DIEM 0.00 / 10.00 epoch allocation"), nil},
-		{"Venice blocked with money left", "venice", window("100", "$1.25"), &providerBalance{Amount: "$1.25", Status: "unusable", Note: venice}},
-		{"Venice blocked with DIEM left", "venice", window("100", "DIEM 1.25"), &providerBalance{Amount: "DIEM 1.25", Status: "unusable", Note: venice}},
-		{"Venice debt", "venice", window("100", "-$1.25"), &providerBalance{Amount: "-$1.25", Status: "empty"}},
-		{"Venice blocked", "venice", window("100", venice), &providerBalance{Status: "unusable", Note: venice}},
-		{"Venice empty", "venice", window("100", "No Venice API balance available"), &providerBalance{Status: "empty", Note: "No Venice API balance available"}},
+		{"Venice blocked with money left", "venice", window("100", "$1.25"), &providerBalance{Amount: "$1.25", Status: "unusable", Note: venice, repeatsPlan: true}},
+		{"Venice blocked with DIEM left", "venice", window("100", "DIEM 1.25"), &providerBalance{Amount: "DIEM 1.25", Status: "unusable", Note: venice, repeatsPlan: true}},
+		{"Venice debt", "venice", window("100", "-$1.25"), &providerBalance{Amount: "-$1.25", Status: "empty", repeatsPlan: true}},
+		{"Venice blocked", "venice", window("100", venice), &providerBalance{Status: "unusable", Note: venice, repeatsPlan: true}},
+		{"Venice empty", "venice", window("100", "No Venice API balance available"), &providerBalance{Status: "empty", Note: "No Venice API balance available", repeatsPlan: true}},
 
 		{"Zen", "opencodego", cost(`"used":1234567.891,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "$1,234,567.89", Status: "available"}},
 		{"Zen empty", "opencodego", cost(`"used":0,"limit":0,"period":"Zen balance"`), &providerBalance{Amount: "$0.00", Status: "empty"}},
@@ -425,14 +425,36 @@ func TestAgentToolReportsBalancesWithoutPercentages(t *testing.T) {
 			record := providerUsageRecord(*usage, now, now, 600)
 			require.Equal(t, tt.state, record["availability_state"])
 			require.Empty(t, record["windows"])
+			if tt.state == "available" {
+				require.NotContains(t, record, "reason")
+			} else {
+				require.Equal(t, map[string]any{"code": "quota_exhausted", "retryable": false, "user_action_required": true}, record["reason"])
+			}
 			require.Len(t, usage.Windows, 1, "the projection must not alter the snapshot")
 
 			usage.FetchedAt = now.Add(-time.Hour)
 			require.Equal(t, "telemetry_stale", providerUsageRecord(*usage, now, now, 600)["availability_state"])
+			require.NotContains(t, providerUsageRecord(*usage, now, now, 600), "reason", "a stale balance has no current reason")
 		})
 	}
 	unread := balanceFrom(t, "deepseek", `{"primary":{"usedPercent":100,"resetDescription":"new wording"}}`)
 	record := providerUsageRecord(*unread, now, now, 600)
 	require.Equal(t, "quota_exhausted", record["availability_state"])
 	require.Len(t, record["windows"], 1)
+}
+
+func TestPlanIsKeptWhenItDoesNotRepeatTheBalance(t *testing.T) {
+	raw := []byte(`[{"provider":"xapi","source":"api","usage":{"loginMethod":"Pro plan","details":[{"rows":[{"label":"Balance","value":"$8.00"}]}]}}]`)
+	p := newTestPlugin(t, codexbarConfig(map[string]any{configKeyProviders: "all"}), nil, usageRunner(nil, raw, nil))
+	var report struct {
+		Providers []struct {
+			ProviderUsage
+			Balance *providerBalance `json:"balance"`
+		} `json:"providers"`
+	}
+	require.NoError(t, json.Unmarshal(p.providersJSON(context.Background(), true), &report))
+	require.Len(t, report.Providers, 1)
+	require.NotNil(t, report.Providers[0].Balance)
+	require.Equal(t, "$8.00", report.Providers[0].Balance.Amount)
+	require.Equal(t, "Pro plan", report.Providers[0].Plan)
 }
