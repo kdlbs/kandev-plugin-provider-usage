@@ -102,6 +102,11 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   `app-status-bar-right` shows usage in the 24 px status bar and phone Status
   drawer. It follows the saved provider by default. Settings can specify
   several providers or all providers. Hover over the bar to open the usage panel.
+- **Follow the active session (opt-in)**: set `display_follow_session` to `on`
+  and the top bar and status bar show the provider of the agent session you have
+  open. The provider comes from the agent's name, then the profile name, then
+  the model. A tab you pick stays until you switch sessions. When the session's
+  provider is unknown or has no usage, your saved provider stays.
 - The Action migration covers the single selected-provider top-bar trigger.
   The optional status bar stays a read-only multi-provider strip with reset
   details and a phone drawer. The trigger continues to open the existing
@@ -327,6 +332,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `display_pill_providers`    | Comma-separated provider IDs for the optional status bar. Use `all` to show all providers. An empty value or `current` follows the saved provider. |
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
 | `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's percentage bar where it reports one, such as for DeepSeek. |
+| `display_follow_session`    | `off` (default) or `on`. Show the provider of the agent session you have open. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |
