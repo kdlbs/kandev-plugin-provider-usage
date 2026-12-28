@@ -496,7 +496,12 @@ func (u *cbUsage) openRouterPortBalance() *providerBalance {
 			rows = append(rows, balanceRow{extra.Title, extra.Window.ResetDescription})
 		}
 	}
-	return newBalance(text, unitMoney, "", rows)
+	balance := newBalance(text, unitMoney, "", rows)
+	// The port rounds to cents. A share of 0% means no credit was ever bought.
+	if balance != nil && balance.Status == balanceEmpty && u.Primary.UsedPercent > 0 && u.Primary.UsedPercent < 100 {
+		balance.markBelow("0.01")
+	}
+	return balance
 }
 
 func (u *cbUsage) deepInfraBalance() *providerBalance {

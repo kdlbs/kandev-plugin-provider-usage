@@ -203,6 +203,12 @@ func TestPrepaidReadingsOfMixedProviders(t *testing.T) {
 		{"OpenRouter key limit", "openrouter", `{"primary":{"usedPercent":40},"details":[{"rows":[` + openRouter + `]}]}`, nil},
 		{"OpenRouter on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"extra_rate_windows":[{"id":"daily-spend","title":"Daily spend","window":{"used_percent":0,"reset_description":"$1.00 today"}}]}`,
 			&providerBalance{Amount: "$8.00", Status: "available", Rows: []balanceRow{{"Daily spend", "$1.00 today"}}, repeatsPlan: true}},
+		{"OpenRouter rounded to zero on Windows", "openrouter", `{"primary":{"used_percent":99.96,"reset_description":"$0.00 remaining"}}`,
+			&providerBalance{Amount: "<$0.01", Status: "available", repeatsPlan: true}},
+		{"OpenRouter spent on Windows", "openrouter", `{"primary":{"used_percent":100,"reset_description":"$0.00 remaining"}}`,
+			&providerBalance{Amount: "$0.00", Status: "empty", repeatsPlan: true}},
+		{"OpenRouter never funded on Windows", "openrouter", `{"primary":{"used_percent":0,"reset_description":"$0.00 remaining"}}`,
+			&providerBalance{Amount: "$0.00", Status: "empty", repeatsPlan: true}},
 		{"OpenRouter key limit on Windows", "openrouter", `{"primary":{"used_percent":20,"reset_description":"$8.00 remaining"},"secondary":{"used_percent":60}}`, nil},
 
 		{"Venice USD", "venice", window("0", "$6.14 USD remaining"), &providerBalance{Amount: "$6.14", Status: "available", repeatsPlan: true}},
