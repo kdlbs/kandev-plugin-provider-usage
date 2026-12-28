@@ -43,6 +43,7 @@ const (
 
 	configKeyCommand       = "codexbar_command"
 	configKeyProviders     = "codexbar_providers"
+	configKeyExtra         = "codexbar_extra_providers"
 	configKeyPollMinutes   = "codexbar_poll_minutes"
 	configKeyWarnThreshold = "display_threshold_warn"
 	configKeyHighThreshold = "display_threshold_high"
@@ -782,7 +783,8 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		return report
 	}
 
-	entries := p.queryProviders(ctx, cmd, p.providerList(ctx), report)
+	providers := p.providerList(ctx)
+	entries := p.queryProviders(ctx, cmd, providers, report)
 	for _, e := range entries {
 		if u := e.exhaustedUsage(p.now()); u != nil {
 			report.Providers = append(report.Providers, *u)
@@ -796,6 +798,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 			applyCopilotAllowance(u, cfg)
 			report.Providers = append(report.Providers, *u)
 		}
+	}
+	if providers == nil {
+		addMissingExtras(cfg, report)
 	}
 	p.addCopilotSetup(ctx, cmd, report)
 	p.addDevinSetup(report)
@@ -813,6 +818,33 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	report.Unavailable = append(report.Unavailable, augment.Unavailable...)
 	mergeMistral(report, mistral)
 	return report
+}
+
+// addMissingExtras gives a reason for every extra provider that a full sweep
+// left out, such as a mistyped name: the sweep never asks for it by name.
+func addMissingExtras(cfg map[string]any, report *AllProvidersReport) {
+	reported := map[string]bool{}
+	for _, usage := range report.Providers {
+		reported[usage.Provider] = true
+	}
+	for _, failure := range report.Unavailable {
+		reported[failure.Provider] = true
+	}
+	if reported[providersAll] {
+		return // the sweep itself failed
+	}
+	for _, id := range extraProviders(cfg) {
+		if !reported[id] {
+			reported[id] = true
+			report.Unavailable = append(report.Unavailable, ProviderError{Provider: id, Kind: "provider_unavailable", Message: "CodexBar reported no usage for this provider. Check its name."})
+		}
+	}
+}
+
+// extraProviders lists the extra providers that CodexBar is asked for by name.
+func extraProviders(cfg map[string]any) []string {
+	raw, _ := cfg[configKeyExtra].(string)
+	return slices.DeleteFunc(withoutOwnSources(parseProviderList(raw)), func(id string) bool { return id == providersAll })
 }
 
 func (p *plugin) cursorUsage(ctx context.Context, base *ProviderUsage) (*ProviderUsage, error) {
@@ -1014,10 +1046,12 @@ func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) 
 	report.Providers = append(report.Providers, *usage)
 }
 
-// codexbarReadsMistral reports whether the operator's CodexBar list has Mistral.
+// codexbarReadsMistral reports whether CodexBar is asked for Mistral, either by
+// the operator's list or by the extra providers added to it.
 func (p *plugin) codexbarReadsMistral(ctx context.Context) bool {
+	names := slices.Concat(p.configuredProviders(ctx), p.configuredList(ctx, configKeyExtra))
 	return !providerDisabled(p.config(ctx), "mistral") &&
-		slices.ContainsFunc(p.configuredProviders(ctx), func(id string) bool { return id == "mistral" || id == providersAll })
+		slices.ContainsFunc(names, func(id string) bool { return id == "mistral" || id == providersAll })
 }
 
 func mistralVibeEnabled(cfg map[string]any) bool {
@@ -1066,11 +1100,14 @@ func trimmedString(v any) string {
 }
 
 // providerList resolves which providers the Settings page queries: the operator
-// allowlist, else the curated default set. The special value "all" opts into
-// codexbar's full (slow) sweep, signalled by a nil return.
+// allowlist, else the curated default set, plus the operator's extra providers.
+// The special value "all" opts into codexbar's full (slow) sweep, signalled by a
+// nil return. The sweep already covers any extra provider.
 func (p *plugin) providerList(ctx context.Context) []string {
 	configured := p.configuredProviders(ctx)
-	if len(configured) == 1 && configured[0] == providersAll {
+	extra := p.configuredList(ctx, configKeyExtra)
+	if len(configured) == 1 && configured[0] == providersAll ||
+		len(extra) > 0 && slices.Contains(slices.Concat(configured, extra), providersAll) {
 		return nil
 	}
 	if len(configured) == 0 {
@@ -1085,6 +1122,11 @@ func (p *plugin) providerList(ctx context.Context) []string {
 					break
 				}
 			}
+		}
+	}
+	for _, id := range extra {
+		if !slices.Contains(configured, id) {
+			configured = append(configured, id)
 		}
 	}
 	// Augment is fetched via its own Analytics API (appendAugment), not codexbar.
@@ -1143,6 +1185,7 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 		perr    *ProviderError
 	}
 	results := make([]result, len(providers))
+	extra := p.configuredList(ctx, configKeyExtra)
 	var wg sync.WaitGroup
 	for i, prov := range providers {
 		wg.Add(1)
@@ -1158,6 +1201,15 @@ func (p *plugin) queryProviders(ctx context.Context, cmd resolvedCommand, provid
 					Message:  providerErrMessage(err, cctx, ctx),
 				}}
 				return
+			}
+			// CodexBar reports a name it does not know under its own id, "cli".
+			// Show the reason where the operator entered the name.
+			if slices.Contains(extra, prov) {
+				for j := range es {
+					if es[j].Provider == "cli" && es[j].Error != nil {
+						es[j].Provider = prov
+					}
+				}
 			}
 			results[i] = result{entries: es}
 		}(i, prov)

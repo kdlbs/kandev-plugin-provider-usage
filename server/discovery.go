@@ -234,6 +234,11 @@ func (p *plugin) discoverProviders(cfg map[string]any, report *AllProvidersRepor
 			found[id] = "configuration"
 		}
 	}
+	// An extra provider keeps its section even when it cannot be read, so the
+	// reason is visible.
+	for _, id := range extraProviders(cfg) {
+		found[id] = "settings"
+	}
 	if p.scanProviders != nil {
 		for _, provider := range p.scanProviders(cfg) {
 			found[provider.Provider] = provider.Via

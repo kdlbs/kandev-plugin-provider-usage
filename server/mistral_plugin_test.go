@@ -251,7 +251,10 @@ func TestMistralSessionResolvesOnlyWhenMistralIsRead(t *testing.T) {
 		"Vibe login":       {map[string]any{"mistral_vibe_enabled": "on"}, "mistral"},
 		"CodexBar list":    {map[string]any{"codexbar_providers": "claude,mistral"}, "mistral"},
 		"CodexBar all":     {map[string]any{"codexbar_providers": "all"}, "mistral"},
+		"extra provider":   {map[string]any{"codexbar_providers": "claude", "codexbar_extra_providers": "mistral"}, "mistral"},
+		"extra all":        {map[string]any{"codexbar_extra_providers": "all"}, "mistral"},
 		"paused in a list": {map[string]any{"codexbar_providers": "mistral", "disabled_providers": "mistral"}, ""},
+		"paused as extra":  {map[string]any{"codexbar_extra_providers": "mistral", "disabled_providers": "mistral"}, ""},
 	} {
 		p := newTestPlugin(t, tc.cfg, sessions, nil)
 		require.Equal(t, tc.want, p.resolveProvider(context.Background(), "t", "s"), name)

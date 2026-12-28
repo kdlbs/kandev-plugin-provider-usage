@@ -165,9 +165,10 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   by invoice or plan. ai& reports only that its credits have run out. On Windows,
   only OpenRouter, Venice and ai& from this group are supported.
   A balance in a format the plugin does not recognize keeps CodexBar's display.
-  The supported providers are not polled by default. Add them to
-  `codexbar_providers`, together with every other provider you want, because
-  that list replaces automatic detection.
+  The supported providers are not polled by default. To check them, enter their
+  names, such as `deepseek, openrouter`, in **Shared settings → Advanced → Also
+  check these providers**, and set up each one in CodexBar, for example with its
+  API key. A provider that is not set up shows as unavailable in its section.
 - **Codex manual resets**: the provider panel and phone Status drawer show
   available reset credits separately from the scheduled quota countdowns.
   A compact summary shows the available count and nearest expiry. Click, tap,
@@ -322,10 +323,11 @@ its **Show usage** switch: it is paused for all users and leaves every panel.
 Expand **Status bar providers** to choose the saved provider, several named
 providers, or all providers. An empty setting follows the saved provider.
 Existing selections remain editable even when a provider is not detected.
-Its **Advanced** disclosure contains usage color thresholds, the CLI path and
-CodexBar maintenance. **Save settings** applies edited fields while preserving
-other provider settings and masked credentials. **Discard changes** restores
-the saved values. The team picker has its own **Save team** action.
+Its **Advanced** disclosure contains usage color thresholds, **Also check these
+providers**, the CLI path and CodexBar maintenance. **Save settings** applies
+edited fields while preserving other provider settings and masked credentials.
+**Discard changes** restores the saved values. The team picker has its own
+**Save team** action.
 
 Configuration keys (retained for compatibility with existing installations):
 
@@ -341,6 +343,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `codexbar_command`          | Explicit codexbar command. Empty = auto-detect / auto-download.                                             |
 | `codexbar_poll_minutes`     | Background refresh interval (default 5, minimum 1).                                                          |
 | `codexbar_providers`        | Comma-separated provider ids to poll. Empty = curated local-credential set, plus Devin when its CLI, CodexBar setup, or supported environment credentials are detected; `"all"` = full sweep (slower).  |
+| `codexbar_extra_providers`  | **Also check these providers**: comma-separated provider ids, such as `deepseek, openrouter`, polled in addition to `codexbar_providers` or, when that is empty, the automatic set. `"all"` = full sweep. Empty by default. **Show usage** can still pause them. |
 | `opencodego_login` | `auto` (default), `v2_oauth` for shared OAuth switching, or `auth_json` for OpenCode v1 usage. |
 | `disabled_providers`        | Paused provider IDs, managed by **Providers shown** and each section's Show usage switch. Their usage stays out of every panel. |
 | `omp_usage_enabled`         | `off` (default) or `on`. Show the accounts signed in to the omp CLI as their own provider. |
