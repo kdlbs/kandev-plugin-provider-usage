@@ -701,6 +701,14 @@ test("renders the real opencode brand mark, not the monogram fallback", () => {
   assert.match(icon.props.dangerouslySetInnerHTML.__html, /fill-rule="evenodd"/);
 });
 
+test("DeepSeek has its brand mark, and DeepInfra keeps distinct letters", () => {
+  const { providerIcon } = statusMeterHelpers();
+  const icon = providerIcon(element, "deepseek", 13, "Deepseek");
+  assert.equal(icon.type, "svg");
+  assert.equal(icon.props.viewBox, "3.5 5.5 24.8 20");
+  assert.equal(renderedText(providerIcon(element, "deepinfra", 13)), "Di");
+});
+
 test("Antigravity has its own provider name and brand mark", () => {
   const { providerIcon, providerPanel } = statusMeterHelpers();
   const icon = providerIcon(element, "antigravity", 13, "Antigravity");
