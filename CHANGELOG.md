@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.28.0] - 2026-12-28
+
+### Changed
+
+- feat: Mistral Vibe provider usage collector (read-only) (#54) (c66dc3e)
+- feat!: match a session's provider by its agent ID (#61) (36d231f)
+- feat: follow the focused session's provider (#60) (65a10c3)
+- feat: add omp as a usage provider (#55) (85f4c91)
+
+
 ## [0.27.0] - 2026-12-28
 
 ### Changed
