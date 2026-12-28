@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.28.0] - 2026-12-28
+
+### Changed
+
+- feat: Mistral Vibe provider usage collector (read-only) (#54) (c66dc3e)
+- feat!: match a session's provider by its agent ID (#61) (36d231f)
+- feat: follow the focused session's provider (#60) (65a10c3)
+- feat: add omp as a usage provider (#55) (85f4c91)
+
+
 ## [0.27.0] - 2026-12-28
 
 ### Changed
@@ -40,6 +50,7 @@
 
 ### Changed
 
+- The `session`, `overview`, `status` and `update` webhooks now need a signed-in Kandev user, like the others. A script that calls them without signing in stops working, unless it sends a Kandev personal access token.
 - Require Kandev 0.111.0 or later, and match the provider of a built-in agent's session by its agent ID instead of its names.
 - Update managed CodexBar downloads to 0.88.3 (including Win-CodexBar) so Grok quota can be read from the Grok CLI `usage` command when the billing RPC is unavailable.
 
@@ -48,6 +59,7 @@
 - Optionally show the provider of the agent session you have open. Off by default.
 - omp as a provider: its card lists the limits of every account signed in to the omp CLI. This provider is off by default.
 - Choose which providers to show from one dropdown in Shared settings.
+- Optionally read Mistral usage with the Vibe CLI's login: Vibe Code plan and API budget windows. Off by default.
 - Switch shared OpenCode v2 OAuth accounts from the usage panel or settings and refresh subscription limits. This option is off by default.
 - Show account balances, such as DeepSeek's, as an amount instead of a usage bar. Set **Account balances** to **Usage bar** to keep the bar.
 - Show the prepaid balance of more providers, such as OpenRouter, Venice and OpenCode Zen, when they report no quota or key limit.
@@ -56,6 +68,11 @@
 ### Changed
 
 - The agent tool reports a provider with an account balance as available or exhausted, without a usage percentage.
+
+### Fixed
+
+- Stop telling agents that a quota is exhausted after its reset time has passed, or when only Claude's Sonnet or Opus limit is reached.
+- Tell agents when an exhausted quota is usable again, instead of when its first limit resets. When a reached limit has no known reset time, no time is given.
 
 ## [0.22.0] - 2026-12-17
 

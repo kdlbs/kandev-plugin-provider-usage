@@ -51,6 +51,9 @@ const (
 	configKeyStatusBarMode = "display_status_bar_mode"
 	configKeyFollowSession = "display_follow_session" // "off" (default) or "on"
 
+	// configKeyMistralVibe opts into reading Mistral with the Vibe CLI's login.
+	configKeyMistralVibe = "mistral_vibe_enabled" // "off" (default) or "on"
+
 	configKeyAugmentToken    = "augment_api_token"
 	configKeyAugmentEmail    = "augment_email"
 	configKeyAugmentResource = "augment_resource"
@@ -103,13 +106,15 @@ type plugin struct {
 	pluginsdk.UnimplementedPlugin
 
 	// Seams injected for tests; production values set in newPlugin.
-	run           runner
-	lookPath      func(string) (string, error)
-	now           func() time.Time
-	dl            *downloader
-	httpPost      jsonPoster // Augment Analytics API calls
-	cursor        *cursorClient
-	scanProviders func(map[string]any) []detectedProvider
+	run            runner
+	lookPath       func(string) (string, error)
+	now            func() time.Time
+	dl             *downloader
+	httpPost       jsonPoster               // Augment Analytics API calls
+	httpGet        jsonGetter               // Mistral billing API calls
+	mistralResolve func() mistralCredential // Vibe login resolution (read-only)
+	cursor         *cursorClient
+	scanProviders  func(map[string]any) []detectedProvider
 
 	// disablePoller keeps the background goroutine from starting in tests, so
 	// the snapshot is built synchronously by the webhook path instead.
@@ -154,7 +159,11 @@ func newPlugin() *plugin {
 		now:      time.Now,
 		dl:       newDownloader(),
 		httpPost: realJSONPost,
-		cursor:   newCursorClient(),
+		httpGet:  realJSONGet,
+		mistralResolve: func() mistralCredential {
+			return defaultMistralResolver().resolve()
+		},
+		cursor: newCursorClient(),
 		scanProviders: func(cfg map[string]any) []detectedProvider {
 			return append(scanLocalProviders(cfg), configuredCodexbarProviders()...)
 		},
@@ -768,6 +777,9 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 			cursorUnavailable(report, err)
 		}
 		p.appendAugment(ctx, report)
+		var vibe AllProvidersReport
+		p.appendMistral(ctx, &vibe)
+		mergeMistral(report, vibe)
 		return report
 	}
 
@@ -792,16 +804,19 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 	}
 	p.addCopilotSetup(ctx, cmd, report)
 	p.addDevinSetup(report)
-	// The two independent APIs share the report deadline, not each other's
+	// The independent APIs share the report deadline, not each other's
 	// latency. Keep their mutable reports separate until both have completed.
 	var augment AllProvidersReport
+	var mistral AllProvidersReport
 	var extras sync.WaitGroup
-	extras.Add(1)
+	extras.Add(2)
 	go func() { defer extras.Done(); p.appendAugment(ctx, &augment) }()
+	go func() { defer extras.Done(); p.appendMistral(ctx, &mistral) }()
 	_ = p.enrichCursor(ctx, report)
 	extras.Wait()
 	report.Providers = append(report.Providers, augment.Providers...)
 	report.Unavailable = append(report.Unavailable, augment.Unavailable...)
+	mergeMistral(report, mistral)
 	return report
 }
 
@@ -984,6 +999,80 @@ func (p *plugin) appendAugment(ctx context.Context, report *AllProvidersReport) 
 		return
 	}
 	report.Providers = append(report.Providers, *usage)
+}
+
+// appendMistral reads Mistral with the Vibe CLI's login, only when the operator
+// turned that on. Like Augment, it calls the billing API itself. Failures never
+// block other providers and never produce a measured zero.
+func (p *plugin) appendMistral(ctx context.Context, report *AllProvidersReport) {
+	if !mistralVibeEnabled(p.config(ctx)) {
+		return
+	}
+	cred := p.mistralResolve()
+	if cred.state != mistralCredReady {
+		kind := "not_configured"
+		message := "no Vibe login found; sign in with `vibe login`"
+		switch cred.state {
+		case mistralCredReauth:
+			message = "Vibe login expired; re-login required (`vibe login`)"
+		case mistralCredUnavailable:
+			kind = "provider_unavailable"
+			message = "Vibe credential store unavailable on this host"
+		}
+		report.Unavailable = append(report.Unavailable, ProviderError{Provider: "mistral", Kind: kind, Message: message})
+		return
+	}
+	client := &mistralClient{
+		base: mistralAPIBase,
+		cred: cred,
+		get:  p.httpGet,
+		now:  p.now,
+	}
+	cctx, cancel := context.WithTimeout(ctx, perProviderTimeout)
+	defer cancel()
+	usage, err := client.fetchUsage(cctx)
+	if err != nil {
+		kind := "provider_unavailable"
+		message := err.Error()
+		var merr *mistralError
+		if errors.As(err, &merr) && merr.state == mistralCredReauth {
+			kind = "not_configured"
+			message = "Vibe login expired or rejected; re-login required (`vibe login`)"
+		}
+		log.Printf("mistral usage fetch failed: %v", err)
+		report.Unavailable = append(report.Unavailable, ProviderError{Provider: "mistral", Kind: kind, Message: message})
+		return
+	}
+	report.Providers = append(report.Providers, *usage)
+}
+
+// codexbarReadsMistral reports whether CodexBar is asked for Mistral, either by
+// the operator's list or by the extra providers added to it.
+func (p *plugin) codexbarReadsMistral(ctx context.Context) bool {
+	names := slices.Concat(p.configuredProviders(ctx), p.configuredList(ctx, configKeyExtra))
+	return !providerDisabled(p.config(ctx), "mistral") &&
+		slices.ContainsFunc(names, func(id string) bool { return id == "mistral" || id == providersAll })
+}
+
+func mistralVibeEnabled(cfg map[string]any) bool {
+	return cfg[configKeyMistralVibe] == "on" && !providerDisabled(cfg, "mistral")
+}
+
+// mergeMistral keeps one Mistral entry when CodexBar reads it too. The Vibe
+// reading wins. Without one, CodexBar's reading stays, and failing that the
+// Vibe failure explains why there is none.
+func mergeMistral(report *AllProvidersReport, vibe AllProvidersReport) {
+	if len(vibe.Providers) == 0 && len(vibe.Unavailable) == 0 {
+		return
+	}
+	isUsage := func(u ProviderUsage) bool { return u.Provider == "mistral" }
+	isFailure := func(e ProviderError) bool { return e.Provider == "mistral" }
+	report.Unavailable = slices.DeleteFunc(report.Unavailable, isFailure)
+	if len(vibe.Providers) == 0 && slices.ContainsFunc(report.Providers, isUsage) {
+		return
+	}
+	report.Providers = append(slices.DeleteFunc(report.Providers, isUsage), vibe.Providers...)
+	report.Unavailable = append(report.Unavailable, vibe.Unavailable...)
 }
 
 // augmentDefaultBudget is the assumed monthly cap when none is configured. Only
@@ -1337,10 +1426,17 @@ func (p *plugin) resolveProvider(ctx context.Context, taskID, activeSessionID st
 	}
 	for _, s := range sessions {
 		if s.ID == activeSessionID {
-			if ompEnabled(p.config(ctx)) && isOmpSession(s) {
+			cfg := p.config(ctx)
+			if ompEnabled(cfg) && isOmpSession(s) {
 				return providerOmp
 			}
-			return providerForSession(s)
+			provider := providerForSession(s)
+			// A Mistral session resolves only when Mistral is read anyway, so it
+			// never starts a CodexBar query nobody asked for.
+			if provider == "mistral" && !mistralVibeEnabled(cfg) && !p.codexbarReadsMistral(ctx) {
+				return ""
+			}
+			return provider
 		}
 	}
 	return ""

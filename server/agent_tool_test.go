@@ -154,6 +154,80 @@ func TestProviderUsageRecordExhaustionIgnoresScopedWindow(t *testing.T) {
 	require.NotEmpty(t, r["warnings"])
 }
 
+func TestProviderUsageRecordExhaustionEndsAtReset(t *testing.T) {
+	reset := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	read := reset.Add(-time.Minute)
+	for _, tc := range []struct {
+		name          string
+		fetched, now  time.Time
+		resetAt       time.Time
+		state         string
+		scopedWarning bool
+	}{
+		{"just before", read, reset.Add(-time.Second), reset, "quota_exhausted", true},
+		{"at the reset", read, reset, reset, "available", false},
+		{"just after", read, reset.Add(time.Second), reset, "available", false},
+		{"read after the reset", reset.Add(time.Second), reset.Add(time.Minute), reset, "quota_exhausted", true},
+		{"no reset time", read, reset.Add(time.Second), time.Time{}, "quota_exhausted", true},
+		{"stale before the reset", reset.Add(-time.Hour), reset.Add(-time.Second), reset, "telemetry_stale", false},
+		{"stale after the reset", reset.Add(-time.Hour), reset.Add(time.Second), reset, "telemetry_stale", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			window := UtilizationWindow{Label: "5-hour", UtilizationPct: 100, ResetAt: tc.resetAt}
+			usage := ProviderUsage{Provider: "codex", FetchedAt: tc.fetched, Windows: []UtilizationWindow{window}}
+			r := providerUsageRecord(usage, time.Time{}, tc.now, 600)
+			require.Equal(t, tc.state, r["availability_state"])
+			require.Equal(t, tc.state, r["windows"].([]any)[0].(map[string]any)["availability_state"])
+			switch {
+			case tc.name == "just before":
+				require.Equal(t, reset.Format(time.RFC3339), r["reason"].(map[string]any)["reset_at"])
+			case tc.state == "quota_exhausted":
+				reason := r["reason"].(map[string]any)
+				require.Equal(t, "quota_exhausted", reason["code"])
+				require.NotContains(t, reason, "reset_at", "no reset time is known to be ahead")
+			default:
+				require.NotContains(t, r, "reason")
+			}
+
+			usage.Windows[0].Scoped = true
+			r = providerUsageRecord(usage, time.Time{}, tc.now, 600)
+			require.Equal(t, tc.scopedWarning, r["warnings"] != nil)
+		})
+	}
+}
+
+func TestProviderUsageRecordRecoveryIsTheLastBlockingReset(t *testing.T) {
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	read := now.Add(-2 * time.Minute)
+	full := func(reset time.Duration) UtilizationWindow {
+		return UtilizationWindow{UtilizationPct: 100, ResetAt: now.Add(reset)}
+	}
+	left, scoped, partial := full(9*time.Hour), full(9*time.Hour), full(9*time.Hour)
+	left.UtilizationPct, scoped.Scoped, partial.partOnly = 99, true, true
+	unknown := UtilizationWindow{UtilizationPct: 100}
+	for name, tc := range map[string]struct {
+		windows []UtilizationWindow
+		want    any
+	}{
+		"last of two":            {[]UtilizationWindow{full(time.Hour), full(3 * time.Hour)}, "2026-10-25T15:00:00Z"},
+		"in either order":        {[]UtilizationWindow{full(3 * time.Hour), full(time.Hour)}, "2026-10-25T15:00:00Z"},
+		"only blocking windows":  {[]UtilizationWindow{full(time.Hour), left, scoped, partial}, "2026-10-25T13:00:00Z"},
+		"already reset":          {[]UtilizationWindow{full(-time.Minute), full(time.Hour)}, "2026-10-25T13:00:00Z"},
+		"one unknown":            {[]UtilizationWindow{full(time.Hour), unknown}, nil},
+		"one unknown, first":     {[]UtilizationWindow{unknown, full(time.Hour)}, nil},
+		"full since its reset":   {[]UtilizationWindow{full(-time.Hour), full(time.Hour)}, nil},
+		"full since, in reverse": {[]UtilizationWindow{full(time.Hour), full(-time.Hour)}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := providerUsageRecord(ProviderUsage{Provider: "codex", FetchedAt: read, Windows: tc.windows}, time.Time{}, now, 600)
+			require.Equal(t, "quota_exhausted", r["availability_state"])
+			reason, ok := r["reason"].(map[string]any)
+			require.True(t, ok, "an exhausted provider always has a reason")
+			require.Equal(t, tc.want, reason["reset_at"])
+		})
+	}
+}
+
 func TestProviderUsageRecordBoundsWindowPercentagesForAgentSchema(t *testing.T) {
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -293,4 +367,22 @@ func TestManifestConstrainsNestedWindowsAndReasons(t *testing.T) {
 	reason := props["reason"].(map[string]any)
 	require.Contains(t, reason["required"], "retryable")
 	require.Equal(t, false, reason["additionalProperties"])
+}
+
+// With api_version 1, a webhook without `access` is public. Every webhook must
+// declare it, so an omitted value fails here instead of exposing the endpoint.
+func TestManifestWebhooksRequireSignIn(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "manifest.yaml"))
+	require.NoError(t, err)
+	var manifest struct {
+		Webhooks []struct {
+			Key    string `yaml:"key"`
+			Access string `yaml:"access"`
+		} `yaml:"webhooks"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &manifest))
+	require.NotEmpty(t, manifest.Webhooks)
+	for _, webhook := range manifest.Webhooks {
+		require.Equal(t, "authenticated", webhook.Access, "webhook %q", webhook.Key)
+	}
 }

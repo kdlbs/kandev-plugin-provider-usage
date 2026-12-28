@@ -5,8 +5,9 @@ utilization** for your agent providers — how much of each rate-limit window
 (5-hour / weekly / monthly …) is used, with reset times — in the shared page-wide
 and session top bars and, when enabled, Kandev's global status bar. Data comes from the
 [codexbar](https://github.com/steipete/codexbar) CLI (covers ~60 providers:
-Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …)
-plus Augment's own Analytics API and, when enabled, the omp CLI's `omp usage`.
+Claude, Codex/OpenAI, Antigravity, Copilot, Cursor, Devin, Grok, OpenCode, …),
+plus Augment's own Analytics API and, when you turn them on, the Mistral billing
+API with your existing Vibe login and the omp CLI's `omp usage`.
 
 ## Screenshots
 
@@ -78,6 +79,13 @@ response. Availability values distinguish available, quota exhaustion, stale
 telemetry, unavailable providers, missing configuration, unsupported providers,
 and unknown errors. The structured result contains only normalized metadata and
 never raw provider errors, account identifiers, or credentials.
+
+A limit counts as reached until its reset time passes. A provider is
+`quota_exhausted` while a limit on the whole account is reached. Narrower limits,
+such as Claude's Sonnet or Opus limit, only add a warning. `reason.reset_at` is
+when the last of the reached account limits resets. It is left out when one of
+them has no known reset time. An outdated reading is `telemetry_stale`, whatever
+it says about limits.
 
 Providers with a recognized account balance have no usage windows in the result.
 Their availability is `available`, or `quota_exhausted` when the balance is empty
@@ -197,6 +205,14 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   consumption as a used-of-budget bar (defaulting to a 2.5M-credit budget for
   credit plans so it always renders a bar), plus average-per-day and a
   projected month-end total.
+- **Mistral** comes from CodexBar: add `mistral` to `codexbar_providers`, with
+  every other provider you want. If you sign in with the Vibe CLI, you can also
+  turn on **Mistral: use Vibe login** (`mistral_vibe_enabled`, off by default).
+  The plugin then reuses that login (environment, keyring, `$VIBE_HOME/.env`, or
+  OIDC tokens, never written or refreshed) and reads the Vibe Code plan window
+  and the separate API budget from Mistral's billing API. There is only ever one
+  Mistral card: the Vibe reading wins, and CodexBar's is shown when Vibe cannot
+  be read.
 - **A background poller** refreshes a single snapshot of every provider every
   few minutes (configurable); the pill and panel reuse it without running a
   provider command on every hover. The first usage request after startup can
@@ -379,7 +395,7 @@ under **Shared settings → Advanced → omp CLI path** first. Each refresh then
 - An account without a percentage shows its balance or what it used, or that omp
   reported no limits for it.
 - The panels show omp's own names for accounts and limits. The MCP tool and the
-  webhooks that need no sign-in never do. They say "Account 1 · Claude weekly" or
+  `session` and `overview` webhooks never do. They say "Account 1 · Claude weekly" or
   "Account 2 · Claude limit 3 · weekly", and leave out the provider's name when
   an omp extension added it.
 - As for other providers, the top bar shows the provider you saved, also in a chat
@@ -600,6 +616,8 @@ It does not assume that the account summary or RPC accepts a team query paramete
   webhooks, the UI bundle, the `api_read: ["sessions"]` capability (to resolve
   the current session's agent → provider server-side), persistent plugin state
   for the selected Cursor team, and the validation/secret-masking schema.
+  Every webhook sets `access: authenticated`: when Kandev authentication is on,
+  callers must be signed in. Scripts can use a Kandev personal access token.
 - `server/` — Go backend half (`pluginsdk.Plugin`), spawned by kandev over the
   gRPC plugin contract. Runs a background poller that shells out to codexbar
   and supplements it with Cursor's dashboard and Augment's Analytics API.
@@ -685,7 +703,7 @@ the target platform's binary; `make package-host` on Linux cannot run on a Mac.
 The equivalent HTTP install, when the instance's authentication is disabled, is:
 
 ```sh
-curl -F package=@kandev-provider-usage-0.27.0.tar.gz \
+curl -F package=@kandev-provider-usage-0.28.0.tar.gz \
   http://localhost:8080/api/plugins/install
 ```
 

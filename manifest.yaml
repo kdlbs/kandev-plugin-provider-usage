@@ -1,7 +1,7 @@
 id: "kandev-provider-usage"
 api_version: 1
 min_kandev_version: "0.111.0"
-version: "0.27.0"
+version: "0.28.0"
 display_name: "Provider Usage"
 description: "See usage and limits for your agent providers."
 author: "kandev"
@@ -123,9 +123,11 @@ webhooks:
   - key: "update"
     description: "Update the managed CodexBar CLI to the latest stable release, verify it and persist the selection (POST)."
     method: "POST"
+    access: authenticated
   - key: "status"
     description: "codexbar CLI install status: resolved command, source, version — or the failure stage, error and fix hint when it can't run (GET; ?refresh=1 re-probes)"
     method: "GET"
+    access: authenticated
   - key: "providers"
     description: "Subscription utilization for every configured provider as JSON (GET; ?refresh=1 bypasses the cache)"
     method: "GET"
@@ -133,9 +135,11 @@ webhooks:
   - key: "session"
     description: "Subscription utilization for the current session's provider (GET; ?task_id=&active=&refresh=1)"
     method: "GET"
+    access: authenticated
   - key: "overview"
     description: "Subscription usage for all providers with a legacy session hint. GET accepts task_id, active, and refresh."
     method: "GET"
+    access: authenticated
 
 ui:
   bundle: "/ui/bundle.js"
@@ -235,6 +239,14 @@ config_schema:
       type: string
       title: "omp · CLI path"
       description: "Leave empty to use the omp command on PATH."
+    mistral_vibe_enabled:
+      type: string
+      enum: ["off", "on"]
+      default: "off"
+      title: "Mistral · Use Vibe login"
+      description: >-
+        Read the Vibe Code plan and API budget with the login stored by the Vibe
+        CLI. CodexBar's own Mistral provider works without this.
     opencodego_login:
       type: string
       enum: ["auto", "v2_oauth", "auth_json"]

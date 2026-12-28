@@ -407,8 +407,8 @@ func TestBalanceDisplaySettingAndWebhookAccess(t *testing.T) {
 			}
 			require.Equal(t, 42.0, report.Providers[byID["codex"]].Windows[0].UtilizationPct)
 
-			// These two webhooks need no sign-in, and reading providers must not
-			// change what they serve from the shared snapshot.
+			// Reading providers must not change what these two legacy webhooks
+			// serve from the shared snapshot.
 			for _, key := range []string{webhookKeyOverview, webhookKeySession} {
 				body := string(get(key))
 				require.NotContains(t, body, `"balance"`)
