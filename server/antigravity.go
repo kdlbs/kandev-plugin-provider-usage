@@ -102,18 +102,34 @@ func (u *cbUsage) antigravityQuotaGroups() []*antigravityQuotaGroup {
 		u.useLegacyAntigravityBalances(gemini, partner, modelBalances)
 	}
 	for _, group := range groups {
-		// The subscription window comes first, as in Antigravity's quota panel.
+		// Shorter limits come first (5-hour before weekly).
 		slices.SortStableFunc(group.Limits, func(a, b UtilizationWindow) int {
-			if (a.Label == "Weekly") == (b.Label == "Weekly") {
+			da, db := antigravityLimitDuration(a), antigravityLimitDuration(b)
+			switch {
+			case da < db:
+				return -1
+			case da > db:
+				return 1
+			default:
 				return 0
 			}
-			if a.Label == "Weekly" {
-				return -1
-			}
-			return 1
 		})
 	}
 	return slices.DeleteFunc(groups, func(group *antigravityQuotaGroup) bool { return len(group.Limits) == 0 })
+}
+
+func antigravityLimitDuration(w UtilizationWindow) int64 {
+	if w.WindowSeconds != nil && *w.WindowSeconds > 0 {
+		return *w.WindowSeconds
+	}
+	switch strings.ToLower(w.Label) {
+	case "5-hour":
+		return 5 * 60 * 60
+	case "weekly":
+		return 7 * 24 * 60 * 60
+	default:
+		return 1 << 62
+	}
 }
 
 func (u *cbUsage) useLegacyAntigravityBalances(gemini, partner *antigravityQuotaGroup, balances map[string]UtilizationWindow) {

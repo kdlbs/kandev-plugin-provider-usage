@@ -21,6 +21,13 @@ function statusMeterHelpers(now) {
       " statusBarMode: typeof statusBarMode === 'function' ? statusBarMode : null," +
       " statusBarParts: typeof statusBarParts === 'function' ? statusBarParts : null," +
       " usagePopoverPosition: typeof usagePopoverPosition === 'function' ? usagePopoverPosition : null," +
+      " usagePanelWidth: typeof usagePanelWidth === 'function' ? usagePanelWidth : null," +
+      " measureTabStripWidth: typeof measureTabStripWidth === 'function' ? measureTabStripWidth : null," +
+      " orderProviders: typeof orderProviders === 'function' ? orderProviders : null," +
+      " normalizeProviderOrder: typeof normalizeProviderOrder === 'function' ? normalizeProviderOrder : null," +
+      " readTopBarProviderOrder: typeof readTopBarProviderOrder === 'function' ? readTopBarProviderOrder : null," +
+      " saveTopBarProviderOrder: typeof saveTopBarProviderOrder === 'function' ? saveTopBarProviderOrder : null," +
+      " reorderProviderPreference: typeof reorderProviderPreference === 'function' ? reorderProviderPreference : null," +
       " statusRefreshDelay: typeof statusRefreshDelay === 'function' ? statusRefreshDelay : null," +
       " statusMeterProviders: typeof statusMeterProviders === 'function' ? statusMeterProviders : null," +
       " statusMeterDetail: typeof statusMeterDetail === 'function' ? statusMeterDetail : null," +
@@ -29,6 +36,8 @@ function statusMeterHelpers(now) {
       " toolbarQuotaWarning: toolbarQuotaWarning," +
       " providerIcon: typeof providerIcon === 'function' ? providerIcon : null," +
       " providerPanel: providerPanel," +
+      " sortUsageWindows: typeof sortUsageWindows === 'function' ? sortUsageWindows : null," +
+      " windowDurationSeconds: typeof windowDurationSeconds === 'function' ? windowDurationSeconds : null," +
       " tabStrip: typeof tabStrip === 'function' ? tabStrip : null," +
       " readTopBarProviderPreference: typeof readTopBarProviderPreference === 'function' ? readTopBarProviderPreference : null," +
       " saveTopBarProviderPreference: typeof saveTopBarProviderPreference === 'function' ? saveTopBarProviderPreference : null," +
@@ -163,6 +172,8 @@ test("only the legacy chat topbar button keeps plugin-owned dimensions", () => {
     /@media \(max-width:639px\)\{#provider-usage-topbar\[data-provider-usage-legacy=true\][^}]*height:44px/,
   );
   assert.match(styles, /\.provider-usage-menu \[data-provider-usage-panel\] button\{min-height:44px!important/);
+  assert.match(styles, /button\.provider-usage-refresh\{min-height:20px;padding:1px 6px/);
+  assert.match(styles, /button\.provider-usage-refresh,button\.provider-usage-refresh\{min-height:28px!important/);
   assert.doesNotMatch(styles, /\.provider-usage-menu button\{/);
   assert.doesNotMatch(styles, /#provider-usage-topbar\{height:/, "the host Action path has no copied dimensions");
 });
@@ -366,6 +377,62 @@ test("Copilot credits preserve unknown totals, observed zero, and overage", () =
 });
 
 const resetCreditNow = Date.parse("2026-09-09T12:00:00Z");
+
+test("every provider shows shorter quota windows first and keeps pace with its window", () => {
+  const { providerPanel, statusMeterDetail, sortUsageWindows, windowDurationSeconds } = statusMeterHelpers();
+  const host = { jsx: element, ui: { Button: "button" } };
+
+  assert.equal(windowDurationSeconds({ window_seconds: 300 }), 300);
+  assert.equal(windowDurationSeconds({ label: "5-hour" }), 18000);
+  assert.equal(windowDurationSeconds({ label: "Weekly" }), 604800);
+  assert.equal(windowDurationSeconds({ label: "2-week" }), 1209600);
+  assert.equal(windowDurationSeconds({ label: "30-day" }), 2592000);
+  assert.equal(windowDurationSeconds({ label: "Fable only" }), Infinity);
+  assert.equal(
+    sortUsageWindows([
+      { label: "monthly" }, { label: "Fable only" }, { label: "5-hour", window_seconds: 18000 }, { label: "weekly" },
+    ]).map((window) => window.label).join(","),
+    "5-hour,weekly,monthly,Fable only",
+    "known durations sort first and unknown labels keep their source order",
+  );
+
+  const claude = providerPanel(host, {
+    provider: "claude",
+    windows: [
+      { label: "weekly", utilization_pct: 20 },
+      { label: "5-hour", utilization_pct: 10 },
+    ],
+    pace_primary: { summary: "weekly pace" },
+    pace_secondary: { summary: "5-hour pace" },
+  }, 75, 90, "", () => {}, false);
+  assert.match(renderedText(claude), /5-hour10% used5-hour pace.*weekly20% usedweekly pace/);
+
+  const antigravity = {
+    provider: "antigravity",
+    windows: [],
+    antigravity_quota_groups: [{ label: "Gemini", limits: [
+      { label: "Weekly", utilization_pct: 5.3 },
+      { label: "5-hour", utilization_pct: 0 },
+    ] }],
+  };
+  assert.match(renderedText(providerPanel(host, antigravity, 75, 90, "", () => {}, false)), /5-hour0% used.*Weekly5\.3% used/);
+  const tied = { provider: "antigravity", windows: [], antigravity_quota_groups: [{ label: "Gemini", limits: [
+    { label: "Weekly", utilization_pct: 50 },
+    { label: "5-hour", utilization_pct: 50 },
+  ] }] };
+  assert.equal(statusMeterDetail(tied).label, "Gemini 5-hour", "an equal peak keeps the shorter limit as the headline");
+
+  const omp = providerPanel(host, {
+    provider: "omp",
+    accounts: ["Claude"],
+    fetched_at: new Date().toISOString(),
+    windows: [
+      { account: 1, label: "Claude weekly", account_label: "weekly", window_seconds: 604800, utilization_pct: 20 },
+      { account: 1, label: "Claude 5-hour", account_label: "5-hour", window_seconds: 18000, utilization_pct: 10 },
+    ],
+  }, 75, 90, "", () => {}, false);
+  assert.match(renderedText(omp), /5-hour10% used.*weekly20% used/);
+});
 
 test("Codex shows reserve and deficit beside the correct quotas", () => {
   const { providerPanel, statusMeterDrawerRow } = statusMeterHelpers(resetCreditNow);
@@ -665,6 +732,34 @@ test("status-bar popover opens above its bottom-bar trigger", () => {
   assert.equal(position.left, 1028);
 });
 
+test("the usage panel widens for every provider tab and stays inside the viewport", () => {
+  const { usagePanelWidth, usagePopoverPosition, measureTabStripWidth } = statusMeterHelpers();
+
+  assert.equal(usagePanelWidth(0, 1280), 272);
+  assert.equal(usagePanelWidth(420, 1280), 452);
+  assert.equal(usagePanelWidth(2000, 390), 374, "a narrow viewport caps the panel and wraps the tabs");
+  const above = usagePopoverPosition({ top: 876, right: 1300, bottom: 900 }, 1440, 900, "above", 500);
+  assert.equal(above.bottom, 24);
+  assert.equal(above.left, 800);
+  const nearLeft = usagePopoverPosition({ top: 40, right: 120, bottom: 70 }, 1280, 800, "below", 500);
+  assert.equal(nearLeft.top, 70);
+  assert.equal(nearLeft.left, 8);
+  const capped = usagePopoverPosition({ top: 40, right: 380, bottom: 70 }, 390, 844, "below", 700);
+  assert.equal(capped.left, 8);
+  assert.equal(measureTabStripWidth(null), 0);
+  assert.equal(measureTabStripWidth({ children: [{ getBoundingClientRect: () => ({ width: 80 }) }, { offsetWidth: 60 }] }), 143);
+  assert.equal(measureTabStripWidth({ children: [{}] }), 0);
+});
+
+test("provider tab CSS wraps without horizontal scrolling and shows drag feedback", () => {
+  const styles = topbarStyleText();
+  assert.match(styles, /\.provider-usage-tabs\{[^}]*flex-wrap:wrap/);
+  assert.doesNotMatch(styles, /\.provider-usage-tabs\{[^}]*overflow-x:auto/);
+  assert.match(styles, /\.provider-usage-tabs button\{flex:none;cursor:grab\}/);
+  assert.match(styles, /\.provider-usage-tabs button\[data-dragging=true\]/);
+  assert.match(styles, /\.provider-usage-tabs button\[data-drop-target=true\]/);
+});
+
 test("status contribution retries startup discovery then keeps config live", () => {
   const { statusRefreshDelay } = statusMeterHelpers();
 
@@ -691,8 +786,50 @@ test("renders provider brand icons at full foreground brightness and selects tab
   assert.equal(icon.props.style.opacity, 1);
   assert.equal(inactiveProviderTab.props.style.opacity, 1);
   assert.equal(inactiveProviderTab.props.onMouseEnter, undefined);
+  assert.equal(inactiveProviderTab.props.draggable, undefined);
   inactiveProviderTab.props.onClick();
   assert.deepEqual(selected, ["codex"]);
+});
+
+test("provider tabs drag and keyboard-reorder providers with visible feedback", () => {
+  const { tabStrip } = statusMeterHelpers();
+  const moved = [];
+  const attributes = [];
+  const node = {
+    setAttribute(name, value) { attributes.push([name, value]); },
+    removeAttribute(name) { attributes.push([name, null]); },
+  };
+  const transfer = {
+    effectAllowed: "",
+    dropEffect: "",
+    value: "",
+    setData(_type, value) { this.value = value; },
+    getData() { return this.value; },
+  };
+  const tabs = tabStrip(
+    { jsx: element },
+    [{ provider: "claude" }, { provider: "codex" }, { provider: "grok" }],
+    "claude",
+    () => {},
+    false,
+    null,
+    (source, target) => moved.push([source, target]),
+  );
+  const buttons = everyElement(tabs, (item) => item.type === "button");
+  assert.equal(buttons.length, 3);
+  assert.equal(buttons[0].props.draggable, true);
+  assert.match(buttons[0].props.title, /Drag to reorder/);
+  buttons[2].props.onDragStart({ currentTarget: node, dataTransfer: transfer });
+  assert.deepEqual(attributes, [["data-dragging", "true"]]);
+  buttons[0].props.onDragOver({ currentTarget: node, dataTransfer: transfer, preventDefault() {} });
+  assert.ok(attributes.some(([name, value]) => name === "data-drop-target" && value === "true"));
+  buttons[0].props.onDrop({ currentTarget: node, dataTransfer: transfer, preventDefault() {} });
+  assert.deepEqual(moved, [["grok", "claude"]]);
+  assert.ok(attributes.some(([name, value]) => name === "data-dragging" && value === null));
+  buttons[1].props.onKeyDown({ altKey: true, key: "ArrowRight", preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(moved.at(-1), ["codex", "grok"]);
+  buttons[0].props.onKeyDown({ altKey: true, key: "ArrowLeft", preventDefault() {} });
+  assert.equal(moved.length, 2, "no move past the first provider");
 });
 
 test("renders the real opencode brand mark, not the monogram fallback", () => {
@@ -769,6 +906,42 @@ test("provider preference persists and falls back to the first available subscri
   assert.equal(topBarSelectedProvider(providers, "grok").provider, "grok");
   assert.equal(topBarSelectedProvider(providers, "missing").provider, "claude");
   assert.equal(topBarSelectedProvider(providers, "").provider, "claude");
+});
+
+test("provider tab order persists, reorders dragged ids, and keeps new or hidden providers", () => {
+  const {
+    readTopBarProviderOrder, saveTopBarProviderOrder, normalizeProviderOrder,
+    orderProviders, reorderProviderPreference,
+  } = statusMeterHelpers();
+  const storage = new Map();
+  const localStorage = {
+    getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+    setItem(key, value) { storage.set(key, value); },
+  };
+  const providers = ["claude", "codex", "grok", "augment"].map((provider) => ({ provider }));
+
+  assert.equal(JSON.stringify(readTopBarProviderOrder(localStorage)), "[]");
+  storage.set("kandev-provider-usage.top-bar-provider-order", "{broken");
+  assert.equal(JSON.stringify(readTopBarProviderOrder(localStorage)), "[]");
+  saveTopBarProviderOrder(["grok", "", "claude", "grok", 4], localStorage);
+  assert.equal(storage.get("kandev-provider-usage.top-bar-provider-order"), '["grok","claude"]');
+  assert.equal(JSON.stringify(readTopBarProviderOrder(localStorage)), '["grok","claude"]');
+  assert.equal(JSON.stringify(normalizeProviderOrder("grok")), "[]");
+  assert.equal(orderProviders(providers, ["grok", "missing", "claude", "grok"]).map((p) => p.provider).join(","),
+    "grok,claude,codex,augment");
+  assert.equal(orderProviders(providers, []).map((p) => p.provider).join(","), "claude,codex,grok,augment");
+  assert.equal(
+    JSON.stringify(reorderProviderPreference([], ["claude", "codex", "grok"], "grok", "claude")),
+    '["grok","claude","codex"]',
+  );
+  assert.equal(
+    JSON.stringify(reorderProviderPreference(["codex", "hidden"], ["claude", "codex", "grok"], "grok", "codex")),
+    '["grok","codex","claude","hidden"]',
+  );
+  assert.equal(
+    JSON.stringify(reorderProviderPreference(["codex", "claude"], ["claude", "codex"], "missing", "claude")),
+    '["codex","claude"]',
+  );
 });
 
 test("status display defaults to the user-selected subscription", () => {

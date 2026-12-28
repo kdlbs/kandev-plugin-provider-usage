@@ -778,6 +778,54 @@ test("provider tabs default to names and show used quota when percentages are en
   }
 });
 
+test("provider tabs drag and keyboard-reorder providers and remember the order", async () => {
+  const report = {
+    providers: [
+      { provider: "claude", windows: [{ utilization_pct: 17 }] },
+      { provider: "codex", windows: [{ utilization_pct: 61 }] },
+      { provider: "grok", windows: [{ utilization_pct: 5 }] },
+    ],
+  };
+  const app = mount("main-top-bar", { presentation: "desktop" }, "claude");
+  app.render();
+  app.requests[0].resolve(report); await flush();
+  trigger(app.render()).props.onClick();
+  const tabs = (tree) => nodes(tree, (n) => n.type === "button" && n.props["data-provider"]).map((n) => n.props["data-provider"]);
+  let tree = app.render();
+  assert.deepEqual(tabs(tree), ["claude", "codex", "grok"]);
+
+  const buttons = nodes(tree, (n) => n.type === "button" && n.props["data-provider"]);
+  const node = { setAttribute() {}, removeAttribute() {} };
+  const transfer = {
+    effectAllowed: "", dropEffect: "", value: "",
+    setData(_type, value) { this.value = value; },
+    getData() { return this.value; },
+  };
+  buttons[2].props.onDragStart({ currentTarget: node, dataTransfer: transfer });
+  buttons[0].props.onDragOver({ currentTarget: node, dataTransfer: transfer, preventDefault() {} });
+  buttons[0].props.onDrop({ currentTarget: node, dataTransfer: transfer, preventDefault() {} });
+  tree = app.render();
+  assert.deepEqual(tabs(tree), ["grok", "claude", "codex"]);
+  assert.deepEqual(JSON.parse(app.saved), ["grok", "claude", "codex"]);
+  assert.equal(nodes(tree, (n) => n.props["data-provider"] === "claude")[0].props["aria-pressed"], true,
+    "reordering does not change the selected provider");
+
+  const reordered = nodes(tree, (n) => n.type === "button" && n.props["data-provider"]);
+  reordered[0].props.onKeyDown({ altKey: true, key: "ArrowRight", preventDefault() {}, stopPropagation() {} });
+  tree = app.render();
+  assert.deepEqual(tabs(tree), ["claude", "grok", "codex"]);
+  assert.deepEqual(JSON.parse(app.saved), ["claude", "grok", "codex"]);
+  app.unmount();
+
+  const reopened = mount("main-top-bar", { presentation: "desktop" }, JSON.stringify(["grok", "codex"]));
+  reopened.render();
+  reopened.requests[0].resolve(report); await flush();
+  assert.equal(trigger(reopened.render()).props.text, "5.0%", "the first saved provider is the default selection");
+  trigger(reopened.render()).props.onClick();
+  assert.deepEqual(tabs(reopened.render()), ["grok", "codex", "claude"]);
+  reopened.unmount();
+});
+
 test("the topbar and tabs show Antigravity's last reported usage or just its icon", async () => {
   const now = Date.parse("2026-12-03T07:00:00Z");
   const app = mount("main-top-bar", { presentation: "mobile" }, "antigravity", { now });

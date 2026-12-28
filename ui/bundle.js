@@ -97,8 +97,9 @@ var TOPBAR_CSS =
   "@media (max-width:639px){#provider-usage-topbar[data-provider-usage-legacy=true]{height:44px;min-height:44px}" +
   "#provider-usage-topbar[data-provider-usage-legacy=true][data-provider-usage-mode=icon]{width:44px}}" +
   ".provider-usage-menu [data-provider-usage-panel] button{min-height:44px!important;min-width:44px!important}" +
-  "button.provider-usage-refresh{min-height:24px;padding:2px 6px}" +
-  "@media (max-width:639px),(pointer:coarse){button.provider-usage-refresh{min-height:44px;min-width:44px}}" +
+  ".provider-usage-menu [data-provider-usage-panel] button.provider-usage-refresh{min-height:20px!important;min-width:0!important}" +
+  "button.provider-usage-refresh{min-height:20px;padding:1px 6px;line-height:1.2}" +
+  "@media (max-width:639px),(pointer:coarse){.provider-usage-menu [data-provider-usage-panel] button.provider-usage-refresh,button.provider-usage-refresh{min-height:28px!important;min-width:44px!important}}" +
   ".provider-quota-summary{cursor:pointer;border-radius:4px}" +
   ".provider-quota-summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px}" +
   "@media (max-width:639px),(pointer:coarse){.provider-quota-summary{min-height:44px;align-content:center}}" +
@@ -114,17 +115,11 @@ var RESET_CREDITS_CSS =
   ".provider-reset-credits details[open] .provider-reset-chevron{transform:rotate(180deg)}" +
   "@media (prefers-reduced-motion:reduce){.provider-reset-credits .provider-reset-chevron{transition:none}}";
 var PROVIDER_TABS_CSS =
-  ".provider-usage-tabs{position:relative;display:flex;gap:3px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;padding:2px 0 8px;border-bottom:1px solid var(--border);--tab-fade-left:#000;--tab-fade-right:#000}" +
-  ".provider-usage-tabs[data-wrap=true]{flex-wrap:wrap}" +
-  ".provider-usage-tabs:is([data-overflow-start=true],[data-overflow-end=true]){mask-image:linear-gradient(to right,var(--tab-fade-left),#000 14px,#000 calc(100% - 14px),var(--tab-fade-right))}" +
-  ".provider-usage-tabs[data-overflow-start=true]{--tab-fade-left:transparent}" +
-  ".provider-usage-tabs[data-overflow-end=true]{--tab-fade-right:transparent}" +
-  ".provider-usage-tabs:hover,.provider-usage-tabs:focus-within{scrollbar-color:var(--muted-foreground) transparent}" +
-  ".provider-usage-tabs::-webkit-scrollbar{height:4px}" +
-  ".provider-usage-tabs::-webkit-scrollbar-track,.provider-usage-tabs::-webkit-scrollbar-thumb{background:transparent}" +
-  ".provider-usage-tabs:hover::-webkit-scrollbar-thumb,.provider-usage-tabs:focus-within::-webkit-scrollbar-thumb{background:var(--muted-foreground);border-radius:4px}" +
-  ".provider-usage-tabs button{flex:none}" +
-  ".provider-usage-tabs[data-count='3'] button{flex:1 0 auto;justify-content:center}" +
+  ".provider-usage-tabs{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:2px 0 8px;border-bottom:1px solid var(--border)}" +
+  ".provider-usage-tabs button{flex:none;cursor:grab}" +
+  ".provider-usage-tabs button:active{cursor:grabbing}" +
+  ".provider-usage-tabs button[data-dragging=true]{opacity:.45}" +
+  ".provider-usage-tabs button[data-drop-target=true]{outline:2px dashed var(--ring,var(--foreground));outline-offset:-2px}" +
   ".provider-usage-tabs button:focus-visible{outline:2px solid var(--ring,var(--foreground));outline-offset:-2px}";
 
 function injectTopbarStyles() {
@@ -357,17 +352,54 @@ function antigravityPartialDescription(translation, lastReported) {
   return unavailable + " · " + translatedText(translation, "lastReportedUsage").replace("{percentage}", lastReported);
 }
 
+// Sort every provider's quota windows shortest first (5-hour, daily, weekly,
+// monthly). Use the source duration when available and fall back to familiar
+// labels for older snapshots. Unknown durations keep their source order.
+function windowDurationSeconds(w) {
+  if (!w) return Infinity;
+  if (typeof w.window_seconds === "number" && isFinite(w.window_seconds) && w.window_seconds > 0) return w.window_seconds;
+  var label = String(w.account_label || w.label || w.name || "").toLowerCase();
+  if (!label) return Infinity;
+  var match = label.match(/(\d+(?:\.\d+)?)\s*[- ]?\s*(months?|month|minutes?|mins?|min|hours?|hrs?|hour|hr|days?|day|weeks?|week|mo|h|d|w)\b/);
+  if (match) {
+    var amount = parseFloat(match[1]);
+    var unit = match[2];
+    var unitSeconds = null;
+    if (/^mo/.test(unit)) unitSeconds = 30 * 86400;
+    else if (/^min/.test(unit)) unitSeconds = 60;
+    else if (/^h/.test(unit)) unitSeconds = 3600;
+    else if (/^d/.test(unit)) unitSeconds = 86400;
+    else if (/^w/.test(unit)) unitSeconds = 7 * 86400;
+    if (unitSeconds && amount > 0) return amount * unitSeconds;
+  }
+  if (/\bannual\b|\byearly\b/.test(label)) return 365 * 86400;
+  if (/\bmonthly\b/.test(label)) return 30 * 86400;
+  if (/\bweekly\b/.test(label)) return 7 * 86400;
+  if (/\bdaily\b/.test(label)) return 86400;
+  return Infinity;
+}
+
+function sortUsageWindows(windows) {
+  return (windows || []).map(function (window, index) {
+    return { window: window, index: index, duration: windowDurationSeconds(window) };
+  }).sort(function (a, b) {
+    if (a.duration < b.duration) return -1;
+    if (a.duration > b.duration) return 1;
+    return a.index - b.index;
+  }).map(function (entry) { return entry.window; });
+}
+
 function usageDisplayWindows(usage) {
   if (usage && usage.antigravity_quota_groups) {
-    return usage.antigravity_quota_groups.flatMap(function (group) {
+    return sortUsageWindows(usage.antigravity_quota_groups.flatMap(function (group) {
       return group.limits.filter(antigravityLimitReported).map(function (limit) {
         var label = group.label + (limit.label === "Reported limit" ? "" : " " + limit.label.toLowerCase());
         return Object.assign({}, limit, { label: label });
       });
-    });
+    }));
   }
   var windows = (usage && usage.windows) || [];
-  if (windows.length) return windows;
+  if (windows.length) return sortUsageWindows(windows);
   var credits = usage && usage.provider === "copilot" && usage.copilot_credits;
   if (!credits || typeof credits.used !== "number" || !isFinite(credits.used) || credits.used < 0 ||
       typeof credits.allowance !== "number" || !isFinite(credits.allowance) || credits.allowance <= 0) return windows;
@@ -536,7 +568,7 @@ function ompWindows(h, p, warn, high) {
         h("span", { style: { minWidth: 0, overflowWrap: "anywhere", color: "var(--muted-foreground)" } },
           h("span", { style: { fontWeight: 600, color: "var(--foreground)" } }, name[0]),
           rest.length ? " · " + rest.join(" · ") : null)),
-      windows.map(function (w, i) {
+      sortUsageWindows(windows).map(function (w, i) {
         // The verdict is as old as the response, which can outlive the reset.
         var ended = w.reset_at && Date.parse(w.reset_at) <= Date.now();
         return h("div", { key: i }, cleanWindow(h, Object.assign({}, w, { label: w.account_label || w.label }, ended ? { limit_reached: false } : null), warn, high, paceText(w.pace), true));
@@ -556,8 +588,9 @@ function providerWindows(h, p, warn, high, translation) {
   if (p.provider === "omp") return ompWindows(h, p, warn, high);
   var paceFor = [p.pace_primary, p.pace_secondary];
   if (p.provider !== "cursor") {
-    return windows.map(function (w, i) {
-      var pace = p.provider === "codex" ? w.pace : i < 2 ? paceFor[i] : null;
+    return sortUsageWindows(windows).map(function (w, i) {
+      var sourceIndex = windows.indexOf(w);
+      var pace = p.provider === "codex" ? w.pace : sourceIndex < 2 ? paceFor[sourceIndex] : null;
       return h("div", { key: i }, cleanWindow(h, w, warn, high, paceText(pace), false, p.provider === "mistral" && p.source === "billing"));
     });
   }
@@ -571,8 +604,8 @@ function providerWindows(h, p, warn, high, translation) {
       h("span", { style: { color: "var(--muted-foreground)" } }, "Not reported"),
     ));
   });
-  windows.forEach(function (w) {
-    if (labels.indexOf(w.label) < 0) rows.push(h("div", { key: w.label }, cleanWindow(h, w, warn, high, "", true, false)));
+  sortUsageWindows(windows.filter(function (w) { return labels.indexOf(w.label) < 0; })).forEach(function (w) {
+    rows.push(h("div", { key: w.label }, cleanWindow(h, w, warn, high, "", true, false)));
   });
   return rows;
 }
@@ -598,13 +631,14 @@ function antigravityLimit(h, group, limit, index, warn, high) {
 function antigravityQuotaGroups(h, usage, warn, high, translation) {
   var groups = usage.antigravity_quota_groups;
   var rows = groups.map(function (group, index) {
-    var full = group.limits.length === 2 &&
-      group.limits.some(function (limit) { return limit.label === "Weekly"; }) &&
-      group.limits.some(function (limit) { return limit.label === "5-hour"; }) &&
-      group.limits.every(function (limit) { return !limit.usage_unknown && limit.utilization_pct === 0; });
+    var limits = sortUsageWindows(group.limits || []);
+    var full = limits.length === 2 &&
+      limits.some(function (limit) { return limit.label === "Weekly"; }) &&
+      limits.some(function (limit) { return limit.label === "5-hour"; }) &&
+      limits.every(function (limit) { return !limit.usage_unknown && limit.utilization_pct === 0; });
     var title = h("strong", { style: { fontSize: "13px" } }, group.label);
     var content = h("div", { style: { display: "grid", gap: "8px", marginTop: "6px" } },
-      group.limits.map(function (limit, i) { return antigravityLimit(h, group.label, limit, i, warn, high); }),
+      limits.map(function (limit, i) { return antigravityLimit(h, group.label, limit, i, warn, high); }),
       group.models && group.models.length
         ? h("details", null,
           h("summary", { className: "provider-quota-summary", style: { fontSize: "11px", color: "var(--muted-foreground)" } }, "Models included"),
@@ -755,6 +789,100 @@ function saveTopBarProviderPreference(provider, storage) {
   } catch (_err) {
     // Keep the live selection even if persisting it is unavailable.
   }
+}
+
+// Provider tab order is another personal client preference, kept separately
+// from the server-driven provider list. Unknown or temporarily absent providers
+// are never dropped from the snapshot; they simply follow the saved order.
+var TOP_BAR_PROVIDER_ORDER_KEY = "kandev-provider-usage.top-bar-provider-order";
+
+function normalizeProviderOrder(value) {
+  var list = Array.isArray(value) ? value : [];
+  var out = [];
+  var seen = Object.create(null);
+  list.forEach(function (id) {
+    if (typeof id !== "string" || !id || seen[id]) return;
+    seen[id] = true;
+    out.push(id);
+  });
+  return out;
+}
+
+function readTopBarProviderOrder(storage) {
+  var store = topBarPreferenceStorage(storage);
+  if (!store || !store.getItem) return [];
+  try {
+    return normalizeProviderOrder(JSON.parse(String(store.getItem(TOP_BAR_PROVIDER_ORDER_KEY) || "[]")));
+  } catch (_err) {
+    return [];
+  }
+}
+
+function saveTopBarProviderOrder(order, storage) {
+  var store = topBarPreferenceStorage(storage);
+  if (!store || !store.setItem) return;
+  try {
+    store.setItem(TOP_BAR_PROVIDER_ORDER_KEY, JSON.stringify(normalizeProviderOrder(order)));
+  } catch (_err) {
+    // Live ordering still works when localStorage is unavailable.
+  }
+}
+
+function orderProviders(providers, order) {
+  var list = providers || [];
+  var preference = normalizeProviderOrder(order);
+  if (!preference.length) return list.slice();
+  var byId = Object.create(null);
+  list.forEach(function (provider) {
+    if (provider && provider.provider) byId[provider.provider] = provider;
+  });
+  var out = [];
+  var used = Object.create(null);
+  preference.forEach(function (id) {
+    if (byId[id] && !used[id]) {
+      out.push(byId[id]);
+      used[id] = true;
+    }
+  });
+  list.forEach(function (provider) {
+    var id = provider && provider.provider;
+    if (!id || used[id]) return;
+    used[id] = true;
+    out.push(provider);
+  });
+  return out;
+}
+
+function reorderProviderPreference(savedOrder, visibleIds, sourceId, targetId) {
+  var orderedIds = orderProviders(
+    (visibleIds || []).map(function (id) { return { provider: id }; }),
+    savedOrder,
+  ).map(function (provider) { return provider.provider; });
+  var from = orderedIds.indexOf(sourceId);
+  var to = orderedIds.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return normalizeProviderOrder(savedOrder);
+  var next = orderedIds.slice();
+  next.splice(to, 0, next.splice(from, 1)[0]);
+  normalizeProviderOrder(savedOrder).forEach(function (id) {
+    if (next.indexOf(id) < 0) next.push(id);
+  });
+  return normalizeProviderOrder(next);
+}
+
+var providerOrderListeners = new Set();
+
+function useTopBarProviderOrderPreference(React) {
+  var preference = React.useState(readTopBarProviderOrder);
+  var setOrder = preference[1];
+  React.useEffect(function () {
+    providerOrderListeners.add(setOrder);
+    return function () { providerOrderListeners.delete(setOrder); };
+  }, []);
+  return [preference[0], function (order) {
+    var normalized = normalizeProviderOrder(order);
+    saveTopBarProviderOrder(normalized);
+    providerOrderListeners.forEach(function (listener) { listener(normalized); });
+  }];
 }
 
 // topBarSelectedProvider resolves the client preference against the latest
@@ -1124,39 +1252,82 @@ function providerPanel(host, p, warn, high, generatedAt, reload, translation, ac
 }
 
 // ---- provider tab strip --------------------------------------
-function updateTabOverflow(node) {
-  if (!node) return;
-  node.setAttribute("data-overflow-start", String(node.scrollLeft > 1));
-  node.setAttribute("data-overflow-end", String(node.scrollWidth - node.clientWidth - node.scrollLeft > 1));
+var draggedProviderId = null;
+var draggedProviderNode = null;
+var dragTargetNode = null;
+
+function clearDragTarget() {
+  if (dragTargetNode && dragTargetNode.removeAttribute) dragTargetNode.removeAttribute("data-drop-target");
+  dragTargetNode = null;
 }
 
-function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, translation) {
+function startTabDrag(event, id) {
+  draggedProviderId = id;
+  draggedProviderNode = event && event.currentTarget || null;
+  clearDragTarget();
+  if (draggedProviderNode && draggedProviderNode.setAttribute) draggedProviderNode.setAttribute("data-dragging", "true");
+  if (event && event.dataTransfer) {
+    try {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+    } catch (_err) {}
+  }
+}
+
+function overTabDrag(event, id, onReorder) {
+  if (!onReorder) return;
+  if (event && event.preventDefault) event.preventDefault();
+  if (event && event.dataTransfer) {
+    try { event.dataTransfer.dropEffect = "move"; } catch (_err) {}
+  }
+  if (!draggedProviderId || draggedProviderId === id) {
+    clearDragTarget();
+    return;
+  }
+  clearDragTarget();
+  dragTargetNode = event && event.currentTarget || null;
+  if (dragTargetNode && dragTargetNode.setAttribute) dragTargetNode.setAttribute("data-drop-target", "true");
+}
+
+function leaveTabDrag(event) {
+  if (dragTargetNode && event && dragTargetNode === event.currentTarget) clearDragTarget();
+}
+
+function finishTabDrag() {
+  if (draggedProviderNode && draggedProviderNode.removeAttribute) draggedProviderNode.removeAttribute("data-dragging");
+  clearDragTarget();
+  draggedProviderId = null;
+  draggedProviderNode = null;
+}
+
+function dropTabDrag(event, id, onReorder) {
+  if (!onReorder) return;
+  if (event && event.preventDefault) event.preventDefault();
+  var sourceId = draggedProviderId;
+  if (!sourceId && event && event.dataTransfer && event.dataTransfer.getData) {
+    try { sourceId = event.dataTransfer.getData("text/plain"); } catch (_err) {}
+  }
+  finishTabDrag();
+  if (sourceId && sourceId !== id) onReorder(sourceId, id);
+}
+
+function endTabDrag() {
+  finishTabDrag();
+}
+
+function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, translation, onReorder, tabStripRef) {
   var h = host.jsx;
   var active = providers.findIndex(function (provider) { return provider.provider === selectedProvider; });
   return h(
     "div",
     {
       className: "provider-usage-tabs", role: "group", "aria-label": "Usage providers",
-      "data-wrap": providers.length <= 4,
       "data-count": providers.length,
       ref: function (node) {
-        if (!node) return;
-        // Reveal a newly selected provider without resetting a user's scroll
-        // position on the periodic snapshot renders.
-        var id = providers[active] && providers[active].provider;
-        if (node.getAttribute("data-active-provider") !== id) {
-          var button = node.children[active];
-          if (button) {
-            if (button.offsetLeft < node.scrollLeft) node.scrollLeft = Math.max(0, button.offsetLeft - 14);
-            else if (button.offsetLeft + button.offsetWidth > node.scrollLeft + node.clientWidth) {
-              node.scrollLeft = button.offsetLeft + button.offsetWidth - node.clientWidth + 14;
-            }
-          }
-          node.setAttribute("data-active-provider", id);
-        }
-        updateTabOverflow(node);
+        if (!tabStripRef) return;
+        if (typeof tabStripRef === "function") tabStripRef(node);
+        else tabStripRef.current = node;
       },
-      onScroll: function (event) { updateTabOverflow(event.currentTarget); },
     },
     providers.map(function (p, i) {
       var isActive = i === active;
@@ -1169,31 +1340,49 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
         if (showPercentage) text = detail.compactText || (p.provider === "antigravity" ? "" : "—");
         label += " · " + (detail.partialDescription || (detail.window || detail.balance ? detail.used : p.provider === "omp" ? "No current percentage" : "Usage unavailable"));
       }
+      var props = {
+        key: p.provider,
+        type: "button",
+        title: onReorder ? label + " · Drag to reorder" : label,
+        "aria-pressed": isActive,
+        "aria-label": label,
+        "data-provider": p.provider,
+        onClick: function () { onSelect(p.provider); },
+        style: {
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "5px",
+          padding: "3px 6px",
+          border: "none",
+          borderRadius: "7px",
+          cursor: onReorder ? "grab" : "pointer",
+          whiteSpace: "nowrap",
+          fontSize: "11px",
+          fontWeight: isActive ? 600 : 500,
+          background: isActive ? COLOR.accentBg : "transparent",
+          color: isActive ? COLOR.accent : "inherit",
+          opacity: 1,
+        },
+      };
+      if (onReorder) {
+        props.draggable = true;
+        props.onDragStart = function (event) { startTabDrag(event, p.provider); };
+        props.onDragOver = function (event) { overTabDrag(event, p.provider, onReorder); };
+        props.onDragLeave = leaveTabDrag;
+        props.onDrop = function (event) { dropTabDrag(event, p.provider, onReorder); };
+        props.onDragEnd = endTabDrag;
+        props.onKeyDown = function (event) {
+          if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          var neighbor = providers[i + (event.key === "ArrowLeft" ? -1 : 1)];
+          if (!neighbor) return;
+          if (event.preventDefault) event.preventDefault();
+          if (event.stopPropagation) event.stopPropagation();
+          onReorder(p.provider, neighbor.provider);
+        };
+      }
       return h(
         "button",
-        {
-          key: p.provider,
-          type: "button",
-          title: label,
-          "aria-pressed": isActive,
-          "aria-label": label,
-          onClick: function () { onSelect(p.provider); },
-          style: {
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "5px",
-            padding: "3px 6px",
-            border: "none",
-            borderRadius: "7px",
-            cursor: "pointer",
-            whiteSpace: "nowrap",
-            fontSize: "11px",
-            fontWeight: isActive ? 600 : 500,
-            background: isActive ? COLOR.accentBg : "transparent",
-            color: isActive ? COLOR.accent : "inherit",
-            opacity: 1,
-          },
-        },
+        props,
         providerIcon(h, p.provider, 13, undefined, p.balance),
         text ? h("span", { style: detail && detail.problem ? { color: COLOR.problem } : { opacity: isActive ? 1 : 0.62 } }, text) : null,
       );
@@ -1210,11 +1399,12 @@ function codexbarProblem(st) {
   return st.hint || st.error || "";
 }
 
-function panelBody(host, state, savedProvider, selectProvider, reload, translation) {
+function panelBody(host, state, savedProvider, selectProvider, reload, translation, options) {
+  options = options || {};
   var h = host.jsx;
   var ui = host.ui;
   var wrap = function (body) {
-    return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px", width: "244px" } }, body);
+    return h("div", { style: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 } }, body);
   };
 
   if (state.loading && !state.data) {
@@ -1251,13 +1441,19 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
     );
   }
 
-  var p = topBarSelectedProvider(providers, savedProvider);
+  var orderedProviders = orderProviders(providers, options.providerOrder);
+  var p = topBarSelectedProvider(orderedProviders, savedProvider);
+  function reorderProviders(sourceId, targetId) {
+    if (!options.saveProviderOrder) return;
+    var visibleIds = orderedProviders.map(function (provider) { return provider.provider; });
+    options.saveProviderOrder(reorderProviderPreference(options.providerOrder || [], visibleIds, sourceId, targetId));
+  }
   return wrap(
     h(
       "div",
-      { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+      { style: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 } },
       state.error ? h("div", { role: "alert", style: { fontSize: "11px", color: COLOR.high } }, "Showing earlier usage: " + state.error) : null,
-      providers.length > 1 ? tabStrip(host, providers, p.provider, selectProvider, d.tab_percentage, translation) : null,
+      orderedProviders.length > 1 ? tabStrip(host, orderedProviders, p.provider, selectProvider, d.tab_percentage, translation, options.saveProviderOrder ? reorderProviders : undefined, options.tabStripRef) : null,
       providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
     ),
   );
@@ -1269,9 +1465,51 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
 // sits inside a Radix TooltipProvider, and escapes any overflow clipping on the
 // top bar. Clicking the gauge also toggles it.
 var PANEL_WIDTH = 272;
+// Horizontal card padding (14px each side), border (1px each side) and a
+// little tolerance for subpixel text measurement so the last tab never wraps.
+var PANEL_HORIZONTAL_CHROME = 32;
+var PROVIDER_TAB_GAP = 3;
 
-function usagePopoverPosition(rect, viewportWidth, viewportHeight, placement) {
-  var left = Math.max(8, Math.min(rect.right - PANEL_WIDTH, viewportWidth - PANEL_WIDTH - 8));
+function usagePanelWidth(tabContentWidth, viewportWidth) {
+  var maxWidth = Math.max(120, (viewportWidth || 0) - 16);
+  return Math.min(maxWidth, Math.max(PANEL_WIDTH, (tabContentWidth || 0) + PANEL_HORIZONTAL_CHROME));
+}
+
+function measureTabStripWidth(node) {
+  if (!node || !node.children || !node.children.length) return 0;
+  var total = 0;
+  var count = 0;
+  for (var i = 0; i < node.children.length; i++) {
+    var child = node.children[i];
+    var width = 0;
+    if (child && typeof child.getBoundingClientRect === "function") width = child.getBoundingClientRect().width || 0;
+    if (!width && child) width = child.offsetWidth || 0;
+    if (!width) return 0;
+    total += width;
+    count++;
+  }
+  return total ? total + Math.max(0, count - 1) * PROVIDER_TAB_GAP : 0;
+}
+
+function useUsagePanelWidth(React, open, data, selectedProvider) {
+  var widthHook = React.useState(PANEL_WIDTH);
+  var width = widthHook[0];
+  var setWidth = widthHook[1];
+  var tabStripRef = React.useRef(null);
+  var layoutEffect = React.useLayoutEffect || React.useEffect;
+  layoutEffect(function () {
+    if (!open) return;
+    var measured = measureTabStripWidth(tabStripRef.current);
+    var next = usagePanelWidth(measured, window.innerWidth);
+    if (next !== width) setWidth(next);
+  }, [open, data, selectedProvider, width]);
+  return [width, tabStripRef];
+}
+
+function usagePopoverPosition(rect, viewportWidth, viewportHeight, placement, width) {
+  var panelWidth = typeof width === "number" && isFinite(width) && width > 0 ? width : PANEL_WIDTH;
+  panelWidth = Math.min(panelWidth, Math.max(120, viewportWidth - 16));
+  var left = Math.max(8, Math.min(rect.right - panelWidth, viewportWidth - panelWidth - 8));
   if (placement === "above") {
     return { bottom: Math.max(0, viewportHeight - rect.top), left: left };
   }
@@ -1355,28 +1593,41 @@ function makeTopBarStatus(host) {
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
+    var panelSize = useUsagePanelWidth(React, open, state.data, selectedProvider);
+    var panelWidth = panelSize[0];
+    var tabStripRef = panelSize[1];
+    var providerOrderHook = useTopBarProviderOrderPreference(React);
+    var providerOrder = providerOrderHook[0];
+    var saveProviderOrder = providerOrderHook[1];
     var posHook = React.useState({ top: 0, left: 0 });
     var pos = posHook[0];
     var setPos = posHook[1];
     var wrapRef = React.useRef(null);
+    var triggerRect = React.useRef(null);
     var closeTimer = React.useRef(null);
+    var layoutEffect = React.useLayoutEffect || React.useEffect;
     React.useEffect(function () { return cancelClose; }, []);
+    layoutEffect(function () {
+      if (!open || !triggerRect.current) return;
+      setPos(usagePopoverPosition(triggerRect.current, window.innerWidth, window.innerHeight, "below", panelWidth));
+    }, [panelWidth, open]);
 
     function reposition() {
       var el = wrapRef.current;
       if (!el || !el.getBoundingClientRect) return;
       var r = el.getBoundingClientRect();
+      triggerRect.current = r;
       // No vertical gap: the fixed container starts at the trigger's bottom and
       // bridges to the card with transparent padding, so the mouse never leaves
       // the hover area on the way down.
-      setPos(usagePopoverPosition(r, window.innerWidth, window.innerHeight, "below"));
+      setPos(usagePopoverPosition(r, window.innerWidth, window.innerHeight, "below", panelWidth));
     }
     function cancelClose() { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } }
     function openNow() { cancelClose(); reposition(); setOpen(true); if (!state.data) load(); }
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
 
     var d = state.data;
-    var selected = topBarSelectedProvider(d && d.providers, selectedProvider);
+    var selected = topBarSelectedProvider(orderProviders(d && d.providers, providerOrder), selectedProvider);
     var detail = statusMeterDetail(selected, true, translation);
     var warning = toolbarQuotaWarning(selected, detail, d && d.warn_threshold);
     var actionText = detail.compactText;
@@ -1425,12 +1676,17 @@ function makeTopBarStatus(host) {
       );
     }
 
+    var mobilePanelMaxWidth = Math.max(120, window.innerWidth - 32);
+    var panelMaxWidth = mobileMenu ? mobilePanelMaxWidth : Math.max(120, window.innerWidth - 16);
+    var cardWidth = Math.min(panelWidth, panelMaxWidth);
     return h(
       "div",
       {
         ref: wrapRef,
         className: mobileMenu ? "provider-usage-menu" : undefined,
-        style: mobileMenu ? { display: "inline-flex", flexDirection: "column", maxWidth: "100%" } : { display: "inline-flex" },
+        style: mobileMenu
+          ? { display: "inline-flex", flexDirection: "column", maxWidth: mobilePanelMaxWidth + "px", width: open ? "max-content" : undefined }
+          : { display: "inline-flex" },
         onMouseEnter: mobileMenu ? undefined : openNow,
         onMouseLeave: mobileMenu ? undefined : scheduleClose,
       },
@@ -1447,8 +1703,20 @@ function makeTopBarStatus(host) {
             },
             h(
               ui.Card,
-              { style: { padding: "13px 14px", maxHeight: Math.max(120, window.innerHeight - pos.top - 24) + "px", overflowY: "auto", boxShadow: "0 10px 28px rgba(15,20,40,0.20)" } },
-              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation),
+              { style: {
+                boxSizing: "border-box",
+                width: cardWidth + "px",
+                maxWidth: panelMaxWidth + "px",
+                padding: "13px 14px",
+                maxHeight: Math.max(120, window.innerHeight - pos.top - 24) + "px",
+                overflowY: "auto",
+                boxShadow: "0 10px 28px rgba(15,20,40,0.20)",
+              } },
+              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation, {
+                providerOrder: providerOrder,
+                saveProviderOrder: saveProviderOrder,
+                tabStripRef: tabStripRef,
+              }),
             ),
           )
         : null,
@@ -1712,6 +1980,12 @@ function makeAppStatusBarUsage(host) {
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
+    var panelSize = useUsagePanelWidth(React, open, state.data, selectedProvider);
+    var panelWidth = panelSize[0];
+    var tabStripRef = panelSize[1];
+    var providerOrderHook = useTopBarProviderOrderPreference(React);
+    var providerOrder = providerOrderHook[0];
+    var saveProviderOrder = providerOrderHook[1];
     var posHook = React.useState({ bottom: 0, left: 0 });
     var pos = posHook[0];
     var setPos = posHook[1];
@@ -1720,7 +1994,14 @@ function makeAppStatusBarUsage(host) {
 
     var data = state.data;
     var mode = statusBarMode(data && data.status_bar_mode);
+    var layoutEffect = React.useLayoutEffect || React.useEffect;
     React.useEffect(function () { return cancelClose; }, []);
+    layoutEffect(function () {
+      if (!open) return;
+      var el = triggerRef.current;
+      if (!el || !el.getBoundingClientRect) return;
+      setPos(usagePopoverPosition(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, "above", panelWidth));
+    }, [panelWidth, open]);
 
     function cancelClose() {
       if (!closeTimer.current) return;
@@ -1731,7 +2012,7 @@ function makeAppStatusBarUsage(host) {
     function reposition() {
       var el = triggerRef.current;
       if (!el || !el.getBoundingClientRect) return;
-      setPos(usagePopoverPosition(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, "above"));
+      setPos(usagePopoverPosition(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, "above", panelWidth));
     }
 
     function openNow() {
@@ -1799,8 +2080,20 @@ function makeAppStatusBarUsage(host) {
             },
             h(
               ui.Card,
-              { style: { padding: "13px 14px", maxHeight: Math.max(120, window.innerHeight - pos.bottom - 24) + "px", overflowY: "auto", boxShadow: "0 10px 28px rgba(15,20,40,0.20)" } },
-              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation),
+              { style: {
+                boxSizing: "border-box",
+                width: panelWidth + "px",
+                maxWidth: Math.max(120, window.innerWidth - 16) + "px",
+                padding: "13px 14px",
+                maxHeight: Math.max(120, window.innerHeight - pos.bottom - 24) + "px",
+                overflowY: "auto",
+                boxShadow: "0 10px 28px rgba(15,20,40,0.20)",
+              } },
+              panelBody(host, state, selectedProvider, selectProvider, function () { load({ refresh: true }); }, translation, {
+                providerOrder: providerOrder,
+                saveProviderOrder: saveProviderOrder,
+                tabStripRef: tabStripRef,
+              }),
             ),
           )
         : null,

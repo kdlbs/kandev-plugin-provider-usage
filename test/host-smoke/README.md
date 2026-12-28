@@ -45,7 +45,7 @@ touch emulation at 390 × 844 CSS pixels. It is not a physical-device test.
 ## Provider panel fixture
 
 `provider-panel.mjs` renders the real bundle with React and synthetic provider data.
-It checks tab overflow, edge fades, scrollbar visibility, keyboard focus, and row height.
+It checks that provider tabs expand the panel, wrap only on narrow screens, reorder by drag and keyboard, and keep a row height of at least 44 px on touch.
 It also checks Antigravity branding, Copilot credit counts, the allowance setting, and the Status drawer.
 The desktop viewport uses Chromium at 1280 × 900 CSS pixels.
 The phone viewport uses Chromium touch emulation at 390 × 844 CSS pixels.
