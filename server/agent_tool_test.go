@@ -178,10 +178,15 @@ func TestProviderUsageRecordExhaustionEndsAtReset(t *testing.T) {
 			r := providerUsageRecord(usage, time.Time{}, tc.now, 600)
 			require.Equal(t, tc.state, r["availability_state"])
 			require.Equal(t, tc.state, r["windows"].([]any)[0].(map[string]any)["availability_state"])
-			if tc.name == "just before" {
+			switch {
+			case tc.name == "just before":
 				require.Equal(t, reset.Format(time.RFC3339), r["reason"].(map[string]any)["reset_at"])
-			} else {
-				require.NotContains(t, r, "reason", "no reset time is known to be ahead")
+			case tc.state == "quota_exhausted":
+				reason := r["reason"].(map[string]any)
+				require.Equal(t, "quota_exhausted", reason["code"])
+				require.NotContains(t, reason, "reset_at", "no reset time is known to be ahead")
+			default:
+				require.NotContains(t, r, "reason")
 			}
 
 			usage.Windows[0].Scoped = true
@@ -216,7 +221,8 @@ func TestProviderUsageRecordRecoveryIsTheLastBlockingReset(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := providerUsageRecord(ProviderUsage{Provider: "codex", FetchedAt: read, Windows: tc.windows}, time.Time{}, now, 600)
 			require.Equal(t, "quota_exhausted", r["availability_state"])
-			reason, _ := r["reason"].(map[string]any)
+			reason, ok := r["reason"].(map[string]any)
+			require.True(t, ok, "an exhausted provider always has a reason")
 			require.Equal(t, tc.want, reason["reset_at"])
 		})
 	}
