@@ -449,15 +449,18 @@ function balanceDetail(balance, translation) {
 // model or feature do not count unless the highest one is itself such a limit.
 function limitsBeside(windows, highest, now) {
   if (highest.scoped) return [highest];
-  var byDuration = new Map();
+  var byKey = new Map();
   windows.forEach(function (window) {
     if (!window || window.scoped || window.usage_unknown || !Number.isFinite(window.utilization_pct)) return;
     if ((window.account || 0) !== (highest.account || 0) || window.quota_group !== highest.quota_group) return;
     if (window !== highest && window.reset_at && Date.parse(window.reset_at) <= now) return;
-    var duration = windowDurationSeconds(window), kept = byDuration.get(duration);
-    if (!kept || window.utilization_pct > kept.utilization_pct) byDuration.set(duration, window);
+    // Untimed limits (Infinity) each stand alone; only timed ones share a duration.
+    var duration = windowDurationSeconds(window);
+    var key = isFinite(duration) ? duration : window;
+    var kept = byKey.get(key);
+    if (!kept || window.utilization_pct > kept.utilization_pct) byKey.set(key, window);
   });
-  return sortUsageWindows(Array.from(byDuration.values()));
+  return sortUsageWindows(Array.from(byKey.values()));
 }
 
 // Without room for all, keep the shortest limit and the most used of the others.
@@ -528,10 +531,11 @@ function limitPercentages(h, limits, warn, high) {
 
 // withRingColors marks the limits drawn as rings, so that the usage panel can
 // serve as their legend.
-function withRingColors(usage, mode) {
+function withRingColors(usage, mode, warn, high) {
   if (!usage || !topBarParts(mode).rings) return usage;
+  // The dot shows the colour the ring is drawn in now, including the warning tiers.
   var colors = new Map(ringLimits(statusMeterDetail(usage, true).limits || []).map(function (ring) {
-    return [ring.limit.source_limit || ring.limit, ring.color];
+    return [ring.limit.source_limit || ring.limit, tierColor(limitTier(ring.limit), warn, high, ring.color)];
   }));
   function mark(limit) { return colors.has(limit) ? Object.assign({}, limit, { ring_color: colors.get(limit) }) : limit; }
   return Object.assign({}, usage, {
@@ -1598,7 +1602,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
       { style: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 } },
       state.error ? h("div", { role: "alert", style: { fontSize: "11px", color: COLOR.high } }, "Showing earlier usage: " + state.error) : null,
       orderedProviders.length > 1 ? tabStrip(host, orderedProviders, p.provider, selectProvider, d.tab_percentage, translation, options.saveProviderOrder ? reorderProviders : undefined, options.tabStripRef) : null,
-      providerPanel(host, withRingColors(p, d.top_bar_mode), d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
+      providerPanel(host, withRingColors(p, d.top_bar_mode, d.warn_threshold, d.high_threshold), d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
     ),
   );
 }

@@ -1808,7 +1808,8 @@ test("the usage panel shows ring colors only when rings are on", async () => {
     { label: "Claude + GPT", limits: [limit("Weekly", 10), limit("5-hour", 45)] },
   ] };
   for (const [provider, mode, expected] of [
-    [claude, "rings", [INDIGO, TEAL]], [claude, "both", [INDIGO, TEAL]], [claude, "percentages", []], [claude, "highest", []],
+    // The 5-hour ring is at 80%, past the 75% warning, so its dot is amber like the ring.
+    [claude, "rings", [AMBER, TEAL]], [claude, "both", [AMBER, TEAL]], [claude, "percentages", []], [claude, "highest", []],
     [antigravity, "rings", [INDIGO, TEAL]],
   ]) {
     const { app, button } = await topBarTrigger(provider, mode);
@@ -1839,4 +1840,21 @@ test("settings offer every top-bar display with a preview and save the choice", 
   await flush();
   assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_top_bar_mode, "rings");
   app.unmount();
+});
+
+test("untimed limits each keep their ring and percentage", async () => {
+  const copilot = { provider: "copilot", windows: [limit("Premium interactions", 40), limit("Chat", 20)] };
+  const rings = await topBarTrigger(copilot, "rings");
+  assert.equal(ringCount(rings.button), 2, "both untimed limits get a ring");
+  assert.deepEqual(ringArcs(rings.button), [INDIGO, TEAL]);
+  const percentages = await topBarTrigger(copilot, "percentages");
+  assert.match(text(percentages.button), /Premium interactions 40%/);
+  assert.match(text(percentages.button), /Chat 20%/);
+});
+
+test("a timed limit still merges duplicates by duration", async () => {
+  const usage = { provider: "claude", windows: [limit("5-hour", 10, { window_seconds: 18000 }), limit("5-hour copy", 30, { window_seconds: 18000 }), limit("weekly", 5, { window_seconds: 604800 })] };
+  const { button } = await topBarTrigger(usage, "percentages");
+  assert.match(text(button), /5h 30%/, "the more used 5-hour window is kept");
+  assert.doesNotMatch(text(button), /10%/);
 });
