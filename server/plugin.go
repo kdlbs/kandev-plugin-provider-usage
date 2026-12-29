@@ -49,7 +49,7 @@ const (
 	configKeyHighThreshold = "display_threshold_high"
 	configKeyPillProviders = "display_pill_providers"
 	configKeyStatusBarMode = "display_status_bar_mode"
-	configKeyFollowSession = "display_follow_session" // "off" (default) or "on"
+	configKeyFollowSession = "display_follow_session" // "on" (default) or "off"
 
 	// configKeyMistralVibe opts into reading Mistral with the Vibe CLI's login.
 	configKeyMistralVibe = "mistral_vibe_enabled" // "off" (default) or "on"
@@ -738,7 +738,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		WarnThreshold:      warn,
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
-		FollowSession:      cfg[configKeyFollowSession] == "on",
+		FollowSession:      cfg[configKeyFollowSession] != "off",
 		StatusBarProviders: parseProviderList(statusProviders),
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
 		Providers:          []ProviderUsage{},

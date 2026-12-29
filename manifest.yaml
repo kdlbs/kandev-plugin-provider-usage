@@ -291,7 +291,7 @@ config_schema:
     display_follow_session:
       type: string
       enum: ["off", "on"]
-      default: "off"
+      default: "on"
       title: "Display · Follow the active session"
       description: >-
         Show the provider of the agent session you have open in the top bar and

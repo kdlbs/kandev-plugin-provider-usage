@@ -24,6 +24,7 @@ var TOPBAR_STYLE_ID = "kandev-provider-usage-topbar-style";
 var TRANSLATIONS = {
   en: {
     providerUsage: "Provider usage",
+    pluginSettings: "Plugin settings",
     codexCreditsRemaining: "Credits remaining",
     accountBalance: "Balance", balanceEmpty: "No balance left", balanceUnusable: "Unusable",
     geminiQuotaUnavailable: "Gemini quota unavailable",
@@ -37,6 +38,7 @@ var TRANSLATIONS = {
   },
   "pt-pt": {
     providerUsage: "Utilização do fornecedor",
+    pluginSettings: "Definições do plugin",
     codexCreditsRemaining: "Créditos restantes",
     accountBalance: "Saldo", balanceEmpty: "Sem saldo", balanceUnusable: "Inutilizável",
     geminiQuotaUnavailable: "Quota do Gemini indisponível",
@@ -49,6 +51,7 @@ var TRANSLATIONS = {
     loadingSettings: "A carregar definições…",
   },
   "zh-cn": {
+    pluginSettings: "插件设置",
     codexCreditsRemaining: "剩余点数",
     accountBalance: "余额", balanceEmpty: "余额已用完", balanceUnusable: "不可用",
     geminiQuotaUnavailable: "Gemini 配额不可用",
@@ -56,6 +59,7 @@ var TRANSLATIONS = {
     rescanProviders: "重新检测提供商", loadingSettings: "正在加载设置…",
   },
   "zh-tw": {
+    pluginSettings: "外掛程式設定",
     codexCreditsRemaining: "剩餘點數",
     accountBalance: "餘額", balanceEmpty: "餘額已用完", balanceUnusable: "無法使用",
     geminiQuotaUnavailable: "無法取得 Gemini 配額",
@@ -63,6 +67,7 @@ var TRANSLATIONS = {
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   "zh-hk": {
+    pluginSettings: "插件設定",
     codexCreditsRemaining: "剩餘點數",
     accountBalance: "餘額", balanceEmpty: "餘額已用完", balanceUnusable: "無法使用",
     geminiQuotaUnavailable: "未能取得 Gemini 配額",
@@ -70,6 +75,7 @@ var TRANSLATIONS = {
     rescanProviders: "重新偵測供應商", loadingSettings: "正在載入設定…",
   },
   ja: {
+    pluginSettings: "プラグイン設定",
     codexCreditsRemaining: "残りクレジット",
     accountBalance: "残高", balanceEmpty: "残高なし", balanceUnusable: "利用不可",
     geminiQuotaUnavailable: "Gemini の使用枠を取得できません",
@@ -77,6 +83,7 @@ var TRANSLATIONS = {
     rescanProviders: "プロバイダーを再検出", loadingSettings: "設定を読み込み中…",
   },
   ko: {
+    pluginSettings: "플러그인 설정",
     codexCreditsRemaining: "남은 크레딧",
     accountBalance: "잔액", balanceEmpty: "잔액 없음", balanceUnusable: "사용 불가",
     geminiQuotaUnavailable: "Gemini 할당량을 확인할 수 없음",
@@ -84,6 +91,7 @@ var TRANSLATIONS = {
     rescanProviders: "제공업체 다시 검색", loadingSettings: "설정을 불러오는 중…",
   },
   pseudo: {
+    pluginSettings: "［Þļûĝíñ šéţţíñĝš］",
     codexCreditsRemaining: "［Çŕéđíţš ŕéḿáíńíńğ］",
     accountBalance: "［Ɓåļåñçé］", balanceEmpty: "［Ñö ɓåļåñçé ļéƒţ］", balanceUnusable: "［Ûñûšåɓļé］",
     geminiQuotaUnavailable: "［Ğéɱîñî qüöţå ûñåṽåîļåɓļé］",
@@ -116,8 +124,7 @@ var RESET_CREDITS_CSS =
   "@media (prefers-reduced-motion:reduce){.provider-reset-credits .provider-reset-chevron{transition:none}}";
 var PROVIDER_TABS_CSS =
   ".provider-usage-tabs{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:2px 0 8px;border-bottom:1px solid var(--border)}" +
-  ".provider-usage-tabs button{flex:none;cursor:grab}" +
-  ".provider-usage-tabs button:active{cursor:grabbing}" +
+  ".provider-usage-tabs button{flex:none;cursor:default}" +
   ".provider-usage-tabs button[data-dragging=true]{opacity:.45}" +
   ".provider-usage-tabs button[data-drop-target=true]{outline:2px dashed var(--ring,var(--foreground));outline-offset:-2px}" +
   ".provider-usage-tabs button:focus-visible{outline:2px solid var(--ring,var(--foreground));outline-offset:-2px}";
@@ -1374,7 +1381,6 @@ function tabStrip(host, providers, selectedProvider, onSelect, showPercentage, t
           padding: "3px 6px",
           border: "none",
           borderRadius: "7px",
-          cursor: onReorder ? "grab" : "pointer",
           whiteSpace: "nowrap",
           fontSize: "11px",
           fontWeight: isActive ? 600 : 500,
@@ -1603,6 +1609,7 @@ function makeTopBarStatus(host) {
   return function TopBarUsage(props) {
     var ctx = (props && props.slotProps) || {};
     var mobileMenu = ctx.presentation === "mobile";
+    var hasSettingsMenu = !mobileMenu && ui.Popover && ui.PopoverAnchor && ui.PopoverContent;
     var translation = usePluginTranslation(host);
     var snapshot = useUsageSnapshot(host, false);
     var state = snapshot[0];
@@ -1613,6 +1620,9 @@ function makeTopBarStatus(host) {
     var openHook = React.useState(false);
     var open = openHook[0];
     var setOpen = openHook[1];
+    var settingsHook = React.useState(false);
+    var settingsOpen = settingsHook[0];
+    var setSettingsOpen = settingsHook[1];
     var panelSize = useUsagePanelWidth(React, open, state.data, selectedProvider);
     var panelWidth = panelSize[0];
     var tabStripRef = panelSize[1];
@@ -1623,6 +1633,7 @@ function makeTopBarStatus(host) {
     var pos = posHook[0];
     var setPos = posHook[1];
     var wrapRef = React.useRef(null);
+    var settingsLinkRef = React.useRef(null);
     var triggerRect = React.useRef(null);
     var closeTimer = React.useRef(null);
     var layoutEffect = React.useLayoutEffect || React.useEffect;
@@ -1643,8 +1654,14 @@ function makeTopBarStatus(host) {
       setPos(usagePopoverPosition(r, window.innerWidth, window.innerHeight, "below", panelWidth));
     }
     function cancelClose() { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } }
-    function openNow() { cancelClose(); reposition(); setOpen(true); if (!state.data) load(); }
+    function openNow() { if (settingsOpen) return; cancelClose(); reposition(); setOpen(true); if (!state.data) load(); }
     function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(function () { setOpen(false); }, 260); }
+    function openSettingsMenu(event) {
+      event.preventDefault();
+      cancelClose();
+      setOpen(false);
+      setSettingsOpen(true);
+    }
 
     var d = state.data;
     var selected = topBarSelectedProvider(orderProviders(d && d.providers, providerOrder), selectedProvider);
@@ -1670,7 +1687,8 @@ function makeTopBarStatus(host) {
         text: actionText,
         tone: warning ? warning.tone : undefined,
         tooltip: "",
-        "aria-expanded": open,
+        "aria-expanded": open || settingsOpen,
+        "aria-haspopup": hasSettingsMenu ? "dialog" : undefined,
         onFocus: mobileMenu ? undefined : openNow,
         onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
       });
@@ -1687,12 +1705,53 @@ function makeTopBarStatus(host) {
           size: "sm",
           className: (actionText ? "h-6 min-w-0 max-w-full gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
           "aria-label": actionLabel,
-          "aria-expanded": open,
+          "aria-expanded": open || settingsOpen,
+          "aria-haspopup": hasSettingsMenu ? "dialog" : undefined,
           onFocus: mobileMenu ? undefined : openNow,
           onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
         },
         actionIcon,
         actionText ? h("span", { className: "truncate", style: textStyle }, actionText) : null,
+      );
+    }
+
+    if (hasSettingsMenu) {
+      var settingsPath = "/settings/plugins/kandev-provider-usage";
+      var settingsLabel = translatedText(translation, "pluginSettings");
+      trigger = h(ui.Popover, { open: settingsOpen, onOpenChange: setSettingsOpen },
+        h(ui.PopoverAnchor, { asChild: true },
+          h("span", {
+            style: { display: "inline-flex" },
+            onContextMenu: openSettingsMenu,
+            onKeyDown: function (event) {
+              if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSettingsMenu(event);
+            },
+          }, trigger),
+        ),
+        h(ui.PopoverContent, {
+          align: "end",
+          className: "w-auto p-1",
+          "aria-label": settingsLabel,
+          onOpenAutoFocus: function (event) {
+            if (!settingsLinkRef.current) return;
+            event.preventDefault();
+            settingsLinkRef.current.focus();
+          },
+          onEscapeKeyDown: function () {
+            var button = wrapRef.current && wrapRef.current.querySelector("#provider-usage-topbar");
+            if (button) button.focus();
+          },
+        }, h("a", {
+          ref: settingsLinkRef,
+          href: settingsPath,
+          className: "block rounded-sm px-2 py-1.5 text-sm hover:bg-accent focus-visible:bg-accent",
+          onClick: function (event) {
+            setSettingsOpen(false);
+            if (typeof host.navigate !== "function" || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            host.navigate(settingsPath);
+          },
+        }, settingsLabel)),
       );
     }
 
@@ -2479,7 +2538,7 @@ var SETTINGS_FIELDS = {
   display_tab_percentage: { label: "Provider tab labels", default: "auto", options: [["auto", "Automatic (percentages for 3+)"], ["off", "Provider name"], ["on", "Usage percentage"]] },
   mistral_vibe_enabled: { label: "Mistral: use Vibe login", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Reads your Vibe Code plan with the login from `vibe login`. CodexBar's own Mistral provider works without this." },
   display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
-  display_follow_session: { label: "Follow the active session", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Shows the provider of the agent session you have open, when it can be told from the agent." },
+  display_follow_session: { label: "Follow the active session", default: "on", options: [["on", "On"], ["off", "Off"]], hint: "Shows the provider of the agent session you have open, when it can be told from the agent." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -2645,7 +2704,7 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
     var next = all ? [] : selected.filter(function (provider) { return provider !== id; });
     if (checked) next = id === "all" ? ["all"] : next.concat(id);
     change(key, next.join(","));
-  }, disabled, "Choose several providers or All providers. With none selected, the status bar follows your saved provider.");
+  }, disabled, "Choose several providers or All providers. With none specified, the status bar follows the selected provider.");
 }
 
 function configurationField(host, key, value, change, disabled, providers) {

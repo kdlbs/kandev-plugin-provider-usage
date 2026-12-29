@@ -755,7 +755,7 @@ test("provider tab CSS wraps without horizontal scrolling and shows drag feedbac
   const styles = topbarStyleText();
   assert.match(styles, /\.provider-usage-tabs\{[^}]*flex-wrap:wrap/);
   assert.doesNotMatch(styles, /\.provider-usage-tabs\{[^}]*overflow-x:auto/);
-  assert.match(styles, /\.provider-usage-tabs button\{flex:none;cursor:grab\}/);
+  assert.match(styles, /\.provider-usage-tabs button\{flex:none;cursor:default\}/);
   assert.match(styles, /\.provider-usage-tabs button\[data-dragging=true\]/);
   assert.match(styles, /\.provider-usage-tabs button\[data-drop-target=true\]/);
 });
