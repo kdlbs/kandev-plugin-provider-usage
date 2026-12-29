@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0] - 2026-12-29
+
+### Changed
+
+- Refine provider usage controls and defaults (#66) (53af942)
+
+
 ## [0.30.0] - 2026-12-28
 
 ### Changed
