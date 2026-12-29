@@ -163,8 +163,12 @@ function statusRefreshDelay(data) {
 // Calm by default: normal usage is a soft indigo (not green), and only genuinely
 // high usage warms to amber / muted coral (never a hard red). Text stays neutral
 // so the panel reads calm — the bar fill carries the signal.
+// The host's own classes for warning text, as its Action uses.
+var WARN_TEXT_CLASS = "text-amber-600 dark:text-amber-400";
 var COLOR = {
   base: "#8085e6", // normal — soft indigo
+  long: "#1f9e8f", // normal, for the longer of two limits in the top-bar rings
+  untimed: "#8a8f9c", // normal, for a ring whose limit has no known time window
   warn: "#e0a95e", // >= warn — soft amber
   high: "#d97b6c", // >= high — muted coral (not red)
   problem: "color-mix(in srgb,#d97b6c 60%,var(--foreground))", // coral as small text, readable in both themes
@@ -178,6 +182,14 @@ var COLOR = {
 function statusBarMode(value) {
   var normalized = String(value || "").trim().toLowerCase();
   return normalized === "percentage" || normalized === "meter" || normalized === "both" ? normalized : "off";
+}
+
+// The top bar keeps its single highest percentage for unknown and missing values.
+function topBarParts(value) {
+  return {
+    rings: value === "rings" || value === "both",
+    percentages: value === "percentages" || value === "both",
+  };
 }
 
 function statusBarParts(value) {
@@ -295,19 +307,20 @@ function providerIcon(h, id, size, accessibleLabel, besideBalance) {
     role: accessibleLabel ? "img" : undefined,
     "aria-label": accessibleLabel || undefined,
     "aria-hidden": accessibleLabel ? undefined : "true",
-    style: { flex: "0 0 auto", color: "var(--foreground)", opacity: 1 },
+    // Host buttons size icons with a class, which only an inline size overrides.
+    style: { width: s + "px", height: s + "px", flex: "0 0 auto", color: "var(--foreground)", opacity: 1 },
     dangerouslySetInnerHTML: { __html: brand.inner },
   });
 }
 
 // tierColor maps a utilization percentage to a bar colour using backend
 // thresholds — soft indigo normally, warming only when high.
-function tierColor(pct, warn, high) {
+function tierColor(pct, warn, high, base) {
   var w = typeof warn === "number" ? warn : 75;
   var hi = typeof high === "number" ? high : 90;
   if (pct >= hi) return COLOR.high;
   if (pct >= w) return COLOR.warn;
-  return COLOR.base;
+  return base || COLOR.base;
 }
 
 function fmtPct(n) {
@@ -401,7 +414,7 @@ function usageDisplayWindows(usage) {
     return sortUsageWindows(usage.antigravity_quota_groups.flatMap(function (group) {
       return group.limits.filter(antigravityLimitReported).map(function (limit) {
         var label = group.label + (limit.label === "Reported limit" ? "" : " " + limit.label.toLowerCase());
-        return Object.assign({}, limit, { label: label });
+        return Object.assign({}, limit, { label: label, quota_group: group.label, source_limit: limit });
       });
     }));
   }
@@ -429,6 +442,114 @@ function balanceDetail(balance, translation) {
       return row.label + " " + row.value;
     })).filter(Boolean).join(" · ") || label,
   };
+}
+
+// limitsBeside lists the limits that apply together with the highest one, shortest
+// first: same account or quota group, and one per duration. Limits of a single
+// model or feature do not count unless the highest one is itself such a limit.
+function limitsBeside(windows, highest, now) {
+  if (highest.scoped) return [highest];
+  var byKey = new Map();
+  windows.forEach(function (window) {
+    if (!window || window.scoped || window.usage_unknown || !Number.isFinite(window.utilization_pct)) return;
+    if ((window.account || 0) !== (highest.account || 0) || window.quota_group !== highest.quota_group) return;
+    if (window !== highest && window.reset_at && Date.parse(window.reset_at) <= now) return;
+    // Untimed limits (Infinity) each stand alone; only timed ones share a duration.
+    var duration = windowDurationSeconds(window);
+    var key = isFinite(duration) ? duration : window;
+    var kept = byKey.get(key);
+    if (!kept || window.utilization_pct > kept.utilization_pct) byKey.set(key, window);
+  });
+  return sortUsageWindows(Array.from(byKey.values()));
+}
+
+// Without room for all, keep the shortest limit and the most used of the others.
+// The highest limit is therefore always shown.
+function topLimits(limits, max) {
+  if (limits.length <= max) return limits;
+  var others = limits.slice(1).sort(function (a, b) { return b.utilization_pct - a.utilization_pct; }).slice(0, max - 1);
+  return limits.filter(function (limit, i) { return i === 0 || others.indexOf(limit) >= 0; });
+}
+
+function ringLimits(limits) {
+  var shown = topLimits(limits, 2);
+  return shown.map(function (limit, i) {
+    var duration = windowDurationSeconds(limit);
+    var color = shown.length > 1 ? (i ? COLOR.long : COLOR.base)
+      : duration === Infinity ? COLOR.untimed : duration >= 7 * 86400 ? COLOR.long : COLOR.base;
+    return { limit: limit, color: color };
+  });
+}
+
+function limitTier(limit) {
+  return limitReached(limit, limit.utilization_pct) ? 100 : limit.utilization_pct;
+}
+
+// One ring per limit, the shorter one outside. Flat ends, because round ones
+// would close the gap of a nearly full inner ring.
+function limitRings(h, limits, warn, high) {
+  return h("svg", {
+    xmlns: "http://www.w3.org/2000/svg", viewBox: "0 0 18 18", width: 18, height: 18, fill: "none", "aria-hidden": "true",
+    "data-limit-rings": limits.length,
+    style: { width: "18px", height: "18px", flex: "0 0 auto" }, // host buttons size icons with a class
+  }, ringLimits(limits).map(function (ring, i) {
+    var radius = i ? 4 : 7.7, length = 2 * Math.PI * radius;
+    var pct = Math.max(0, Math.min(100, ring.limit.utilization_pct));
+    var circle = { cx: 9, cy: 9, r: radius, strokeWidth: 2.4 };
+    return h("g", { key: i },
+      h("circle", Object.assign({ stroke: "rgba(130,140,160,0.3)" }, circle)),
+      pct > 0 ? h("circle", Object.assign({
+        stroke: tierColor(limitTier(ring.limit), warn, high, ring.color),
+        strokeDasharray: Math.max(1, length * pct / 100).toFixed(2) + " " + length.toFixed(2),
+        transform: "rotate(-90 9 9)",
+      }, circle)) : null);
+  }));
+}
+
+function limitShortName(limit) {
+  var seconds = windowDurationSeconds(limit);
+  if (seconds === Infinity) return limit.label || "";
+  if (seconds === 86400) return "day";
+  if (seconds === 7 * 86400) return "wk";
+  if (seconds >= 28 * 86400 && seconds <= 31 * 86400) return "mo";
+  if (seconds % 86400 === 0) return seconds / 86400 + "d";
+  return seconds >= 3600 ? Math.round(seconds / 360) / 10 + "h" : Math.round(seconds / 60) + "m";
+}
+
+function limitPercentages(h, limits, warn, high) {
+  return h("span", { style: { display: "inline-flex", gap: "6px", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" } },
+    topLimits(limits, 3).map(function (limit, i) {
+      var color = tierColor(limitTier(limit), warn, high);
+      // A lone limit without a time window needs no name beside the provider's icon.
+      var name = limits.length === 1 && windowDurationSeconds(limit) === Infinity ? "" : limitShortName(limit);
+      return h("span", { key: i, "data-limit": name || undefined },
+        name ? h("span", { style: { color: "var(--muted-foreground)", fontWeight: 400 } }, name + " ") : null,
+        h("span", color === COLOR.warn ? { className: WARN_TEXT_CLASS } : { style: { color: color === COLOR.high ? COLOR.problem : "var(--foreground)" } },
+          fmtPct(limit.utilization_pct)));
+    }));
+}
+
+// withRingColors marks the limits drawn as rings, so that the usage panel can
+// serve as their legend.
+function withRingColors(usage, mode, warn, high) {
+  if (!usage || !topBarParts(mode).rings) return usage;
+  // The dot shows the colour the ring is drawn in now, including the warning tiers.
+  var colors = new Map(ringLimits(statusMeterDetail(usage, true).limits || []).map(function (ring) {
+    return [ring.limit.source_limit || ring.limit, tierColor(limitTier(ring.limit), warn, high, ring.color)];
+  }));
+  function mark(limit) { return colors.has(limit) ? Object.assign({}, limit, { ring_color: colors.get(limit) }) : limit; }
+  return Object.assign({}, usage, {
+    windows: (usage.windows || []).map(mark),
+    antigravity_quota_groups: usage.antigravity_quota_groups && usage.antigravity_quota_groups.map(function (group) {
+      return Object.assign({}, group, { limits: (group.limits || []).map(mark) });
+    }),
+  });
+}
+
+function ringDot(h, limit) {
+  return limit.ring_color ? h("span", { "aria-hidden": "true", "data-ring-dot": limit.ring_color, style: {
+    display: "inline-block", width: "8px", height: "8px", marginRight: "6px", borderRadius: "9999px", background: limit.ring_color,
+  } }) : null;
 }
 
 // The percentage, remaining capacity, and reset describe the same quota window.
@@ -466,6 +587,7 @@ function statusMeterDetail(usage, skipExpired, translation) {
   var lastReported = missingGemini ? antigravityLastReportedPercent(usage) : undefined;
   return {
     window: selected,
+    limits: selected && !missingGemini ? limitsBeside(windows, selected, now) : [],
     label: (selected && selected.label) || "usage",
     pct: pct,
     reached: limitReached(selected, pct),
@@ -521,13 +643,13 @@ function limitReached(w, pct) {
 function cleanWindow(h, w, warn, high, pace, showLimitReached, scopedNote) {
   var pct = typeof w.utilization_pct === "number" ? w.utilization_pct : 0;
   var reached = limitReached(w, pct);
-  var color = tierColor(reached ? 100 : pct, warn, high);
+  var color = tierColor(reached ? 100 : pct, warn, high, w.ring_color);
   var reset = fmtReset(w);
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: "6px" } },
     h("div", { style: { display: "flex", justifyContent: "space-between", gap: "8px", fontWeight: 700, fontSize: "13px" } },
-      w.label || "window",
+      w.ring_color ? h("span", null, ringDot(h, w), w.label || "window") : w.label || "window",
       showLimitReached && reached ? h("span", { style: { color: COLOR.high, fontSize: "11px", fontWeight: 500 } }, "Limit reached") : null,
     ),
     w.usage_unknown ? null : h(
@@ -624,12 +746,12 @@ function antigravityLimit(h, group, limit, index, warn, high) {
   var value = unknown ? "Not reported" : fmtPct(pct) + " used";
   return h("div", { key: index, style: { display: "grid", gap: "3px", fontSize: "11px" } },
     h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" } },
-      h("span", null, limit.label),
+      h("span", null, ringDot(h, limit), limit.label),
       h("strong", { style: { fontVariantNumeric: "tabular-nums" } }, value)),
     unknown ? null : h("div", { role: "meter", "aria-label": group + " " + limit.label + " usage",
       "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-valuetext": value,
       style: { height: "3px", borderRadius: "9999px", background: COLOR.track, overflow: "hidden" } },
-      h("div", { style: { height: "100%", width: pct + "%", background: tierColor(pct, warn, high) } })),
+      h("div", { style: { height: "100%", width: pct + "%", background: tierColor(pct, warn, high, limit.ring_color) } })),
     reset && reset.toLowerCase() !== "quota available"
       ? h("span", { style: { color: "var(--muted-foreground)" } }, reset) : null,
   );
@@ -1480,7 +1602,7 @@ function panelBody(host, state, savedProvider, selectProvider, reload, translati
       { style: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 } },
       state.error ? h("div", { role: "alert", style: { fontSize: "11px", color: COLOR.high } }, "Showing earlier usage: " + state.error) : null,
       orderedProviders.length > 1 ? tabStrip(host, orderedProviders, p.provider, selectProvider, d.tab_percentage, translation, options.saveProviderOrder ? reorderProviders : undefined, options.tabStripRef) : null,
-      providerPanel(host, p, d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
+      providerPanel(host, withRingColors(p, d.top_bar_mode, d.warn_threshold, d.high_threshold), d.warn_threshold, d.high_threshold, d.generated_at, reload, translation, d.opencode_accounts, state.loading, state.error || (d.unavailable || []).some(function (failure) { return failure.provider === p.provider; }) ? "Refresh failed. Try again." : state.refreshed ? "Refresh complete" : null),
     ),
   );
 }
@@ -1673,31 +1795,56 @@ function makeTopBarStatus(host) {
       : gaugeIcon(h, 14);
     var actionLabel = translatedText(translation, "providerUsage", "Provider usage");
     var actionDescription = detail.partialDescription || (actionText === detail.problem ? "" : actionText);
+    var topBar = topBarParts(d && d.top_bar_mode);
+    var limits = (topBar.rings || topBar.percentages) && detail.limits || [];
+    if (limits.length) {
+      actionDescription = topLimits(limits, topBar.percentages ? 3 : 2).map(function (limit) {
+        return (limit.label ? limit.label + " " : "") + fmtPct(limit.utilization_pct);
+      }).join(" · ");
+    }
     // A warning already names the provider.
     if (detail.balance && !warning) actionLabel += " · " + providerLabel(selected.provider);
     if (actionDescription) actionLabel += " · " + actionDescription;
     if (warning) actionLabel += " · " + warning.text;
     var trigger;
+    var triggerProps = {
+      id: "provider-usage-topbar",
+      "aria-expanded": open || settingsOpen,
+      "aria-haspopup": hasSettingsMenu ? "dialog" : undefined,
+      onFocus: mobileMenu ? undefined : openNow,
+      onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
+    };
 
-    if (typeof ui.Action === "function") {
-      trigger = h(ui.Action, {
-        id: "provider-usage-topbar",
+    if (limits.length) {
+      // Action takes one small icon and plain text in one tone, so it cannot show
+      // several limits. Hosts with Action size their Button for every top bar.
+      trigger = h(ui.Button, Object.assign({
+        type: "button",
+        variant: "outline",
+        className: "min-w-0 max-w-full gap-1.5 px-2 text-xs font-medium",
+        "aria-label": actionLabel,
+      }, typeof ui.Action === "function" ? null : {
+        size: "sm",
+        "data-provider-usage-legacy": "true",
+        "data-provider-usage-mode": "pill",
+      }, triggerProps),
+        providerIcon(h, selected.provider, 16), // the size Action gives its icon
+        topBar.rings ? limitRings(h, limits, d.warn_threshold, d.high_threshold) : null,
+        topBar.percentages ? limitPercentages(h, limits, d.warn_threshold, d.high_threshold) : null,
+      );
+    } else if (typeof ui.Action === "function") {
+      trigger = h(ui.Action, Object.assign({
         label: actionLabel,
         icon: actionIcon,
         text: actionText,
         tone: warning ? warning.tone : undefined,
         tooltip: "",
-        "aria-expanded": open || settingsOpen,
-        "aria-haspopup": hasSettingsMenu ? "dialog" : undefined,
-        onFocus: mobileMenu ? undefined : openNow,
-        onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
-      });
+      }, triggerProps));
     } else {
       var textStyle = warning && { color: detail.problem ? COLOR.problem : warning.tone === "danger" ? COLOR.high : COLOR.warn };
       trigger = h(
         ui.Button,
-        {
-          id: "provider-usage-topbar",
+        Object.assign({
           "data-provider-usage-legacy": "true",
           "data-provider-usage-mode": actionText ? "pill" : "icon",
           type: "button",
@@ -1705,11 +1852,7 @@ function makeTopBarStatus(host) {
           size: "sm",
           className: (actionText ? "h-6 min-w-0 max-w-full gap-1.5 px-2 " : "h-6 w-6 px-0 ") + "rounded-md text-xs font-medium text-muted-foreground hover:text-foreground",
           "aria-label": actionLabel,
-          "aria-expanded": open || settingsOpen,
-          "aria-haspopup": hasSettingsMenu ? "dialog" : undefined,
-          onFocus: mobileMenu ? undefined : openNow,
-          onClick: function () { if (open) { setOpen(false); } else { openNow(); } },
-        },
+        }, triggerProps),
         actionIcon,
         actionText ? h("span", { className: "truncate", style: textStyle }, actionText) : null,
       );
@@ -2539,6 +2682,7 @@ var SETTINGS_FIELDS = {
   mistral_vibe_enabled: { label: "Mistral: use Vibe login", default: "off", options: [["off", "Off"], ["on", "On"]], hint: "Reads your Vibe Code plan with the login from `vibe login`. CodexBar's own Mistral provider works without this." },
   display_balance: { label: "Account balances", default: "amount", options: [["amount", "Amount"], ["bar", "Usage bar"]], hint: "For providers billed from a prepaid balance, such as DeepSeek. Those without a usage bar always show the amount." },
   display_follow_session: { label: "Follow the active session", default: "on", options: [["on", "On"], ["off", "Off"]], hint: "Shows the provider of the agent session you have open, when it can be told from the agent." },
+  display_top_bar_mode: { label: "Top bar usage", default: "highest", options: [["highest", "Highest limit", "The most used limit"], ["rings", "Rings", "One ring per limit, up to two"], ["percentages", "Percentages", "Up to three limits"], ["both", "Rings and percentages", "The widest option"]], hint: "The outer ring is the shorter limit, such as 5-hour, and the inner ring the longer one, such as weekly. Providers with one limit show one ring." },
   display_status_bar_mode: { label: "Status bar", default: "off", options: [["off", "Off"], ["percentage", "Percentage"], ["meter", "Meter"], ["both", "Meter and percentage"]] },
   display_pill_providers: { label: "Status bar providers", default: "" },
   display_threshold_warn: { label: "Warning at (%)", type: "number", min: 0, max: 100, default: 75 },
@@ -2707,7 +2851,35 @@ function statusProvidersField(host, key, value, change, disabled, providers) {
   }, disabled, "Choose several providers or All providers. With none specified, the status bar follows the selected provider.");
 }
 
+// Each choice shows what it does to the top-bar button, with sample usage.
+function topBarModeField(host, key, value, change, disabled) {
+  var h = host.jsx, spec = SETTINGS_FIELDS[key], id = "provider-setting-" + key;
+  var limits = [{ label: "5-hour", utilization_pct: 80 }, { label: "weekly", utilization_pct: 28 }];
+  return h("fieldset", { key: key, id: id, disabled: disabled, "aria-describedby": id + "-hint", style: { gridColumn: "1 / -1", minWidth: 0, margin: 0, padding: 0, border: "none" } },
+    h("legend", { style: { fontWeight: 600, fontSize: "13px", marginBottom: "6px", padding: 0 } }, spec.label),
+    h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: "8px" } }, spec.options.map(function (option) {
+      var checked = option[0] === value, parts = topBarParts(option[0]);
+      return h("label", { key: option[0], style: {
+        display: "flex", alignItems: "center", gap: "10px", minWidth: 0, minHeight: "52px", padding: "8px 10px", cursor: disabled ? "default" : "pointer",
+        border: "1px solid " + (checked ? COLOR.accent : "var(--border)"), borderRadius: "8px",
+      } },
+        h("input", { type: "radio", name: id, value: option[0], checked: checked, onChange: function () { change(key, option[0]); }, style: { flex: "0 0 auto", margin: 0, accentColor: COLOR.accent } }),
+        h("span", { style: { flex: "1 1 auto", minWidth: 0, fontSize: "13px" } }, option[1],
+          h("span", { style: { display: "block", fontSize: "12px", color: "var(--muted-foreground)" } }, option[2])),
+        h("span", { "aria-hidden": "true", "data-top-bar-preview": option[0], style: {
+          display: "inline-flex", alignItems: "center", gap: "6px", flex: "0 0 auto", height: "28px", padding: "0 8px",
+          border: "1px solid var(--border)", borderRadius: "6px", fontSize: "12px", fontWeight: 500,
+        } },
+          providerIcon(h, "claude", 14),
+          parts.rings ? limitRings(h, limits, 75, 90) : null,
+          parts.percentages ? limitPercentages(h, limits, 75, 90) : null,
+          option[0] === "highest" ? h("span", { className: WARN_TEXT_CLASS }, "80%") : null));
+    })),
+    h("p", { id: id + "-hint", style: { fontSize: "12px", opacity: 0.65, lineHeight: 1.5, margin: "6px 0 0" } }, spec.hint));
+}
+
 function configurationField(host, key, value, change, disabled, providers) {
+  if (key === "display_top_bar_mode") return topBarModeField(host, key, value, change, disabled);
   if (key === "display_pill_providers") return statusProvidersField(host, key, value, change, disabled, providers);
   var h = host.jsx, spec = SETTINGS_FIELDS[key], id = "provider-setting-" + key;
   var props = {
@@ -3218,7 +3390,7 @@ function makeSettingsStatus(host) {
         }),
         h(ui.Card, { style: cardStyle },
           h("h3", { style: { fontSize: "14px", fontWeight: 600, margin: "0 0 16px" } }, "Shared settings"),
-          h("div", { style: gridStyle }, hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
+          h("div", { style: gridStyle }, field("display_top_bar_mode"), hasProviders ? shownProvidersField(host, value, change, busy, providers) : null,
             field("codexbar_poll_minutes"),
             providers.some(function (provider) { return provider.provider === "mistral"; }) ? null : field("mistral_vibe_enabled"),
             field("display_tab_percentage"), field("display_balance"), field("display_follow_session"), field("display_status_bar_mode"), value("display_status_bar_mode") !== "off" ? field("display_pill_providers") : null),

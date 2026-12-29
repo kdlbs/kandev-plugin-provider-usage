@@ -50,6 +50,7 @@ const (
 	configKeyPillProviders = "display_pill_providers"
 	configKeyStatusBarMode = "display_status_bar_mode"
 	configKeyFollowSession = "display_follow_session" // "on" (default) or "off"
+	configKeyTopBarMode    = "display_top_bar_mode"
 
 	// configKeyMistralVibe opts into reading Mistral with the Vibe CLI's login.
 	configKeyMistralVibe = "mistral_vibe_enabled" // "off" (default) or "on"
@@ -73,6 +74,11 @@ const (
 	// providersAll is the config sentinel that opts into codexbar's full
 	// ~60-provider sweep (slow; most are web-only and error on this host).
 	providersAll = "all"
+
+	topBarModeHighest     = "highest"
+	topBarModeRings       = "rings"
+	topBarModePercentages = "percentages"
+	topBarModeBoth        = "both"
 
 	statusBarModeOff        = "off"
 	statusBarModePercentage = "percentage"
@@ -558,6 +564,8 @@ type AllProvidersReport struct {
 	// StatusBarMode controls the optional global status contribution. It lives in
 	// the warm snapshot so every UI surface applies the same operator choice.
 	StatusBarMode string `json:"status_bar_mode"`
+	// TopBarMode chooses which limits the top-bar button shows and how.
+	TopBarMode string `json:"top_bar_mode"`
 	// FollowSession asks the UI to show the focused session's provider.
 	FollowSession      bool     `json:"follow_session"`
 	StatusBarProviders []string `json:"status_bar_providers,omitempty"`
@@ -738,6 +746,7 @@ func (p *plugin) collectProviders(ctx context.Context, cfg map[string]any) *AllP
 		WarnThreshold:      warn,
 		HighThreshold:      high,
 		StatusBarMode:      p.configuredStatusBarMode(ctx),
+		TopBarMode:         configuredTopBarMode(cfg),
 		FollowSession:      cfg[configKeyFollowSession] != "off",
 		StatusBarProviders: parseProviderList(statusProviders),
 		PollMinutes:        p.pollInterval(ctx).Minutes(),
@@ -1495,6 +1504,18 @@ func (p *plugin) configuredThresholds(ctx context.Context) (warn, high float64) 
 		high = warn
 	}
 	return warn, high
+}
+
+// configuredTopBarMode keeps the single highest percentage unless the operator
+// chose to see several limits.
+func configuredTopBarMode(cfg map[string]any) string {
+	mode, _ := cfg[configKeyTopBarMode].(string)
+	switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+	case topBarModeRings, topBarModePercentages, topBarModeBoth:
+		return mode
+	default:
+		return topBarModeHighest
+	}
 }
 
 // configuredStatusBarMode defaults global chrome off. The session top-bar

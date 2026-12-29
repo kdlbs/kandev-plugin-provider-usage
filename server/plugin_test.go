@@ -949,6 +949,27 @@ func TestProvidersStatusBarMode(t *testing.T) {
 	require.Equal(t, "both", report["status_bar_mode"])
 }
 
+func TestProvidersTopBarModeSetting(t *testing.T) {
+	for mode, want := range map[string]string{
+		"": "highest", "highest": "highest", "rings": "rings",
+		"percentages": "percentages", " Both ": "both", "unexpected": "highest",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := codexbarConfig(map[string]any{"codexbar_providers": "claude"})
+			if mode != "" {
+				cfg[configKeyTopBarMode] = mode
+			}
+			p := newTestPlugin(t, cfg, nil, perProviderRunner(nil))
+
+			resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+			require.NoError(t, err)
+			var report map[string]any
+			require.NoError(t, json.Unmarshal(resp.Body, &report))
+			require.Equal(t, want, report["top_bar_mode"])
+		})
+	}
+}
+
 func TestProvidersFollowSessionSetting(t *testing.T) {
 	for _, tt := range []struct {
 		name string
