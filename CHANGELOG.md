@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0] - 2026-12-29
+
+### Changed
+
+- Show rings or percentages for several usage limits (#67) (d34e97d)
+
+
 ## [0.31.0] - 2026-12-29
 
 ### Changed
