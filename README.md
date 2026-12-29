@@ -104,6 +104,20 @@ as the configured interval. For a fresh provider read, use the UI Refresh action
   Hosts with `host.ui.Action` use that control. Older hosts use
   `host.ui.Button`. Right-click the desktop toolbar button and choose **Plugin
   settings** to open Provider Usage settings.
+- **Top bar usage** (`display_top_bar_mode`) can show more than the highest
+  limit. **Rings** draws the shorter limit, such as 5-hour, as the outer ring and
+  the longer one, such as weekly, as the inner ring. **Percentages** labels each
+  limit, for example `5h 80%  wk 28%`. **Rings and percentages** shows both.
+  Each limit turns amber and coral at the warning thresholds on its own. In the
+  ring modes, a dot beside the limit's name in the usage panel shows its color.
+  - A provider with one limit gets one ring. It is gray when the limit has no
+    known time window, as for Cursor and Copilot.
+  - Rings show at most two limits and percentages at most three: always the
+    shortest, then the most used of the others.
+  - For Antigravity and omp, the limits belong to the most used quota group or
+    account.
+  - Limits for one model or feature stay in the usage panel. Prepaid balances
+    still show the amount.
 - The usage panel widens to fit every provider tab, wrapping only when the
   viewport is too narrow. Drag a provider tab to reorder it (or use
   <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), and the browser remembers the order.
@@ -359,6 +373,7 @@ Configuration keys (retained for compatibility with existing installations):
 | `display_tab_percentage`    | **Provider tab labels** defaults to **Automatic**. Icons appear with names for two providers and usage percentages for three or more. Choose **Provider name** or **Usage percentage** to override it. |
 | `display_balance`           | `amount` (default) shows account balances as the money or credits left. `bar` keeps CodexBar's percentage bar where it reports one, such as for DeepSeek. |
 | `display_follow_session`    | `on` (default) or `off`. Show the provider of the agent session you have open. |
+| `display_top_bar_mode`      | **Top bar usage**: `highest` (default) shows the most used limit, `rings` one ring per limit (up to two), `percentages` up to three labelled limits, `both` rings and percentages. |
 | `display_status_bar_mode`   | `off` (default) keeps usage in the top bars only. `percentage` adds icon + percentage to global status; `meter` adds icon + meter without percentage; `both` adds meter + percentage. Enabled modes also appear in the phone Status drawer. Requires a Kandev host with app-status-bar slots. |
 | `display_threshold_warn`    | A window at/above this % turns amber (default 75).                                                            |
 | `display_threshold_high`    | A window at/above this % turns red/coral (default 90).                                                        |

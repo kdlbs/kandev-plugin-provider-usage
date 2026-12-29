@@ -1707,3 +1707,136 @@ test("following keeps the saved tab when the session has no usage card", async (
     assert.match(label(app.render()), /61%/);
   }
 });
+
+const limit = (label, utilization_pct, more) => ({ label, utilization_pct, ...more });
+async function topBarTrigger(provider, mode, options, thresholds = {}) {
+  const app = mount("main-top-bar", undefined, "", options);
+  app.render();
+  app.requests[0].resolve({ providers: [provider], top_bar_mode: mode, warn_threshold: 75, high_threshold: 90, ...thresholds });
+  await flush();
+  const tree = app.render();
+  return { app, tree, button: trigger(tree) };
+}
+const ringArcs = tree => nodes(tree, n => n.type === "circle" && n.props.strokeDasharray).map(n => n.props.stroke);
+const ringCount = tree => nodes(tree, n => n.props["data-limit-rings"]).flatMap(n => nodes(n, c => c.type === "g")).length;
+const INDIGO = "#8085e6", TEAL = "#1f9e8f", AMBER = "#e0a95e", CORAL = "#d97b6c", GRAY = "#8a8f9c";
+
+test("the top bar keeps the single highest limit until another display is chosen", async () => {
+  const claude = { provider: "claude", windows: [limit("5-hour", 80), limit("weekly", 28)] };
+  for (const mode of [undefined, "highest", "unexpected"]) {
+    const { app, button } = await topBarTrigger(claude, mode);
+    assert.equal(button.type, app.Action);
+    assert.equal(button.props.text, "80%");
+    app.unmount();
+  }
+});
+
+test("rings and percentages show each limit with its own warning color", async () => {
+  const claude = { provider: "claude", windows: [
+    limit("weekly", 93), limit("5-hour", 22), limit("Fable only", 99, { scoped: true }),
+  ] };
+  const rings = await topBarTrigger(claude, "rings");
+  assert.equal(rings.button.type, "button");
+  assert.deepEqual(ringArcs(rings.button), [INDIGO, CORAL], "5-hour is outside although it is reported last");
+  assert.equal(text(rings.button), "");
+  assert.match(rings.button.props["aria-label"], /5-hour 22% · weekly 93%/);
+  assert.equal(rings.button.props["data-provider-usage-legacy"], undefined, "current hosts size the Button themselves");
+
+  const percentages = await topBarTrigger(claude, "percentages");
+  assert.equal(ringCount(percentages.button), 0);
+  assert.equal(text(percentages.button), "5h 22%wk 93%");
+
+  const both = await topBarTrigger(claude, "both");
+  assert.equal(ringCount(both.button), 2);
+  assert.equal(text(both.button), "5h 22%wk 93%");
+});
+
+test("the top-bar limits adapt to what each provider reports", async () => {
+  const cases = [
+    ["one weekly limit", { provider: "codex", windows: [limit("weekly", 39)] }, [TEAL], "wk 39%"],
+    ["daily and weekly", { provider: "devin", windows: [limit("daily", 24), limit("weekly", 63)] }, [INDIGO, TEAL], "Dvday 24%wk 63%"],
+    ["three limits", { provider: "opencodego", windows: [limit("5-hour", 5), limit("weekly", 2), limit("monthly", 78)] }, [INDIGO, AMBER], "5h 5.0%wk 2.0%mo 78%"],
+    ["no time window", { provider: "cursor", windows: [limit("Total Usage", 27), limit("API Usage", 100, { scoped: true })] }, [GRAY], "27%"],
+    ["only a scoped limit", { provider: "gemini", windows: [limit("Flash weekly", 12, { scoped: true })] }, [TEAL], "wk 12%"],
+    ["the most used quota group", { provider: "antigravity", windows: [], antigravity_quota_groups: [
+      { label: "Gemini", limits: [limit("Weekly", 52), limit("5-hour", 41)] },
+      { label: "Claude + GPT", limits: [limit("Weekly", 10), limit("5-hour", 45)] },
+    ] }, [INDIGO, TEAL], "5h 41%wk 52%"],
+    ["the most used account", { provider: "omp", windows: [
+      limit("Claude 5-hour", 70, { account: 1, account_label: "5-hour" }), limit("Codex 5-hour", 10, { account: 2, account_label: "5-hour" }),
+      limit("Codex weekly", 95, { account: 2, account_label: "weekly" }),
+    ] }, [INDIGO, CORAL], "5h 10%wk 95%"],
+  ];
+  for (const [name, provider, colors, percentages] of cases) {
+    const { button } = await topBarTrigger(provider, "both");
+    assert.deepEqual(ringArcs(button), colors, name);
+    assert.equal(text(button), percentages, name);
+  }
+});
+
+test("an unused limit keeps its empty ring and an ended one is left out", async () => {
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const usage = { provider: "claude", windows: [limit("5-hour", 0), limit("weekly", 28)] };
+  const unused = await topBarTrigger(usage, "rings", { now });
+  assert.equal(ringCount(unused.button), 2);
+  assert.deepEqual(ringArcs(unused.button), [TEAL]);
+  usage.windows[0] = limit("5-hour", 20, { reset_at: "2026-12-29T11:00:00Z" });
+  const ended = await topBarTrigger(usage, "rings", { now });
+  assert.equal(ringCount(ended.button), 1);
+});
+
+test("a limit the provider calls reached turns coral below 100%", async () => {
+  const { button } = await topBarTrigger({ provider: "omp", windows: [limit("5-hour", 60, { limit_reached: true }), limit("weekly", 20)] }, "rings");
+  assert.deepEqual(ringArcs(button), [CORAL, TEAL]);
+});
+
+test("balances and unreported usage look the same in every top-bar display", async () => {
+  const balance = await topBarTrigger({ provider: "deepseek", windows: [], balance: { status: "available", amount: "$12.40" } }, "both");
+  assert.equal(balance.button.type, balance.app.Action);
+  assert.equal(balance.button.props.text, "$12.40");
+  const partial = await topBarTrigger({ provider: "antigravity", windows: [], antigravity_quota_groups: [
+    { label: "Claude + GPT", limits: [limit("Weekly", 10)] },
+  ] }, "both");
+  assert.equal(partial.button.type, partial.app.Action);
+  assert.equal(partial.button.props.text, undefined);
+});
+
+test("the usage panel shows ring colors only when rings are on", async () => {
+  const claude = { provider: "claude", windows: [limit("5-hour", 80), limit("weekly", 28), limit("Fable only", 0, { scoped: true })] };
+  const antigravity = { provider: "antigravity", windows: [], antigravity_quota_groups: [
+    { label: "Gemini", limits: [limit("Weekly", 52), limit("5-hour", 41)] },
+    { label: "Claude + GPT", limits: [limit("Weekly", 10), limit("5-hour", 45)] },
+  ] };
+  for (const [provider, mode, expected] of [
+    [claude, "rings", [INDIGO, TEAL]], [claude, "both", [INDIGO, TEAL]], [claude, "percentages", []], [claude, "highest", []],
+    [antigravity, "rings", [INDIGO, TEAL]],
+  ]) {
+    const { app, button } = await topBarTrigger(provider, mode);
+    button.props.onClick();
+    const dots = nodes(app.render(), n => n.props["data-ring-dot"]).map(n => n.props["data-ring-dot"]);
+    assert.deepEqual(dots, expected, provider.provider + " " + mode);
+    app.unmount();
+  }
+});
+
+test("an older host sizes the rings button like its other top-bar button", async () => {
+  const { button } = await topBarTrigger({ provider: "codex", windows: [limit("weekly", 39)] }, "rings", { actionsSupported: false });
+  assert.equal(button.props["data-provider-usage-legacy"], "true");
+  assert.equal(button.props["data-provider-usage-mode"], "pill");
+});
+
+test("settings offer every top-bar display with a preview and save the choice", async () => {
+  const app = mount("plugin-settings");
+  let tree = await loadSettings(app, snapshot);
+  const radios = () => nodes(settingsInput(tree, "display_top_bar_mode"), n => n.type === "input");
+  assert.deepEqual(radios().map(n => [n.props.value, n.props.checked]), [["highest", true], ["rings", false], ["percentages", false], ["both", false]]);
+  assert.equal(nodes(tree, n => n.props["data-top-bar-preview"]).length, 4);
+  radios()[1].props.onChange();
+  tree = app.render();
+  assert.equal(radios()[1].props.checked, true);
+  saveSettings(tree).props.onClick();
+  app.requests.at(-1).resolve({ config: {} }); // the save re-reads the config first
+  await flush();
+  assert.equal(JSON.parse(app.requests.at(-1).init.body).config.display_top_bar_mode, "rings");
+  app.unmount();
+});

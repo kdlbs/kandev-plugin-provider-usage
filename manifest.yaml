@@ -296,6 +296,15 @@ config_schema:
       description: >-
         Show the provider of the agent session you have open in the top bar and
         status bar. A tab you pick stays until you switch sessions.
+    display_top_bar_mode:
+      type: string
+      enum: ["highest", "rings", "percentages", "both"]
+      default: "highest"
+      title: "Display · Top bar usage"
+      description: >-
+        Highest shows only the most used limit. Rings shows one ring per limit,
+        up to two: the shorter limit outside, the longer one inside. Percentages
+        labels up to three limits. Both shows rings and percentages.
     display_status_bar_mode:
       type: string
       enum: ["off", "percentage", "meter", "both"]
