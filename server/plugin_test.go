@@ -949,6 +949,32 @@ func TestProvidersStatusBarMode(t *testing.T) {
 	require.Equal(t, "both", report["status_bar_mode"])
 }
 
+func TestProvidersFollowSessionSetting(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{name: "default", want: true},
+		{name: "explicit on", mode: "on", want: true},
+		{name: "explicit off", mode: "off", want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := codexbarConfig(map[string]any{"codexbar_providers": "claude"})
+			if tt.mode != "" {
+				cfg[configKeyFollowSession] = tt.mode
+			}
+			p := newTestPlugin(t, cfg, nil, perProviderRunner(nil))
+
+			resp, err := p.HandleWebhook(context.Background(), webhookGet(webhookKeyProviders, ""))
+			require.NoError(t, err)
+			var report map[string]any
+			require.NoError(t, json.Unmarshal(resp.Body, &report))
+			require.Equal(t, tt.want, report["follow_session"])
+		})
+	}
+}
+
 // TestHandleWebhook_ProvidersReportsInstallFailure covers what the Settings card
 // renders when the auto-download can't run: the raw error, the stage it failed
 // at, and the hint that names the operator's next step.

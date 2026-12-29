@@ -34,6 +34,7 @@ function mount(slot = "main-top-bar", slotProps, saved = "", options = {}) {
   const requests = [];
   const ui = { Button: "button", Card: "article" };
   if (options.actionsSupported !== false) ui.Action = HostAction;
+  if (options.popoverSupported) Object.assign(ui, { Popover: "popover", PopoverAnchor: "popover-anchor", PopoverContent: "popover-content" });
   const translationCalls = [];
   const translationCatalogs = {};
   const host = {
@@ -44,6 +45,7 @@ function mount(slot = "main-top-bar", slotProps, saved = "", options = {}) {
       children: type === HostAction ? [props?.text] : children,
     }),
     ui,
+    navigate: options.navigate,
     api: { fetch(url, init) { return new Promise((resolve, reject) => requests.push({ url, init, resolve: (data, ok = true) => resolve({ ok, json: () => Promise.resolve(data) }), reject })); } },
   };
   if (options.i18nLocale) {
@@ -158,6 +160,15 @@ test("Devin settings show CodexBar authentication guidance and preserve its diag
 });
 const settingsInput = (tree, key) => nodes(tree, n => n.props.id === "provider-setting-" + key)[0];
 const saveSettings = tree => nodes(tree, n => n.type === "button" && text(n) === "Save settings")[0];
+
+test("settings defaults to following the active session and honors a saved Off choice", async () => {
+  for (const [config, expected] of [[{}, "on"], [{ display_follow_session: "off" }, "off"]]) {
+    const app = mount("plugin-settings");
+    const tree = await loadSettings(app, snapshot, config);
+    assert.equal(settingsInput(tree, "display_follow_session").props.value, expected);
+    app.unmount();
+  }
+});
 
 function providerActions(tree) {
   const [actions] = nodes(tree, n => n.props.className === "provider-settings-actions");
@@ -943,6 +954,34 @@ test("both topbar slots use one host Action and retain the disclosure trigger", 
   }
 });
 
+test("right-clicking either desktop toolbar opens a shortcut to Provider Usage settings", async () => {
+  for (const slot of ["main-top-bar", "chat-top-bar"]) {
+    const destinations = [];
+    const app = mount(slot, { presentation: "desktop" }, "", {
+      popoverSupported: true,
+      navigate: path => destinations.push(path),
+    });
+    const popover = tree => nodes(tree, n => n.type === "popover")[0];
+    let tree = app.render();
+    trigger(tree).props.onFocus();
+    tree = app.render();
+    const [anchor] = nodes(tree, n => n.props.onContextMenu);
+    let prevented = false;
+    anchor.props.onContextMenu({ preventDefault() { prevented = true; } });
+    tree = app.render();
+    assert.ok(prevented, "the native context menu is suppressed");
+    assert.equal(popover(tree).props.open, true);
+    assert.equal(nodes(tree, n => n.props["data-provider-usage-panel"]).length, 0);
+
+    const [link] = nodes(popover(tree), n => n.type === "a" && text(n) === "Plugin settings");
+    assert.equal(link.props.href, "/settings/plugins/kandev-provider-usage");
+    link.props.onClick({ preventDefault() {} });
+    assert.deepEqual(destinations, [link.props.href]);
+    assert.equal(popover(app.render()).props.open, false);
+    app.unmount();
+  }
+});
+
 test("topbar Action stays an icon while loading, with no providers, and after an error", async () => {
   const app = mount("main-top-bar", { presentation: "mobile" });
   let tree = app.render();
@@ -1640,8 +1679,8 @@ async function mountSession(data, saved = "claude") {
 }
 const label = tree => trigger(tree).props.label;
 
-test("the top bar ignores the session unless following is turned on", async () => {
-  const app = await mountSession(snapshot);
+test("the top bar ignores the session when following is turned off", async () => {
+  const app = await mountSession({ ...snapshot, follow_session: false });
   assert.equal(sessionRequests(app).length, 0);
   assert.match(label(app.render()), /17%/);
 });
